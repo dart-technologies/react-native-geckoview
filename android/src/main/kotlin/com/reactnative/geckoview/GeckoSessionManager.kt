@@ -115,10 +115,21 @@ object GeckoSessionManager {
      * [key]'s snapshots first, whether or not a session was pooled for it.
      */
     fun releaseSession(key: String) {
-        notifySessionsClosing(listOf(key))
-        synchronized(this) {
+        // Remove the session from the index BEFORE notifying: attribution
+        // (getSessionKey) must fail for any prompt/eval/snapshot arriving
+        // after this point, and the store paths recheck attribution inside
+        // their insert critical section — so an insert either lands before
+        // the removal (and the closing settlement below collects it) or
+        // after it (and is denied unattributable). The reverse order left a
+        // window where an entry inserted after the settlement snapshot sat
+        // for the full timeout, answerable for a dead page.
+        val removed = synchronized(this) {
             openedSessionKeys.remove(key)
-            sessions.remove(key)?.let { session ->
+            sessions.remove(key)
+        }
+        notifySessionsClosing(listOf(key))
+        removed?.let { session ->
+            synchronized(this) {
                 views.remove(session)
                 releaseAudioFocus(session)
                 session.close()
@@ -132,20 +143,26 @@ object GeckoSessionManager {
      * registered modules drop every session's snapshots first, the same way.
      */
     fun closeAllSessions() {
-        // Only the UI thread adds sessions, so none appears before the close.
-        notifySessionsClosing(sessions.keys.toList())
+        // Same ordering discipline as releaseSession: empty the index first
+        // so late-arriving attributions fail closed, then settle, then close.
+        val snapshot = synchronized(this) {
+            val keys = sessions.keys.toList()
+            val list = sessions.values.toList()
+            sessions.clear()
+            openedSessionKeys.clear()
+            keys to list
+        }
+        notifySessionsClosing(snapshot.first)
         synchronized(this) {
-            sessions.values.forEach { session ->
+            snapshot.second.forEach { session ->
                 try {
+                    views.remove(session)
                     releaseAudioFocus(session)
                     session.close()
                 } catch (e: Throwable) {
                     GeckoLog.w(TAG, "Failed to close session", e)
                 }
             }
-            sessions.clear()
-            openedSessionKeys.clear()
-            views.clear()
         }
     }
 

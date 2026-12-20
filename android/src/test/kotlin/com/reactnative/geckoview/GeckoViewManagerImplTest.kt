@@ -21,6 +21,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
@@ -1075,5 +1076,62 @@ class GeckoViewManagerImplTest {
             .idleFor(java.time.Duration.ofMillis(500))
 
         verify { session.navigationDelegate = any() }
+    }
+
+    @Test
+    fun `attach give-up installs the detached gate as a fail-closed floor`() {
+        // The module never resolves through the initial attempt or any retry:
+        // null must not be the terminal state — that is the engine-default
+        // load-everything posture the detached gate exists to close.
+        mockkObject(GeckoViewPackage.Companion)
+        val reactAppContext = mockk<com.facebook.react.bridge.ReactApplicationContext>(relaxed = true)
+        every { reactAppContext.getNativeModule(GeckoViewModule::class.java) } returns null
+        every { context.getNativeModule(GeckoViewModule::class.java) } returns null
+        every { context.reactApplicationContext } returns reactAppContext
+        every { GeckoViewPackage.getModuleInstance() } returns null
+        var held: GeckoSession? = null
+        every { geckoView.session } answers { held }
+        every { geckoView.setSession(any()) } answers { held = firstArg() }
+        every { geckoView.isAttachedToWindow } returns true
+        every { GeckoSessionManager.getView(session) } returns geckoView
+        val settings = mockk<GeckoSessionSettings>(relaxed = true)
+        every { session.settings } returns settings
+
+        manager.setSessionKey(geckoView, "never-any-module")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(500))
+
+        verify { session.navigationDelegate = DetachedNavigationDelegate }
+        verify(exactly = 0) { session.promptDelegate = any() }
+    }
+
+    @Test
+    fun `onAfterUpdateTransaction re-arms real delegates over the floor once the module resolves`() {
+        // Same give-up — then the module appears and any later prop batch
+        // must replace the floor with the real navigation gate.
+        mockkObject(GeckoViewPackage.Companion)
+        val reactAppContext = mockk<com.facebook.react.bridge.ReactApplicationContext>(relaxed = true)
+        every { reactAppContext.getNativeModule(GeckoViewModule::class.java) } returns null
+        every { context.getNativeModule(GeckoViewModule::class.java) } returns null
+        every { context.reactApplicationContext } returns reactAppContext
+        every { GeckoViewPackage.getModuleInstance() } returns null
+        var held: GeckoSession? = null
+        every { geckoView.session } answers { held }
+        every { geckoView.setSession(any()) } answers { held = firstArg() }
+        every { geckoView.isAttachedToWindow } returns true
+        every { GeckoSessionManager.getView(session) } returns geckoView
+        val settings = mockk<GeckoSessionSettings>(relaxed = true)
+        every { session.settings } returns settings
+
+        manager.setSessionKey(geckoView, "module-arrives-later")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(500))
+        verify { session.navigationDelegate = DetachedNavigationDelegate }
+
+        every { context.getNativeModule(GeckoViewModule::class.java) } returns module
+        manager.onAfterUpdateTransaction(geckoView)
+
+        verify { session.navigationDelegate = withArg { assertTrue(it is GeckoViewNavigationDelegate) } }
+        verify { session.promptDelegate = any() }
     }
 }

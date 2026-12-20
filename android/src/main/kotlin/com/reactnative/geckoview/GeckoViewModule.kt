@@ -608,19 +608,29 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         // can mint parallel entries that each sit for the full timeout, an
         // unbounded event stream to the host UI besides. Beyond the cap the
         // prompt is denied fail-closed, exactly like the unattributable case.
-        val overCap = synchronized(pendingPrompts) {
-            val count = pendingPrompts.values.count { it.sessionKey == sessionKey }
-            if (count >= MAX_PENDING_PROMPTS_PER_SESSION) true else {
-                pendingPrompts[promptId] = PromptInfo(prompt, result, sessionKey)
-                false
+        //
+        // Attribution is rechecked inside the insert critical section: the
+        // key was resolved before the lock, and releaseSession now unindexes
+        // before it settles — without the recheck an insert racing that
+        // window would sit answerable for the full timeout on a dead page.
+        val rejectReason = synchronized(pendingPrompts) {
+            when {
+                session == null || GeckoSessionManager.getSessionKey(session) != sessionKey ->
+                    "unattributable at insert"
+                pendingPrompts.values.count { it.sessionKey == sessionKey } >= MAX_PENDING_PROMPTS_PER_SESSION ->
+                    "over the per-session cap"
+                else -> {
+                    pendingPrompts[promptId] = PromptInfo(prompt, result, sessionKey)
+                    null
+                }
             }
         }
-        if (overCap) {
-            GeckoLog.d(TAG, "Prompt over the per-session cap; dismissing immediately")
+        if (rejectReason != null) {
+            GeckoLog.d(TAG, "Prompt rejected at store ($rejectReason); dismissing immediately")
             try {
                 dismissResponse(prompt)?.let { result.complete(it) }
             } catch (e: Throwable) {
-                GeckoLog.w(TAG, "Error dismissing over-cap prompt", e)
+                GeckoLog.w(TAG, "Error dismissing rejected prompt", e)
             }
             return false
         }
@@ -646,20 +656,26 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             return false
         }
         // Same cap as prompts: a page looping permission requests (they do
-        // not block the caller either) must not mint unbounded entries.
-        val overCap = synchronized(pendingPermissions) {
-            val count = pendingPermissions.values.count { it.sessionKey == sessionKey }
-            if (count >= MAX_PENDING_PROMPTS_PER_SESSION) true else {
-                pendingPermissions[requestId] = PermissionInfo(result, sessionKey)
-                false
+        // not block the caller either) must not mint unbounded entries. Same
+        // insert-time attribution recheck as storePendingPrompt, same reason.
+        val rejectReason = synchronized(pendingPermissions) {
+            when {
+                session == null || GeckoSessionManager.getSessionKey(session) != sessionKey ->
+                    "unattributable at insert"
+                pendingPermissions.values.count { it.sessionKey == sessionKey } >= MAX_PENDING_PROMPTS_PER_SESSION ->
+                    "over the per-session cap"
+                else -> {
+                    pendingPermissions[requestId] = PermissionInfo(result, sessionKey)
+                    null
+                }
             }
         }
-        if (overCap) {
-            GeckoLog.d(TAG, "Permission request over the per-session cap; denying immediately")
+        if (rejectReason != null) {
+            GeckoLog.d(TAG, "Permission request rejected at store ($rejectReason); denying immediately")
             try {
                 result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
             } catch (e: Throwable) {
-                GeckoLog.w(TAG, "Error denying over-cap permission", e)
+                GeckoLog.w(TAG, "Error denying rejected permission", e)
             }
             return false
         }
