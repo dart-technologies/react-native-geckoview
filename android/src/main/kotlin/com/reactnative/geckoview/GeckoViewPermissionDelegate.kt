@@ -33,14 +33,14 @@ class GeckoViewPermissionDelegate(
             return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
         }
 
-        return handlePermissionRequest(perm.permission, perm.uri)
+        return handlePermissionRequest(perm.permission, perm.uri, session)
     }
 
-    private fun handlePermissionRequest(permission: Int, uri: String): GeckoResult<Int> {
+    private fun handlePermissionRequest(permission: Int, uri: String, session: GeckoSession): GeckoResult<Int> {
         val result = GeckoResult<Int>()
         val requestId = UUID.randomUUID().toString()
 
-        module.storePendingPermission(requestId, result)
+        module.storePendingPermission(requestId, result, session)
 
         val params = Arguments.createMap().apply {
             putString("requestId", requestId)

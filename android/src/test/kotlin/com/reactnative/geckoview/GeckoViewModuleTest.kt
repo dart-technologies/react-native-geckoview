@@ -677,6 +677,83 @@ class GeckoViewModuleTest {
         verify { result.complete(response) }
     }
 
+    // ========== session-close settlement ==========
+    //
+    // A prompt or permission belongs to the page that raised it: once that
+    // session closes the decision is meaningless, and a host answer in the
+    // interim would complete a dead GeckoResult. The close path settles them
+    // immediately — prompts dismissed, permissions denied, both fail-closed.
+
+    @Test
+    fun `closing a session dismisses its pending prompts but not another session's`() {
+        mockkObject(GeckoSessionManager)
+        val sessionA: GeckoSession = mockk(relaxed = true)
+        val sessionB: GeckoSession = mockk(relaxed = true)
+        every { GeckoSessionManager.getSessionKey(sessionA) } returns "session-a"
+        every { GeckoSessionManager.getSessionKey(sessionB) } returns "session-b"
+
+        val responseA: GeckoSession.PromptDelegate.PromptResponse = mockk(relaxed = true)
+        val alertA: GeckoSession.PromptDelegate.AlertPrompt = mockk(relaxed = true)
+        every { alertA.dismiss() } returns responseA
+        val alertB: GeckoSession.PromptDelegate.AlertPrompt = mockk(relaxed = true)
+        val resultA: GeckoResult<Any> = mockk(relaxed = true)
+        val resultB: GeckoResult<Any> = mockk(relaxed = true)
+
+        val module = newModule()
+        module.storePendingPrompt("p-a", alertA, resultA, sessionA)
+        module.storePendingPrompt("p-b", alertB, resultB, sessionB)
+
+        module.onSessionClosing("session-a")
+
+        verify { alertA.dismiss() }
+        verify { resultA.complete(responseA) }
+        // Positive control: the surviving session's prompt is untouched.
+        verify(exactly = 0) { alertB.dismiss() }
+        verify(exactly = 0) { resultB.complete(any()) }
+    }
+
+    @Test
+    fun `closing a session denies its pending permissions but not another session's`() {
+        mockkObject(GeckoSessionManager)
+        val sessionA: GeckoSession = mockk(relaxed = true)
+        every { GeckoSessionManager.getSessionKey(sessionA) } returns "session-a"
+
+        val resultA: GeckoResult<Int> = mockk(relaxed = true)
+        val resultB: GeckoResult<Int> = mockk(relaxed = true)
+
+        val module = newModule()
+        module.storePendingPermission("perm-a", resultA, sessionA)
+        // An entry whose session never resolved a key falls back to its timeout.
+        module.storePendingPermission("perm-unkeyed", resultB, null)
+
+        module.onSessionClosing("session-a")
+
+        verify { resultA.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
+        verify(exactly = 0) { resultB.complete(any()) }
+    }
+
+    @Test
+    fun `a prompt settled at session close cannot be answered twice by the host`() {
+        mockkObject(GeckoSessionManager)
+        val sessionA: GeckoSession = mockk(relaxed = true)
+        every { GeckoSessionManager.getSessionKey(sessionA) } returns "session-a"
+
+        val responseA: GeckoSession.PromptDelegate.PromptResponse = mockk(relaxed = true)
+        val alertA: GeckoSession.PromptDelegate.AlertPrompt = mockk(relaxed = true)
+        every { alertA.dismiss() } returns responseA
+        val resultA: GeckoResult<Any> = mockk(relaxed = true)
+
+        val module = newModule()
+        module.storePendingPrompt("p-a", alertA, resultA, sessionA)
+        module.onSessionClosing("session-a")
+
+        // The entry is gone: a late host answer finds nothing to complete.
+        module.resolvePrompt("p-a", true, null, null, null)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify(exactly = 1) { resultA.complete(any()) }
+    }
+
     @Test
     fun `schedulePromptTimeout dismisses a TextPrompt and completes its result`() {
         val response: GeckoSession.PromptDelegate.PromptResponse = mockk(relaxed = true)
