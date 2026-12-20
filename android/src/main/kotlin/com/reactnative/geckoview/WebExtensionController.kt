@@ -133,7 +133,13 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
     }
 
     fun evaluateJavaScript(sessionKey: String, code: String, promise: Promise): Boolean {
-        val port = ports[PortKey(INTERNAL_BRIDGE_EXTENSION_ID, sessionKey)] ?: return false
+        // Same fallback as sendMessage: if the bridge port registered before
+        // its session could be keyed, it sits under the null key — still the
+        // same trusted principal, and strict port identity at result time is
+        // unaffected.
+        val port = ports[PortKey(INTERNAL_BRIDGE_EXTENSION_ID, sessionKey)]
+            ?: ports[PortKey(INTERNAL_BRIDGE_EXTENSION_ID, null)]
+            ?: return false
         val requestId = UUID.randomUUID().toString()
         val timeout = Runnable {
             pendingEval.remove(requestId)?.promise?.reject(
@@ -299,15 +305,14 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
                     return
                 }
                 if (type == EVAL_RESULT_TYPE) {
-                    // Same trust rule as the port path: only the trusted eval
-                    // bridge may settle evaluations. Any other installed
-                    // extension (including the input-trusted spatial-nav one)
-                    // is a different principal for this channel.
-                    if (extensionId != INTERNAL_BRIDGE_EXTENSION_ID) {
-                        GeckoLog.d(TAG, "Dropping eval result from a non-bridge extension")
-                        return
-                    }
-                    handleEvalResult(message)
+                    // Eval results must arrive on the exact bridge port their
+                    // request went out on (see handleEvalResult). The bridge
+                    // always answers via port.postMessage, so a result on this
+                    // port-less channel is dead protocol at best and a forgery
+                    // at worst: drop it regardless of sender, fail-closed —
+                    // a genuine transport regression surfaces as an eval
+                    // timeout, never as silent acceptance.
+                    GeckoLog.d(TAG, "Dropping eval result arriving outside the bridge port channel")
                     return
                 }
                 if (type == "simulateClick") {

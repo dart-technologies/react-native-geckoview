@@ -656,44 +656,76 @@ class WebExtensionTest {
         controller.handleMessageForTest("ext@geckoview.dev", message)
     }
 
-    // ========== EVAL_RESULT_TYPE routing through handleIncomingMessage ==========
+    // ========== EVAL_RESULT_TYPE on the port-less message channel is dead protocol ==========
 
     @Test
-    fun `EVAL_RESULT_TYPE message routes to the pending eval and resolves`() {
+    fun `EVAL_RESULT_TYPE arriving via onMessage is dropped even from the bridge`() {
+        // bridge.js always answers via port.postMessage, so a result on the
+        // port-less channel is a forgery or dead protocol — drop regardless of
+        // sender, fail-closed. Positive control: the same result delivered
+        // through the port-scoped channel settles.
         val controller = WebExtensionController(runtime)
         val promise: Promise = mockk(relaxed = true)
         controller.seedPendingEvalForTest(requestId = "rid-1", promise = promise)
 
-        // Arrives as a top-level message of type EVAL_RESULT_TYPE -> handleEvalResult.
-        controller.handleMessageForTest(
-            WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID,
-            JSONObject().apply {
-                put("type", WebExtensionController.EVAL_RESULT_TYPE)
-                put("requestId", "rid-1")
-                put("result", "hello")
-            },
-        )
+        val result = JSONObject().apply {
+            put("type", WebExtensionController.EVAL_RESULT_TYPE)
+            put("requestId", "rid-1")
+            put("result", "hello")
+        }
+        controller.handleMessageForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, result)
 
+        verify(exactly = 0) { promise.resolve(any()) }
+        verify(exactly = 0) { promise.reject(any(), any()) }
+
+        controller.simulateEvalResultForTest("rid-1", "hello")
         verify { promise.resolve("hello") }
     }
 
     @Test
-    fun `EVAL_RESULT_TYPE message with an error field rejects the pending eval`() {
+    fun `eval error results reject through the production port path`() {
+        // End-to-end through the real transport: request out on the bridge
+        // port, error result back through the registered PortDelegate.
+        mockkObject(GeckoSessionManager)
         val controller = WebExtensionController(runtime)
-        val promise: Promise = mockk(relaxed = true)
-        controller.seedPendingEvalForTest(requestId = "rid-err", promise = promise)
+        val (port, _) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-a")
+        val posted = slot<JSONObject>()
+        every { port.postMessage(capture(posted)) } returns Unit
+        val portDelegate = slot<WebExtension.PortDelegate>()
+        every { port.setDelegate(capture(portDelegate)) } returns Unit
 
-        controller.handleMessageForTest(
-            WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID,
-            JSONObject().apply {
-                put("type", WebExtensionController.EVAL_RESULT_TYPE)
-                put("requestId", "rid-err")
-                put("error", "ReferenceError: x is not defined")
-            },
-        )
+        controller.connectPortForTest(port)
+        val promise: Promise = mockk(relaxed = true)
+        controller.evaluateJavaScript("session-a", "x", promise)
+
+        val result = JSONObject().apply {
+            put("type", WebExtensionController.EVAL_RESULT_TYPE)
+            put("requestId", posted.captured.getString("requestId"))
+            put("error", "ReferenceError: x is not defined")
+        }
+        portDelegate.captured.onPortMessage(result, port)
 
         verify { promise.reject("EVAL_ERROR", "ReferenceError: x is not defined") }
         verify(exactly = 0) { promise.resolve(any()) }
+    }
+
+    @Test
+    fun `evaluateJavaScript falls back to a bridge port registered before its session was keyed`() {
+        // Mirrors sendMessage's null-key fallback: if the port connected before
+        // the session entered the pool, eval must still route — same trusted
+        // principal, strict port identity at result time unaffected.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, _) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, null)
+        every { port.postMessage(any()) } returns Unit
+
+        controller.connectPortForTest(port)
+        val promise: Promise = mockk(relaxed = true)
+
+        assert(controller.evaluateJavaScript("session-a", "1+1", promise)) {
+            "a null-keyed bridge port must still carry evaluations"
+        }
+        verify { port.postMessage(any()) }
     }
 
     @Test
@@ -898,8 +930,8 @@ class WebExtensionTest {
         verify(exactly = 0) { promise.resolve(any()) }
         verify(exactly = 0) { promise.reject(any(), any()) }
 
-        // Positive control: the bridge's own message settles the same eval.
-        controller.handleMessageForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, forged)
+        // Positive control: the port-scoped channel settles the same eval.
+        controller.simulateEvalResultForTest("rid-forge", "forged")
         verify { promise.resolve("forged") }
     }
 
