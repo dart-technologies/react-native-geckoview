@@ -120,11 +120,29 @@ class GeckoViewManagerImplTest {
         val key = "test-session"
         every { geckoView.session } returns session // already bound
         every { session.navigationDelegate } returns null
+        // The re-arm ownership guard: only the registered owner may re-arm.
+        every { GeckoSessionManager.getView(session) } returns geckoView
 
         manager.setSessionKey(geckoView, key)
 
         verify { session.navigationDelegate = any() }
         verify { session.promptDelegate = any() }
+    }
+
+    @Test
+    fun `setSessionKey re-arm refuses a view that is not the registered owner`() {
+        // The stale-binding case: this view still holds the session reference,
+        // but ownership moved on — re-arming here would misattribute delegates
+        // and could strip a detached gate the owner's drop installed.
+        val key = "test-session"
+        every { geckoView.session } returns session
+        every { session.navigationDelegate } returns null
+        val survivor: GeckoView = mockk(relaxed = true)
+        every { GeckoSessionManager.getView(session) } returns survivor
+
+        manager.setSessionKey(geckoView, key)
+
+        verify(exactly = 0) { session.navigationDelegate = any() }
     }
 
     @Test
@@ -1102,6 +1120,23 @@ class GeckoViewManagerImplTest {
             .idleFor(java.time.Duration.ofMillis(500))
 
         verify { session.navigationDelegate = DetachedNavigationDelegate }
+        verify(exactly = 0) { session.promptDelegate = any() }
+    }
+
+    @Test
+    fun `onAfterUpdateTransaction does not strip the detached gate for a non-owner view`() {
+        // The round-11 scenario: the owner dropped, the detached gate was
+        // intentionally installed on the pooled viewless session, and a stale
+        // second binding still holding the session reference receives a prop
+        // batch. Re-arming here would restore every interactive funnel on a
+        // display-less session, attributed to the wrong viewId.
+        every { geckoView.session } returns session
+        every { session.navigationDelegate } returns DetachedNavigationDelegate
+        every { GeckoSessionManager.getView(session) } returns null
+
+        manager.onAfterUpdateTransaction(geckoView)
+
+        verify(exactly = 0) { session.navigationDelegate = any() }
         verify(exactly = 0) { session.promptDelegate = any() }
     }
 

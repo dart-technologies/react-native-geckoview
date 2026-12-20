@@ -19,6 +19,15 @@ import org.mozilla.geckoview.GeckoSessionSettings
  * reverse. [GeckoRuntimeManager.shutdown] relies on that.
  */
 object GeckoSessionManager {
+    //
+    // Lock order, wherever these meet module prompt state: pendingPrompts /
+    // pendingPermissions monitor FIRST, then this object's monitor (the
+    // store paths recheck attribution inside their insert critical section).
+    // Nothing holding this monitor may acquire a prompt-map monitor — the
+    // closing settlement is notified strictly outside synchronized(this) —
+    // and session.close() must never move inside it: a close-time callback
+    // reaching a prompt map under that ordering deadlocks.
+
     private val sessions = java.util.concurrent.ConcurrentHashMap<String, GeckoSession>()
     private val openedSessionKeys = java.util.Collections.newSetFromMap(
         java.util.concurrent.ConcurrentHashMap<String, Boolean>()
@@ -129,11 +138,12 @@ object GeckoSessionManager {
         }
         notifySessionsClosing(listOf(key))
         removed?.let { session ->
-            synchronized(this) {
-                views.remove(session)
-                releaseAudioFocus(session)
-                session.close()
-            }
+            // views is internally synchronized per-op and close is confined to
+            // the UI thread — neither needs this object's monitor, and close
+            // must not run inside it (see the lock-order note above).
+            views.remove(session)
+            releaseAudioFocus(session)
+            session.close()
         }
     }
 
@@ -153,17 +163,22 @@ object GeckoSessionManager {
             keys to list
         }
         notifySessionsClosing(snapshot.first)
-        synchronized(this) {
-            snapshot.second.forEach { session ->
-                try {
-                    views.remove(session)
-                    releaseAudioFocus(session)
-                    session.close()
-                } catch (e: Throwable) {
-                    GeckoLog.w(TAG, "Failed to close session", e)
-                }
+        // Same monitor discipline as releaseSession: per-op view removal and
+        // UI-thread-confined close need no additional locking, and close must
+        // stay outside this object's monitor.
+        snapshot.second.forEach { session ->
+            try {
+                views.remove(session)
+                releaseAudioFocus(session)
+                session.close()
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Failed to close session", e)
             }
         }
+        // Mass-close is terminal for every pooled session, so no view
+        // association may survive it — including any orphaned entry whose
+        // session left the index before its view was unregistered.
+        views.clear()
     }
 
     // Modules that keep per-session state (snapshots) to drop when a session

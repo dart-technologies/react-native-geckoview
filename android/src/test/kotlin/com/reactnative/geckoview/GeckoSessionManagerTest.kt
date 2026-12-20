@@ -557,20 +557,29 @@ class GeckoSessionManagerTest {
 
     @Test
     fun `modules hear of a session closing while it is still open`() {
-        // A save that registers its file between the close and the report
-        // would resolve for a closed session.
+        // The contract has two halves since the unindex-before-notify
+        // ordering: at notification time the session is already out of the
+        // index (attribution fails closed for anything arriving later), yet
+        // still open — close() runs after the notifications — so a module
+        // flushing final state (a snapshot save registering its file between
+        // close and report) acts on a live session, never a closed one.
         val module = registeredModule()
         val openWhenReported = mutableListOf<Boolean>()
+        val indexedWhenReported = mutableListOf<Boolean>()
+        val byKey = mutableMapOf<String, GeckoSession>()
         every { module.onSessionClosing(any()) } answers {
-            openWhenReported += GeckoSessionManager.getOpenSession(firstArg()) != null
+            val key = firstArg<String>()
+            openWhenReported += (byKey[key]?.isOpen == true)
+            indexedWhenReported += (GeckoSessionManager.getOpenSession(key) != null)
         }
-        GeckoSessionManager.getOrCreateSession("closed-alone")
-        GeckoSessionManager.getOrCreateSession("closed-together")
+        byKey["closed-alone"] = GeckoSessionManager.getOrCreateSession("closed-alone")
+        byKey["closed-together"] = GeckoSessionManager.getOrCreateSession("closed-together")
 
         GeckoSessionManager.releaseSession("closed-alone")
         GeckoSessionManager.closeAllSessions()
 
         assertEquals(listOf(true, true), openWhenReported)
+        assertEquals(listOf(false, false), indexedWhenReported)
     }
 
     @Test
