@@ -218,8 +218,13 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
     }
 
     private fun isTrustedForInput(extensionId: String): Boolean {
-        return extensionId == INTERNAL_BRIDGE_EXTENSION_ID ||
-            GeckoRuntimeManager.allowedExtensionIds.contains(extensionId)
+        // Deliberately excludes the internal eval bridge: input injection is
+        // the spatial-navigation extension's job, and the bridge content
+        // script never sends input messages. The eval channel is the
+        // highest-value target in the library — if evaluated code is ever
+        // tricked into abusing the bridge's native-messaging capability, it
+        // must find no input-injection principal behind it.
+        return GeckoRuntimeManager.allowedExtensionIds.contains(extensionId)
     }
 
     private fun emitFocusExit(direction: String) {

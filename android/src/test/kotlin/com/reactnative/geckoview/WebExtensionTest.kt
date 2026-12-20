@@ -303,9 +303,12 @@ class WebExtensionTest {
     // ========== isTrustedForInput — input-injection trust gate ==========
 
     @Test
-    fun `isTrustedForInput trusts the internal bridge extension`() {
+    fun `isTrustedForInput does not trust the internal bridge extension`() {
+        // Least privilege: the eval bridge never legitimately sends input
+        // messages, so it must not hold input-injection trust — eval-channel
+        // abuse must not amplify into synthesized input.
         val controller = WebExtensionController(runtime)
-        assert(controller.isTrustedForInputForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID))
+        assert(!controller.isTrustedForInputForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID))
     }
 
     @Test
@@ -348,7 +351,7 @@ class WebExtensionTest {
     }
 
     @Test
-    fun `simulateClick from trusted bridge resolves a target view`() {
+    fun `simulateClick from a trusted allowlisted extension resolves a target view`() {
         mockkObject(GeckoSessionManager)
         every { GeckoSessionManager.getAllViews() } returns emptyList()
         val controller = WebExtensionController(runtime)
@@ -358,7 +361,7 @@ class WebExtensionTest {
             put("y", 20.0)
         }
 
-        controller.handleMessageForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, message)
+        controller.handleMessageForTest(SPATIAL_NAV_EXTENSION_ID, message)
 
         // Trusted: the handler proceeds past the gate and resolves a view
         // (empty here, so it logs and returns — no crash).
@@ -376,7 +379,7 @@ class WebExtensionTest {
             // No x/y -> optDouble returns NaN -> not finite.
         }
 
-        controller.handleMessageForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, message)
+        controller.handleMessageForTest(SPATIAL_NAV_EXTENSION_ID, message)
 
         verify(exactly = 0) { view.dispatchTouchEvent(any()) }
     }
@@ -392,7 +395,7 @@ class WebExtensionTest {
 
         val controller = WebExtensionController(runtime)
         controller.handleMessageForTest(
-            WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID,
+            SPATIAL_NAV_EXTENSION_ID,
             JSONObject().apply { put("type", "simulateClick"); put("x", 5.0); put("y", 6.0) },
         )
 
@@ -413,7 +416,7 @@ class WebExtensionTest {
 
         val controller = WebExtensionController(runtime)
         controller.handleMessageForTest(
-            WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID,
+            SPATIAL_NAV_EXTENSION_ID,
             JSONObject().apply { put("type", "simulateClick"); put("x", 5.0); put("y", 6.0) },
         )
 

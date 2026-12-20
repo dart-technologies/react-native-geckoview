@@ -10,7 +10,7 @@ two disagree, that is a finding; please report it (see the bottom).
 | Principal | Trust | Notes |
 |---|---|---|
 | Host React Native app | **Trusted** | Owns all policy decisions: navigation, prompts, permissions, extensions. |
-| Internal eval bridge extension (`react-native-geckoview-bridge@geckoview.dev`) | **First-party** | Ships inside the library AAR. The only principal that may settle `evaluateJavaScript` results, and only over the exact port the request went out on. |
+| Internal eval bridge extension (`react-native-geckoview-bridge@geckoview.dev`) | **First-party, eval-only** | Ships inside the library AAR. The only principal that may settle `evaluateJavaScript` results, and only over the exact port the request went out on. It is **not** input-trusted: its content script never sends input messages, so eval-channel abuse cannot amplify into input injection. |
 | Allowlisted extensions (`GeckoRuntimeManager.allowedExtensionIds` — currently the spatial-navigation extension) | **Input-trusted** | May request input injection (`simulateClick`) and focus steering (`focusExit`). Nothing else: they are a different principal from the eval bridge for result settling. |
 | Host-installed extensions | **Semi-trusted** | Their events are forwarded to host JS as data. They get no input injection, no focus steering, no eval settling. |
 | Web pages | **Hostile** | Everything a page can influence — titles, URLs, prompt text, redirect chains, gesture timing — is attacker-controlled input. |
@@ -29,6 +29,14 @@ two disagree, that is a finding; please report it (see the bottom).
 - In-flight evaluations reject when the session closes, when the playback
   gate closes (AAOS UX restriction), or on timeout. A promise settles exactly
   once.
+- **Host duty — never interpolate untrusted data into evaluated code.** The
+  evaluated string runs with content-script privileges, which include this
+  extension's `nativeMessaging` capability: eval-injection would let page
+  content message the native side *as the bridge*. What remains behind that
+  channel is deliberately small — eval results it cannot settle (strict port
+  identity), input primitives it does not hold (the bridge is not
+  input-trusted), and data-only fan-out — but the correct posture is that
+  evaluated code is always host-authored.
 - The wire contract is always a JSON-encoded **string**; the library never
   parses page-influenced bytes into live objects (see `types.ts`).
 
