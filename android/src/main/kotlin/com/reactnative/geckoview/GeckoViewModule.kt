@@ -87,6 +87,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
                     org.mozilla.geckoview.ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS
                 ),
                 maxSnapshotPixels = options.getLongOrDefault("maxSnapshotPixels", 4096L * 4096L),
+                allowLegacyTitleFocusExit = options.getBooleanOrDefault("allowLegacyTitleFocusExit", false),
             )
         )
         if (configured) {

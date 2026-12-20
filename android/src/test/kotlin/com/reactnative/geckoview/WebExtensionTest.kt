@@ -39,6 +39,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class WebExtensionTest {
 
+    private val SPATIAL_NAV_EXTENSION_ID = "spatial-navigation@geckoview.dev"
+
     private lateinit var runtime: GeckoRuntime
 
     @Before
@@ -436,7 +438,7 @@ class WebExtensionTest {
             put("direction", "DOWN")
         }
 
-        controller.handleMessageForTest(WebExtensionController.SPATIAL_NATIVE_APP_ID, message)
+        controller.handleMessageForTest(SPATIAL_NAV_EXTENSION_ID, message)
 
         verify(exactly = 1) { module.sendViewEvent(77, "onFocusExit", any()) }
     }
@@ -455,7 +457,7 @@ class WebExtensionTest {
             put("direction", "")
         }
 
-        controller.handleMessageForTest(WebExtensionController.SPATIAL_NATIVE_APP_ID, message)
+        controller.handleMessageForTest(SPATIAL_NAV_EXTENSION_ID, message)
 
         verify(exactly = 0) { module.sendViewEvent(any(), "onFocusExit", any()) }
     }
@@ -474,9 +476,53 @@ class WebExtensionTest {
             put("direction", "up")
         }
 
-        controller.handleMessageForTest(WebExtensionController.SPATIAL_NATIVE_APP_ID, message)
+        controller.handleMessageForTest(SPATIAL_NAV_EXTENSION_ID, message)
 
         verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
+    }
+
+    @Test
+    fun `focusExit from an untrusted extension is dropped before view lookup`() {
+        // The signal steers host focus, so it is gated exactly like
+        // simulateClick: before the fix any installed extension could forge it.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val message = JSONObject().apply {
+            put("type", "focusExit")
+            put("direction", "up")
+        }
+
+        controller.handleMessageForTest("evil@attacker.example", message)
+
+        verify(exactly = 0) { GeckoSessionManager.getAllViews() }
+    }
+
+    @Test
+    fun `focusExit with an invalid direction is dropped even from a trusted extension`() {
+        // Positive control in the same test: a valid direction from the same
+        // extension reaches the view.
+        mockkObject(GeckoSessionManager)
+        mockkObject(GeckoViewPackage.Companion)
+        val module: GeckoViewModule = mockk(relaxed = true)
+        val view: GeckoView = mockk(relaxed = true)
+        every { view.id } returns 78
+        every { GeckoViewPackage.getModuleInstance() } returns module
+        every { GeckoSessionManager.getAllViews() } returns listOf(view)
+
+        val controller = WebExtensionController(runtime)
+        for (bad in listOf("diagonal", "up-left", "UPWARDS", "u p")) {
+            controller.handleMessageForTest(
+                SPATIAL_NAV_EXTENSION_ID,
+                JSONObject().apply { put("type", "focusExit"); put("direction", bad) },
+            )
+        }
+        verify(exactly = 0) { module.sendViewEvent(any(), "onFocusExit", any()) }
+
+        controller.handleMessageForTest(
+            SPATIAL_NAV_EXTENSION_ID,
+            JSONObject().apply { put("type", "focusExit"); put("direction", "left") },
+        )
+        verify(exactly = 1) { module.sendViewEvent(78, "onFocusExit", any()) }
     }
 
     // ========== onWebExtensionMessage fan-out + modality extraction ==========
@@ -757,6 +803,104 @@ class WebExtensionTest {
         portDelegate.captured.onPortMessage(result, port)
 
         verify { promise.resolve("Example") }
+    }
+
+    @Test
+    fun `eval result arriving on a port other than the request's port is dropped`() {
+        // Strict identity (Class A1): a document that replaced the original one
+        // connects a fresh port under the same key. A result replayed or forged
+        // on it must not settle the old document's evaluation. Before the fix
+        // any bridge port could settle any pending eval.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (portA, _) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-a")
+        val posted = slot<JSONObject>()
+        every { portA.postMessage(capture(posted)) } returns Unit
+        val delegateA = slot<WebExtension.PortDelegate>()
+        every { portA.setDelegate(capture(delegateA)) } returns Unit
+
+        controller.connectPortForTest(portA)
+        val promise: Promise = mockk(relaxed = true)
+        controller.evaluateJavaScript("session-a", "1+1", promise)
+        val requestId = posted.captured.getString("requestId")
+
+        // A second document connects a new bridge port for the same session.
+        val (portB, _) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-a")
+        val delegateB = slot<WebExtension.PortDelegate>()
+        every { portB.setDelegate(capture(delegateB)) } returns Unit
+        controller.connectPortForTest(portB)
+
+        val result = JSONObject().apply {
+            put("type", WebExtensionController.EVAL_RESULT_TYPE)
+            put("requestId", requestId)
+            put("result", "forged")
+        }
+        // Delivery on the NEW port must not settle the OLD port's eval...
+        delegateB.captured.onPortMessage(result, portB)
+        verify(exactly = 0) { promise.resolve(any()) }
+        verify(exactly = 0) { promise.reject(any(), any()) }
+
+        // ...while delivery on the request's own port still settles (positive control).
+        delegateA.captured.onPortMessage(result, portA)
+        verify { promise.resolve("forged") }
+    }
+
+    @Test
+    fun `eval result from a non-bridge extension port is dropped`() {
+        // The input-trusted spatial-nav extension is a different principal for
+        // the eval channel: even with a valid requestId its result must be
+        // ignored. Positive control: the genuine bridge port settles.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (bridgePort, _) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-a")
+        val posted = slot<JSONObject>()
+        every { bridgePort.postMessage(capture(posted)) } returns Unit
+        val bridgeDelegate = slot<WebExtension.PortDelegate>()
+        every { bridgePort.setDelegate(capture(bridgeDelegate)) } returns Unit
+
+        controller.connectPortForTest(bridgePort)
+        val promise: Promise = mockk(relaxed = true)
+        controller.evaluateJavaScript("session-a", "1+1", promise)
+        val requestId = posted.captured.getString("requestId")
+
+        val (foreignPort, _) = mockPort("spatial-navigation@geckoview.dev", "session-a")
+        val foreignDelegate = slot<WebExtension.PortDelegate>()
+        every { foreignPort.setDelegate(capture(foreignDelegate)) } returns Unit
+        controller.connectPortForTest(foreignPort)
+
+        val result = JSONObject().apply {
+            put("type", WebExtensionController.EVAL_RESULT_TYPE)
+            put("requestId", requestId)
+            put("result", "forged")
+        }
+        foreignDelegate.captured.onPortMessage(result, foreignPort)
+        verify(exactly = 0) { promise.resolve(any()) }
+
+        bridgeDelegate.captured.onPortMessage(result, bridgePort)
+        verify { promise.resolve("forged") }
+    }
+
+    @Test
+    fun `eval result via onMessage from a non-bridge extension is dropped`() {
+        // The onMessage transport shares the trust rule: only the internal
+        // bridge settles evaluations. Before the fix any installed extension
+        // could route EVAL_RESULT_TYPE through handleIncomingMessage.
+        val controller = WebExtensionController(runtime)
+        val promise: Promise = mockk(relaxed = true)
+        controller.seedPendingEvalForTest(requestId = "rid-forge", promise = promise)
+        val forged = JSONObject().apply {
+            put("type", WebExtensionController.EVAL_RESULT_TYPE)
+            put("requestId", "rid-forge")
+            put("result", "forged")
+        }
+
+        controller.handleMessageForTest("spatial-navigation@geckoview.dev", forged)
+        verify(exactly = 0) { promise.resolve(any()) }
+        verify(exactly = 0) { promise.reject(any(), any()) }
+
+        // Positive control: the bridge's own message settles the same eval.
+        controller.handleMessageForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, forged)
+        verify { promise.resolve("forged") }
     }
 
     @Test
