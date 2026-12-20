@@ -716,20 +716,105 @@ class GeckoViewModuleTest {
     fun `closing a session denies its pending permissions but not another session's`() {
         mockkObject(GeckoSessionManager)
         val sessionA: GeckoSession = mockk(relaxed = true)
+        val sessionB: GeckoSession = mockk(relaxed = true)
         every { GeckoSessionManager.getSessionKey(sessionA) } returns "session-a"
+        every { GeckoSessionManager.getSessionKey(sessionB) } returns "session-b"
 
         val resultA: GeckoResult<Int> = mockk(relaxed = true)
         val resultB: GeckoResult<Int> = mockk(relaxed = true)
 
         val module = newModule()
         module.storePendingPermission("perm-a", resultA, sessionA)
-        // An entry whose session never resolved a key falls back to its timeout.
-        module.storePendingPermission("perm-unkeyed", resultB, null)
+        // Positive control: another session's entry must be untouched.
+        module.storePendingPermission("perm-b", resultB, sessionB)
 
         module.onSessionClosing("session-a")
 
         verify { resultA.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
         verify(exactly = 0) { resultB.complete(any()) }
+    }
+
+    @Test
+    fun `an unattributable permission request is denied immediately rather than stored`() {
+        // A request whose session is not in the pool can never be matched by a
+        // close notification — storing it would strand it for the full timeout
+        // with a dead page behind it. It must settle fail-closed at store time.
+        mockkObject(GeckoSessionManager)
+        val unpooled: GeckoSession = mockk(relaxed = true)
+        every { GeckoSessionManager.getSessionKey(unpooled) } returns null
+        val result: GeckoResult<Int> = mockk(relaxed = true)
+
+        val module = newModule()
+        module.storePendingPermission("perm-unpooled", result, unpooled)
+
+        // Immediate denial — no looper idling required.
+        verify { result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
+    }
+
+    @Test
+    fun `an unattributable prompt is dismissed immediately rather than stored`() {
+        // Same reasoning as permissions: a prompt from a session the pool
+        // cannot attribute would outlive its page. Dismiss at store time.
+        mockkObject(GeckoSessionManager)
+        val unpooled: GeckoSession = mockk(relaxed = true)
+        every { GeckoSessionManager.getSessionKey(unpooled) } returns null
+        val response: GeckoSession.PromptDelegate.PromptResponse = mockk(relaxed = true)
+        val alert: GeckoSession.PromptDelegate.AlertPrompt = mockk(relaxed = true)
+        every { alert.dismiss() } returns response
+        val result: GeckoResult<Any> = mockk(relaxed = true)
+
+        val module = newModule()
+        module.storePendingPrompt("p-unpooled", alert, result, unpooled)
+
+        verify { alert.dismiss() }
+        verify { result.complete(response) }
+    }
+
+    @Test
+    fun `a misrouted prompt resolution does not strip a permission's timeout`() {
+        // resolvePrompt with a PERMISSION id must no-op entirely — before the
+        // ordering fix it cancelled the permission's deny-timeout while leaving
+        // the entry behind, hanging the engine's GeckoResult forever.
+        mockkObject(GeckoSessionManager)
+        val session: GeckoSession = mockk(relaxed = true)
+        every { GeckoSessionManager.getSessionKey(session) } returns "session-x"
+        val permResult: GeckoResult<Int> = mockk(relaxed = true)
+
+        val module = newModule()
+        module.storePendingPermission("shared-id", permResult, session)
+
+        module.resolvePrompt("shared-id", true, null, null, null)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        // Nothing settled yet: the permission is still pending.
+        verify(exactly = 0) { permResult.complete(any()) }
+        // And its timeout is intact — it still denies at the deadline.
+        Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(PROMPT_TIMEOUT_BUFFER_MS))
+        verify { permResult.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
+    }
+
+    @Test
+    fun `a misrouted permission resolution does not strip a prompt's timeout`() {
+        // Symmetric to the prompt case: resolvePermission with a PROMPT id
+        // must leave the prompt's dismiss-timeout fully intact.
+        mockkObject(GeckoSessionManager)
+        val session: GeckoSession = mockk(relaxed = true)
+        every { GeckoSessionManager.getSessionKey(session) } returns "session-x"
+        val response: GeckoSession.PromptDelegate.PromptResponse = mockk(relaxed = true)
+        val alert: GeckoSession.PromptDelegate.AlertPrompt = mockk(relaxed = true)
+        every { alert.dismiss() } returns response
+        val result: GeckoResult<Any> = mockk(relaxed = true)
+
+        val module = newModule()
+        module.storePendingPrompt("shared-id", alert, result, session)
+
+        module.resolvePermission("shared-id", false)
+
+        verify(exactly = 0) { result.complete(any()) }
+        Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(PROMPT_TIMEOUT_BUFFER_MS))
+        verify { result.complete(response) }
     }
 
     @Test
@@ -754,6 +839,18 @@ class GeckoViewModuleTest {
         verify(exactly = 1) { resultA.complete(any()) }
     }
 
+    /**
+     * A session the pool recognizes under [key]. Production store calls always
+     * carry a poolable session — sessionless stores now settle immediately
+     * rather than waiting out a timeout, so timeout-path tests must key theirs.
+     */
+    private fun pooledSession(key: String): GeckoSession {
+        mockkObject(GeckoSessionManager)
+        val session: GeckoSession = mockk(relaxed = true)
+        every { GeckoSessionManager.getSessionKey(session) } returns key
+        return session
+    }
+
     @Test
     fun `schedulePromptTimeout dismisses a TextPrompt and completes its result`() {
         val response: GeckoSession.PromptDelegate.PromptResponse = mockk(relaxed = true)
@@ -762,7 +859,7 @@ class GeckoViewModuleTest {
         val result: GeckoResult<Any> = mockk(relaxed = true)
 
         val module = newModule()
-        module.storePendingPrompt("p-text", textPrompt, result)
+        module.storePendingPrompt("p-text", textPrompt, result, pooledSession("s-text"))
         Shadows.shadowOf(android.os.Looper.getMainLooper())
             .idleFor(java.time.Duration.ofMillis(PROMPT_TIMEOUT_BUFFER_MS))
 
@@ -778,7 +875,7 @@ class GeckoViewModuleTest {
         val result: GeckoResult<Any> = mockk(relaxed = true)
 
         val module = newModule()
-        module.storePendingPrompt("p-popup", wrapper, result)
+        module.storePendingPrompt("p-popup", wrapper, result, pooledSession("s-popup"))
         Shadows.shadowOf(android.os.Looper.getMainLooper())
             .idleFor(java.time.Duration.ofMillis(PROMPT_TIMEOUT_BUFFER_MS))
 
@@ -794,7 +891,7 @@ class GeckoViewModuleTest {
         val result: GeckoResult<Any> = mockk(relaxed = true)
 
         val module = newModule()
-        module.storePendingPrompt("p-bu", wrapper, result)
+        module.storePendingPrompt("p-bu", wrapper, result, pooledSession("s-bu"))
         Shadows.shadowOf(android.os.Looper.getMainLooper())
             .idleFor(java.time.Duration.ofMillis(PROMPT_TIMEOUT_BUFFER_MS))
 
@@ -810,7 +907,7 @@ class GeckoViewModuleTest {
         val result: GeckoResult<Any> = mockk(relaxed = true)
 
         val module = newModule()
-        module.storePendingPrompt("p-auth", wrapper, result)
+        module.storePendingPrompt("p-auth", wrapper, result, pooledSession("s-auth"))
         Shadows.shadowOf(android.os.Looper.getMainLooper())
             .idleFor(java.time.Duration.ofMillis(PROMPT_TIMEOUT_BUFFER_MS))
 
@@ -826,7 +923,7 @@ class GeckoViewModuleTest {
         val result: GeckoResult<Any> = mockk(relaxed = true)
 
         val module = newModule()
-        module.storePendingPrompt("p-unknown", Any(), result)
+        module.storePendingPrompt("p-unknown", Any(), result, pooledSession("s-unknown"))
         Shadows.shadowOf(android.os.Looper.getMainLooper())
             .idleFor(java.time.Duration.ofMillis(PROMPT_TIMEOUT_BUFFER_MS))
 
@@ -919,7 +1016,7 @@ class GeckoViewModuleTest {
         val result: GeckoResult<Any> = mockk(relaxed = true)
 
         val module = newModule()
-        module.storePendingPrompt("p-auth", wrapper, result)
+        module.storePendingPrompt("p-auth", wrapper, result, pooledSession("s-auth"))
         module.resolvePrompt("p-auth", confirm = true, text = "fromText", username = "alice", password = "secret")
 
         verify { wrapper.confirm("alice", "secret") }
@@ -935,7 +1032,7 @@ class GeckoViewModuleTest {
         val result: GeckoResult<Any> = mockk(relaxed = true)
 
         val module = newModule()
-        module.storePendingPrompt("p-auth", wrapper, result)
+        module.storePendingPrompt("p-auth", wrapper, result, pooledSession("s-auth"))
         module.resolvePrompt("p-auth", confirm = true, text = "positionalPw", username = "bob", password = null)
 
         verify { wrapper.confirm("bob", "positionalPw") }
@@ -949,7 +1046,7 @@ class GeckoViewModuleTest {
         val result: GeckoResult<Any> = mockk(relaxed = true)
 
         val module = newModule()
-        module.storePendingPrompt("p-auth", wrapper, result)
+        module.storePendingPrompt("p-auth", wrapper, result, pooledSession("s-auth"))
         module.resolvePrompt("p-auth", confirm = false, text = null, username = "bob", password = "secret")
 
         verify { wrapper.dismiss() }
@@ -1089,7 +1186,7 @@ class GeckoViewModuleTest {
         val result: GeckoResult<Any> = mockk(relaxed = true)
 
         val module = newModule()
-        module.storePendingPrompt("p-popup", wrapper, result)
+        module.storePendingPrompt("p-popup", wrapper, result, pooledSession("s-popup"))
         module.resolvePrompt("p-popup", confirm = true, text = null, username = null, password = null)
 
         verify { wrapper.respond(true) }
@@ -1104,7 +1201,7 @@ class GeckoViewModuleTest {
         val result: GeckoResult<Any> = mockk(relaxed = true)
 
         val module = newModule()
-        module.storePendingPrompt("p-bu", wrapper, result)
+        module.storePendingPrompt("p-bu", wrapper, result, pooledSession("s-bu"))
         module.resolvePrompt("p-bu", confirm = true, text = null, username = null, password = null)
 
         verify { wrapper.confirm(true) }
@@ -1126,7 +1223,7 @@ class GeckoViewModuleTest {
         val result: GeckoResult<Any> = mockk(relaxed = true)
 
         val module = newModule()
-        module.storePendingPrompt("p-auth", wrapper, result)
+        module.storePendingPrompt("p-auth", wrapper, result, pooledSession("s-auth"))
         // confirm=true but no username -> cannot authenticate -> dismiss.
         module.resolvePrompt("p-auth", confirm = true, text = null, username = null, password = "secret")
 

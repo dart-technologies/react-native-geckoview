@@ -180,8 +180,11 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     }
 
     private fun resolvePromptOnUiThread(promptId: String, confirm: Boolean, text: String?, username: String?, password: String?) {
-        cancelTimeout(promptId)
+        // Remove before cancelling: if the id actually belongs to a pending
+        // PERMISSION, cancelling first would strip its deny-timeout while the
+        // entry stays behind — a permanent engine hang from one misrouted id.
         val pending = pendingPrompts.remove(promptId) ?: return
+        cancelTimeout(promptId)
         val response = try {
             promptResponse(pending.prompt, confirm, text, username, password)
         } catch (e: Exception) {
@@ -250,8 +253,10 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     @ReactMethod
     fun resolvePermission(requestId: String, allow: Boolean) {
-        cancelTimeout(requestId)
+        // Same ordering as resolvePrompt: a misrouted prompt id must not
+        // strip this permission's deny-timeout.
         pendingPermissions.remove(requestId)?.let { info ->
+            cancelTimeout(requestId)
             info.result.complete(if (allow)
                 org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
             else
@@ -571,12 +576,38 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     fun storePendingPrompt(promptId: String, prompt: Any, result: GeckoResult<Any>, session: GeckoSession? = null) {
         val sessionKey = session?.let { GeckoSessionManager.getSessionKey(it) }
+        if (sessionKey == null) {
+            // A prompt whose session is not in the pool is either closing
+            // (the close notification has already fired, so nothing would
+            // ever settle it early) or foreign to this library. Storing it
+            // under a null key leaves it for the full timeout, during which a
+            // host answer completes a prompt whose page is gone. Settle it
+            // fail-closed right now instead.
+            GeckoLog.d(TAG, "Prompt from an unattributable session; dismissing immediately")
+            try {
+                dismissResponse(prompt)?.let { result.complete(it) }
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Error dismissing unattributable prompt", e)
+            }
+            return
+        }
         pendingPrompts[promptId] = PromptInfo(prompt, result, sessionKey)
         schedulePromptTimeout(promptId)
     }
 
     fun storePendingPermission(requestId: String, result: GeckoResult<Int>, session: GeckoSession? = null) {
         val sessionKey = session?.let { GeckoSessionManager.getSessionKey(it) }
+        if (sessionKey == null) {
+            // Same reasoning as storePendingPrompt: no close notification can
+            // match a null-keyed entry, so deny immediately, fail-closed.
+            GeckoLog.d(TAG, "Permission request from an unattributable session; denying immediately")
+            try {
+                result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Error denying unattributable permission", e)
+            }
+            return
+        }
         pendingPermissions[requestId] = PermissionInfo(result, sessionKey)
         schedulePermissionTimeout(requestId)
     }

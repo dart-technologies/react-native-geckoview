@@ -131,7 +131,10 @@ jobs:
           node-version-file: ".nvmrc"
 
       # The library has no runtime dependencies (react and react-native are peers),
-      # so what ships to consumers is its production dependency tree.
+      # so what ships to consumers is its production dependency tree. Note the
+      # corollary: with zero production dependencies this gate currently asserts
+      # nothing — it becomes load-bearing the day a runtime dependency is added.
+      # (Verified: `yarn npm audit` exits nonzero at/above --severity high.)
       - name: Audit root (shipped dependencies)
         run: corepack enable && yarn install --immutable && yarn npm audit --environment production --severity high --recursive
 

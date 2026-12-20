@@ -278,11 +278,13 @@ class GeckoViewNavigationDelegate(
      * across all external-launch types (Class C5 — per-type limits compose).
      */
     private fun confirmExternalLaunch(title: String, message: String, intent: Intent) {
+        // The activity check comes first: a slot claimed for a prompt that can
+        // never appear would suppress the next legitimate one for nothing.
+        val activity = context.currentActivity ?: return
         if (!claimExternalLaunchPromptSlot(viewId)) {
             GeckoLog.d(TAG, "Suppressing external-launch prompt inside the rate-limit window")
             return
         }
-        val activity = context.currentActivity ?: return
         activity.runOnUiThread {
             try {
                 AlertDialog.Builder(activity)

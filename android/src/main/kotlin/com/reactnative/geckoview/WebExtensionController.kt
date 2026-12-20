@@ -116,9 +116,37 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
         session.webExtensionController.setMessageDelegate(bridge, messageDelegate, NATIVE_APP_ID)
     }
 
+    /**
+     * Resolve the port serving (extensionId, sessionKey), preferring the exact
+     * key and falling back to the null key. A null-key port is either
+     * session-agnostic (a background-script sender never carries a session) or
+     * a content port whose session was not yet pooled at connect time. The
+     * second case is decidable by first use: when the owner now keys to the
+     * requested session the port migrates to its exact key; when it keys to a
+     * DIFFERENT session the port is foreign to this request — routing into it
+     * would execute or deliver in another view's document. [allowSessionAgnostic]
+     * controls the background-port case: message relays are session-agnostic by
+     * design, while document eval must be positively attributed.
+     */
+    private fun resolvePort(extensionId: String, sessionKey: String, allowSessionAgnostic: Boolean): WebExtension.Port? {
+        ports[PortKey(extensionId, sessionKey)]?.let { return it }
+        val fallback = ports[PortKey(extensionId, null)] ?: return null
+        val ownerSession = fallback.sender.session
+            ?: return if (allowSessionAgnostic) fallback else null
+        val ownerKey = GeckoSessionManager.getSessionKey(ownerSession) ?: return null
+        if (ownerKey != sessionKey) return null
+        synchronized(ports) {
+            if (ports[PortKey(extensionId, null)] === fallback &&
+                !ports.containsKey(PortKey(extensionId, ownerKey))) {
+                ports.remove(PortKey(extensionId, null))
+                ports[PortKey(extensionId, ownerKey)] = fallback
+            }
+        }
+        return fallback
+    }
+
     fun sendMessage(sessionKey: String, extensionId: String, message: String): Boolean {
-        val port = ports[PortKey(extensionId, sessionKey)]
-            ?: ports[PortKey(extensionId, null)]
+        val port = resolvePort(extensionId, sessionKey, allowSessionAgnostic = true)
             ?: return false
         return try {
             port.postMessage(JSONObject().apply {
@@ -133,12 +161,12 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
     }
 
     fun evaluateJavaScript(sessionKey: String, code: String, promise: Promise): Boolean {
-        // Same fallback as sendMessage: if the bridge port registered before
-        // its session could be keyed, it sits under the null key — still the
-        // same trusted principal, and strict port identity at result time is
-        // unaffected.
-        val port = ports[PortKey(INTERNAL_BRIDGE_EXTENSION_ID, sessionKey)]
-            ?: ports[PortKey(INTERNAL_BRIDGE_EXTENSION_ID, null)]
+        // Eval targets one specific document, so unlike sendMessage the
+        // null-key fallback must be positively attributed to this session:
+        // a port that belongs to another view would execute the host's code
+        // in the wrong document. Ports that connect before their session is
+        // pooled still resolve — resolvePort re-keys them lazily on first use.
+        val port = resolvePort(INTERNAL_BRIDGE_EXTENSION_ID, sessionKey, allowSessionAgnostic = false)
             ?: return false
         val requestId = UUID.randomUUID().toString()
         val timeout = Runnable {

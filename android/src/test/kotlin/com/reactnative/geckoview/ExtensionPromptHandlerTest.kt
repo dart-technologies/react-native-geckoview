@@ -44,6 +44,7 @@ class ExtensionPromptHandlerTest {
         ): GeckoResult<*>
         fun onOptionalPrompt(ext: WebExtension, perms: Array<String>): GeckoResult<*>
         fun onExtensionDebugPrompt(ext: WebExtension): GeckoResult<*>
+        fun onSomeFuturePrompt(ext: WebExtension): GeckoResult<*>
     }
 
     private fun method(name: String) =
@@ -163,10 +164,36 @@ class ExtensionPromptHandlerTest {
     }
 
     @Test
-    fun `a truly unhandled method name returns null`() {
-        // Deny-by-default for unknown signatures: the handler returns null,
-        // which the proxy surfaces as "no opinion".
+    fun `an unrecognized GeckoResult-returning prompt method resolves DENY`() {
+        // Deny-by-default means exactly that: a prompt method this dispatch
+        // does not know — e.g. one a future GeckoView adds — must refuse.
+        // Returning null would hand the decision to the engine default, which
+        // is not guaranteed to deny.
+        val result = handler.invoke(proxy, method("onSomeFuturePrompt"), arrayOf(extWithId(allowedId)))
+        assertNotNull(result)
+        assertEquals(AllowOrDeny.DENY, resolve(result))
+    }
+
+    @Test
+    fun `a truly unhandled non-prompt method still returns null`() {
+        // Methods that cannot carry a prompt decision (no GeckoResult return)
+        // fall through to null — the proxy's "no opinion" — as before.
         val getClass = Any::class.java.getMethod("getClass")
         assertNull(handler.invoke(proxy, getClass, null))
+    }
+
+    @Test
+    fun `onUpdatePrompt denies escalation arriving as a Collection rather than an array`() {
+        // The escalation scan must not depend on the runtime container type:
+        // permissions surfaced as a List under some SDK variant escalate the
+        // same way or the array-only cast is a fail-open hole.
+        val current = extWithId(allowedId)
+        val updated = extWithId(allowedId)
+        val result = handler.invoke(
+            proxy,
+            method("onUpdatePrompt"),
+            arrayOf(current, updated, listOf("camera"), emptyArray<String>()),
+        )
+        assertEquals(AllowOrDeny.DENY, resolve(result))
     }
 }
