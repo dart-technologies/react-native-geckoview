@@ -212,6 +212,15 @@ class GeckoViewManagerImpl {
      * pooled.
      */
     fun onDropViewInstance(view: GeckoView) {
+        // Ownership must be captured before unregistering. A second view bound
+        // to the same sessionKey steals the session — and stripping delegates
+        // here anyway would silently disable the navigation scheme gate, the
+        // prompt funnel, and permission mediation on the SURVIVING view. Only
+        // the session's registered owner performs teardown; a session with no
+        // registered owner has no surviving view to protect.
+        val sessionAtDrop = view.session
+        val ownsSession = sessionAtDrop != null &&
+            GeckoSessionManager.getView(sessionAtDrop).let { it == null || it === view }
         GeckoSessionManager.unregisterView(view)
         val closeOnDrop = closeSessionOnDropMap.remove(view) == true
         // The key of the session to close with this view, if it's still pooled:
@@ -222,8 +231,8 @@ class GeckoViewManagerImpl {
             audioFocusMap.remove(view)
             pendingUris.remove(view)
             desktopModeMap.remove(view)
-            val session = view.session
-            if (session != null) {
+            val session = sessionAtDrop
+            if (session != null && ownsSession) {
                 if (closeOnDrop) closingKey = GeckoSessionManager.getSessionKey(session)
                 session.navigationDelegate = null
                 session.promptDelegate = null

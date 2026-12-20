@@ -349,11 +349,20 @@ export default function App(): React.JSX.Element {
     // Navigation Handlers
     // ========================================================================
 
-    const loadUrlOrSearch = useCallback((input: string) => {
+    // Bound error-driven recovery: retrying the same failing URI forever
+    // loops reload → error → reload on any persistent failure (offline,
+    // TLS, blocked domain). One recovery attempt per URI — reset only when
+    // the user deliberately re-enters it — then surface the error.
+    const errorRecoveryAttempts = useRef(new Set<string>());
+
+    const loadUrlOrSearch = useCallback((input: string, userInitiated = false) => {
         const trimmed = input.trim();
         try {
             const uri = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
             if (uri.hostname) {
+                // A human re-entering the address deliberately retries it;
+                // error-driven recovery must not reset its own budget.
+                if (userInitiated) errorRecoveryAttempts.current.delete(uri.toString());
                 setCurrentUri(uri);
                 geckoRef.current?.loadUrl(uri.toString());
             }
@@ -433,11 +442,6 @@ export default function App(): React.JSX.Element {
         setIsSecure(e.nativeEvent.isSecure);
     }, []);
 
-    // Bound error-driven recovery: retrying the same failing URI forever
-    // loops reload → error → reload on any persistent failure (offline,
-    // TLS, blocked domain). One recovery attempt per URI, then surface it.
-    const errorRecoveryAttempts = useRef(new Set<string>());
-
     const handlePageError = useCallback((e: { nativeEvent: PageErrorNativeEvent }) => {
         const { errorMessage, errorCategory, uri } = e.nativeEvent;
         console.error('❌ Navigation error:', errorCategory, errorMessage);
@@ -454,8 +458,6 @@ export default function App(): React.JSX.Element {
     const handleLocationChange = useCallback((e: { nativeEvent: LocationChangeNativeEvent }) => {
         const url = e.nativeEvent.url;
         console.log('📍 Location changed:', url);
-        // A committed navigation clears its recovery budget.
-        if (url) errorRecoveryAttempts.current.delete(url);
         // Don't update input for about:blank or internal pages
         if (url && !url.startsWith('about:') && !url.startsWith('javascript:')) {
             try {
@@ -579,7 +581,7 @@ export default function App(): React.JSX.Element {
                             style={[styles.urlInput, { color: theme.colors.onSurface }]}
                             value={inputUrl}
                             onChangeText={setInputUrl}
-                            onSubmitEditing={() => loadUrlOrSearch(inputUrl)}
+                            onSubmitEditing={() => loadUrlOrSearch(inputUrl, true)}
                             onFocus={() => setIsInputFocused(true)}
                             onBlur={() => setIsInputFocused(false)}
                             placeholder="Enter URL or search"

@@ -1,6 +1,6 @@
 declare const __DEV__: boolean;
 
-import React, { forwardRef, useImperativeHandle, useState } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
     NativeModules,
     Platform,
@@ -139,6 +139,15 @@ const GeckoViewModule: NativeGeckoViewModule = NativeModules.GeckoViewModule
         }
     ) as NativeGeckoViewModule);
 
+/**
+ * Configure security-sensitive Gecko runtime options. Must be called before
+ * the first GeckoView mounts.
+ *
+ * Rejects with `GECKO_RUNTIME_ALREADY_INITIALIZED` after first mount, and
+ * with `INVALID_OPTIONS` when an option is present but wrongly typed —
+ * JavaScript callers get no type-system protection, and a hanging promise
+ * here previously made misconfiguration invisible.
+ */
 export function configureGeckoViewSecurity(options: GeckoSecurityOptions): Promise<void> {
     return GeckoViewModule.configureSecurity(options);
 }
@@ -172,6 +181,25 @@ const GeckoView = forwardRef<GeckoViewRef, GeckoViewProps>((props, ref) => {
         sessionKey: props.sessionKey || `${DEFAULT_SESSION_KEY_PREFIX}-${++defaultSessionKeyCount}`,
         keyGenerated: !props.sessionKey,
     }));
+
+    const warnedSessionKeyChange = useRef(false);
+    useEffect(() => {
+        // The key is read once at mount — see the prop's documentation. A
+        // changed prop means the host expects a rebind that never happens;
+        // remounting (React `key`) is the supported path. Warn once, in dev.
+        if (
+            __DEV__ &&
+            !warnedSessionKeyChange.current &&
+            props.sessionKey != null &&
+            props.sessionKey !== sessionKey
+        ) {
+            warnedSessionKeyChange.current = true;
+            console.warn(
+                `GeckoView: sessionKey prop changed from "${sessionKey}" to "${props.sessionKey}" after mount; ` +
+                'the change is ignored. Remount the view (change its React key) to rebind.'
+            );
+        }
+    }, [props.sessionKey, sessionKey]);
 
     useImperativeHandle(
         ref,

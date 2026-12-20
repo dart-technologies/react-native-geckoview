@@ -67,6 +67,9 @@ class GeckoViewManagerImplTest {
         // Mock GeckoSessionManager behavior
         every { GeckoSessionManager.init(any()) } returns Unit
         every { GeckoSessionManager.getOrCreateSession(any()) } returns session
+        // Drop-teardown ownership: default to no surviving co-owner, so the
+        // dropped view performs teardown exactly as before.
+        every { GeckoSessionManager.getView(any()) } returns null
         // The UX gate is process-wide and init is stubbed out: open it explicitly
         // so setSessionKey doesn't depend on which test class ran first.
         GeckoSessionManager.setPlaybackAllowed(true)
@@ -297,6 +300,41 @@ class GeckoViewManagerImplTest {
         // A media delegate this library didn't attach is dropped too.
         verify { session.mediaSessionDelegate = null }
         verify { geckoView.releaseSession() }
+    }
+
+    @Test
+    fun `onDropViewInstance leaves delegates intact when another view owns the session`() {
+        // Two views bound to one sessionKey: the second steals the session and
+        // re-registers ownership. When the FIRST view then drops, stripping the
+        // delegates would silently disable the surviving view's navigation
+        // scheme gate, prompt funnel, and permission mediation.
+        val survivor: GeckoView = mockk(relaxed = true)
+        every { geckoView.session } returns session
+        every { GeckoSessionManager.getView(session) } returns survivor
+
+        manager.onDropViewInstance(geckoView)
+
+        verify(exactly = 0) { session.navigationDelegate = null }
+        verify(exactly = 0) { session.promptDelegate = null }
+        verify(exactly = 0) { session.permissionDelegate = null }
+        verify(exactly = 0) { session.progressDelegate = null }
+        verify(exactly = 0) { session.contentDelegate = any() }
+        verify(exactly = 0) { session.mediaSessionDelegate = any() }
+        // The view still lets go of its own session reference.
+        verify { geckoView.releaseSession() }
+    }
+
+    @Test
+    fun `onDropViewInstance strips delegates when the dropped view owns the session`() {
+        // Positive control for the ownership guard: the registered owner
+        // dropping must tear down exactly as before.
+        every { geckoView.session } returns session
+        every { GeckoSessionManager.getView(session) } returns geckoView
+
+        manager.onDropViewInstance(geckoView)
+
+        verify { session.navigationDelegate = null }
+        verify { session.promptDelegate = null }
     }
 
     @Test
