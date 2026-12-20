@@ -627,6 +627,60 @@ class MediaDelegateTest {
     }
 
     @Test
+    fun `media starting during a duck is muted with everything else`() {
+        // A duck covers playback, not a moment in time: a media element the
+        // page starts mid-duck must not blast over whatever the user is
+        // being ducked for.
+        val mediaSession2: MediaSession = mockk(relaxed = true)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        verify(exactly = 1) { mediaSession.muteAudio(true) }
+
+        mediaDelegate.onPlay(session, mediaSession2)
+
+        verify(exactly = 1) { mediaSession2.muteAudio(true) }
+        // The gain then unmutes both.
+        mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        verify(exactly = 1) { mediaSession.muteAudio(false) }
+        verify(exactly = 1) { mediaSession2.muteAudio(false) }
+    }
+
+    @Test
+    fun `media resuming during a duck is muted again`() {
+        // Pause-and-resume inside one duck window while other media keeps
+        // playing (the focus is never given up, so the duck persists): the
+        // unmute on pause is for the silence, not for the playback that
+        // follows.
+        val mediaSession2: MediaSession = mockk(relaxed = true)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession2)
+        mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        mediaDelegate.onPause(session, mediaSession)
+        verify(exactly = 1) { mediaSession.muteAudio(false) }
+
+        mediaDelegate.onPlay(session, mediaSession)
+
+        verify(exactly = 2) { mediaSession.muteAudio(true) }
+    }
+
+    @Test
+    fun `deactivating one of two active media sessions still replays activated`() {
+        val mediaSession2: MediaSession = mockk(relaxed = true)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onActivated(session, mediaSession2)
+        mediaDelegate.onDeactivated(session, mediaSession)
+
+        mediaDelegate.attachToView(module, testViewId)
+
+        verify { module.sendViewEvent(testViewId, "onMediaSessionAction", match<WritableMap> {
+            it.getString("action") == "activated"
+        }) }
+    }
+
+    @Test
     fun `interleaved play pause from different sessions`() {
         val mediaSession2: MediaSession = mockk(relaxed = true)
         mediaDelegate = MediaDelegate(context, module, true, testViewId)
