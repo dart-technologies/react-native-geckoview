@@ -731,6 +731,44 @@ class GeckoViewModuleTest {
         verify { overResult.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
     }
 
+    @Test
+    fun `storePendingPrompt rejects when attribution is lost between resolution and insert`() {
+        // The close race: the key resolves, then releaseSession unindexes the
+        // session before the insert lock — the recheck inside the critical
+        // section must settle fail-closed rather than store an answerable
+        // entry for a dead page. Simulated by the second lookup going null.
+        val module = newModule()
+        val session: GeckoSession = mockk(relaxed = true)
+        mockkObject(GeckoSessionManager)
+        var lookups = 0
+        every { GeckoSessionManager.getSessionKey(session) } answers {
+            if (lookups++ == 0) "s-race" else null
+        }
+        val response: GeckoSession.PromptDelegate.PromptResponse = mockk(relaxed = true)
+        val alert: GeckoSession.PromptDelegate.AlertPrompt = mockk(relaxed = true)
+        every { alert.dismiss() } returns response
+        val result: GeckoResult<Any> = mockk(relaxed = true)
+
+        assertFalse(module.storePendingPrompt("p-race", alert, result, session))
+        verify { alert.dismiss() }
+        verify { result.complete(response) }
+    }
+
+    @Test
+    fun `storePendingPermission rejects when attribution is lost between resolution and insert`() {
+        val module = newModule()
+        val session: GeckoSession = mockk(relaxed = true)
+        mockkObject(GeckoSessionManager)
+        var lookups = 0
+        every { GeckoSessionManager.getSessionKey(session) } answers {
+            if (lookups++ == 0) "s-race-perm" else null
+        }
+        val result: GeckoResult<Int> = mockk(relaxed = true)
+
+        assertFalse(module.storePendingPermission("perm-race", result, session))
+        verify { result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
+    }
+
     // ========== configureSecurity option typing ==========
 
     @Test

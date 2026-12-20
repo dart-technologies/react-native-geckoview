@@ -112,6 +112,24 @@ class GeckoViewManagerImpl {
         } catch (e: Exception) {
             GeckoLog.w(TAG, "Failed to apply handleAudioFocus", e)
         }
+        // Recovery for the attach give-up: React Native never re-invokes
+        // setSessionKey for an unchanged prop, but every prop batch passes
+        // through here. If the bound session's navigation gate is missing —
+        // or still the detached floor — re-attach. A foreign view's real
+        // delegate satisfies the instanceof check, so this cannot steal
+        // ownership in multi-view sharing.
+        try {
+            val session = view.session
+            if (session != null && session.navigationDelegate !is GeckoViewNavigationDelegate) {
+                val themedContext = view.context as? ThemedReactContext
+                if (themedContext != null) {
+                    GeckoLog.w(TAG, "Bound session missing delegates, re-attaching after update")
+                    attachDelegates(themedContext, view, session)
+                }
+            }
+        } catch (e: Exception) {
+            GeckoLog.w(TAG, "Failed to re-attach delegates after update", e)
+        }
     }
 
     fun setContentBlockingEnabled(view: GeckoView, value: Boolean) {
@@ -216,7 +234,16 @@ class GeckoViewManagerImpl {
                     }
                 }, 100)
             } else {
-                GeckoLog.w(TAG, "GeckoViewModule not available after retries, delegates not attached")
+                // Never leave null as the terminal state: a bound session with
+                // no navigation delegate is the engine-default load-everything
+                // posture, permanently — React Native does not re-invoke
+                // setSessionKey for an unchanged prop. The detached gate is
+                // the fail-closed floor (host-driven loads still work; the
+                // gesture funnels are denied) until a later prop batch re-arms
+                // the real delegates through onAfterUpdateTransaction or a
+                // rebind through setSessionKey.
+                GeckoLog.w(TAG, "GeckoViewModule not available after retries, installing detached gate as floor")
+                session.navigationDelegate = DetachedNavigationDelegate
             }
         } catch (e: Exception) {
             GeckoLog.e(TAG, "Error attaching delegates", e)
