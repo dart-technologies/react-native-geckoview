@@ -822,12 +822,20 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             eventName
         }
         GeckoLog.d(TAG, "Sending view event")
-        val dispatcher = UIManagerHelper.getEventDispatcher(reactApplicationContext)
-        if (dispatcher == null) {
-            GeckoLog.d(TAG, "No EventDispatcher for view; dropping event")
-            return
+        try {
+            val dispatcher = UIManagerHelper.getEventDispatcher(reactApplicationContext)
+            if (dispatcher == null) {
+                GeckoLog.d(TAG, "No EventDispatcher for view; dropping event")
+                return
+            }
+            dispatcher.dispatchEvent(GeckoGenericEvent(-1, viewId, nativeEventName, params))
+        } catch (e: Exception) {
+            // Event emission is best-effort signaling: a failure — such as
+            // dispatching through a React instance mid-teardown — must never
+            // propagate back into the GeckoView delegate callback that
+            // produced the event.
+            GeckoLog.w(TAG, "Failed to dispatch view event", e)
         }
-        dispatcher.dispatchEvent(GeckoGenericEvent(-1, viewId, nativeEventName, params))
     }
 
     companion object {

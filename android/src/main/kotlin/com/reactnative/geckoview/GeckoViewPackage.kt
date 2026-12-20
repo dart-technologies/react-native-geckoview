@@ -55,7 +55,15 @@ class GeckoViewPackage : BaseReactPackage() {
         GeckoLog.d(TAG, "getModule called")
         return when (name) {
             "GeckoViewModule" -> {
-                if (moduleInstance == null) {
+                // Keyed to the requesting context: a React instance reload
+                // (teardown plus recreation) re-enters here with a fresh
+                // ReactApplicationContext, and handing back the stale
+                // instance would bind every security-relevant view event to
+                // the destroyed context's dead emitter for the rest of the
+                // process lifetime — the same torn-down-instance retention
+                // GeckoSessionManager's weak module set exists to avoid.
+                if (moduleInstance == null ||
+                    moduleInstance?.reactApplicationContext !== reactContext) {
                     moduleInstance = GeckoViewModule(reactContext)
                 }
                 moduleInstance

@@ -269,13 +269,18 @@ class GeckoViewManagerImpl {
                 // Never leave null as the terminal state: a bound session with
                 // no navigation delegate is the engine-default load-everything
                 // posture, permanently — React Native does not re-invoke
-                // setSessionKey for an unchanged prop. The detached gate is
-                // the fail-closed floor (host-driven loads still work; the
-                // gesture funnels are denied) until a later prop batch re-arms
-                // the real delegates through onAfterUpdateTransaction or a
-                // rebind through setSessionKey.
-                GeckoLog.w(TAG, "GeckoViewModule not available after retries, installing detached gate as floor")
-                session.navigationDelegate = DetachedNavigationDelegate
+                // setSessionKey for an unchanged prop. The full detached floor
+                // is the fail-closed posture (host-driven loads still work;
+                // the gesture funnels are denied) until a later prop batch
+                // re-arms the real delegates through onAfterUpdateTransaction
+                // or a rebind through setSessionKey. The SHARED strip matters
+                // here beyond the navigation slice: when this give-up follows
+                // a steal, the session still carries the previous owner's
+                // armed prompt/permission/content delegates attributed to
+                // that view's id — leaving them in place would keep funneling
+                // the stolen session's interactive surface to the wrong view.
+                GeckoLog.w(TAG, "GeckoViewModule not available after retries, installing detached floor")
+                stripInteractiveDelegates(session, session.isOpen)
             }
         } catch (e: Exception) {
             GeckoLog.e(TAG, "Error attaching delegates", e)
