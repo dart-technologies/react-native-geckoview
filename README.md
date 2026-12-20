@@ -4,22 +4,23 @@ A React Native wrapper for Mozilla's [GeckoView](https://github.com/mozilla/geck
 
 ## Version Information
 
-**GeckoView Version**: 150.0.20260415192539
+**GeckoView Version**: 162.0.20261214154921
 - [GeckoView JavaDoc](https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/package-summary.html)
 - [GeckoView Changelog](https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/doc-files/CHANGELOG)
 - [Mozilla Maven Repository](https://maven.mozilla.org/maven2/)
 
 **Build Requirements**:
-- React Native: **0.85+** (Expo SDK 56-aligned)
-- Gradle: 9.1.0
-- Android Gradle Plugin: 8.12.0
-- Kotlin: 2.2.20
-- Android compileSdkVersion: 36
-- Android minSdkVersion: 26 (GeckoView 150 requires API 26+)
+- React Native: **0.88+** (Expo SDK 58-aligned)
+- Gradle: 9.4.1
+- Android Gradle Plugin: 9.2.1
+- Kotlin: compiler 2.4.20, stdlib 2.4.21 (split pin — see `android/versions.json`)
+- Android compileSdk: 37.2 (a GeckoView requirement)
+- Android targetSdkVersion: 36
+- Android minSdkVersion: 26
 
 ## New Architecture (Fabric) Only
 
-This library targets React Native 0.85+, which is **New-Architecture-only**.
+This library targets React Native 0.88+, which is **New-Architecture-only**.
 The `com.facebook.react` Gradle plugin runs codegen unconditionally, builds
 `libreact_codegen_geckoviewspec.so`, and registers the GeckoView
 ComponentDescriptor automatically. No `newArchEnabled` flag needed.
@@ -48,7 +49,7 @@ allprojects {
 
 ## Features
 
-- ✅ GeckoView 150 with modern web platform support
+- ✅ GeckoView 162 with modern web platform support
 - ✅ Media playback with audio focus management
 - ✅ Page load progress events and security monitoring
 - ✅ Enhanced Tracking Protection (ETP)
