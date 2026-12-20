@@ -13,9 +13,15 @@ class GeckoViewPackage : BaseReactPackage() {
     companion object {
         private const val TAG = "GeckoViewPackage"
 
-        // Singleton module instance - shared across all lookups
+        // Singleton module instance per React instance - shared across all
+        // lookups. The context is tracked alongside: BaseJavaModule keeps its
+        // reactApplicationContext protected, so ownership of the instance
+        // cannot be read back off the module itself.
         @Volatile
         private var moduleInstance: GeckoViewModule? = null
+
+        @Volatile
+        private var moduleContext: ReactApplicationContext? = null
 
         fun getModuleInstance(): GeckoViewModule? = moduleInstance
 
@@ -61,12 +67,18 @@ class GeckoViewPackage : BaseReactPackage() {
                 // instance would bind every security-relevant view event to
                 // the destroyed context's dead emitter for the rest of the
                 // process lifetime — the same torn-down-instance retention
-                // GeckoSessionManager's weak module set exists to avoid.
-                if (moduleInstance == null ||
-                    moduleInstance?.reactApplicationContext !== reactContext) {
-                    moduleInstance = GeckoViewModule(reactContext)
+                // GeckoSessionManager's weak module set exists to avoid. The
+                // creation is synchronized: a check-then-act race could split
+                // the registry — React Native registering the instance its own
+                // call returned while the singleton ends up the loser's —
+                // leaving prompts stored on a module nobody can answer.
+                synchronized(this) {
+                    if (moduleInstance == null || moduleContext !== reactContext) {
+                        moduleInstance = GeckoViewModule(reactContext)
+                        moduleContext = reactContext
+                    }
+                    moduleInstance
                 }
-                moduleInstance
             }
             else -> null
         }
