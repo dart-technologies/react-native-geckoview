@@ -73,6 +73,14 @@ export interface PopupPromptPayload {
     type: string;
 }
 
+/**
+ * Informational payload for a denied popup-style navigation. Carries no
+ * `promptId`: the denial is final and `resolvePrompt` cannot answer it.
+ */
+export interface PopupBlockedPayload {
+    targetUri?: string;
+}
+
 export interface BeforeUnloadPromptPayload {
     promptId: string;
     type: string;

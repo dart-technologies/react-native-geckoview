@@ -53,12 +53,16 @@ class GeckoViewNavigationDelegate(
             return null
         }
 
+        // Informational only: unlike the onPopupPrompt path, this result type
+        // (GeckoResult<GeckoSession>) cannot be deferred for a host decision —
+        // answering it would mean materializing a new window, which is host
+        // product scope. So no promptId is emitted: a host must never be shown
+        // an "Allow" button that silently resolves nothing. The targetUri is
+        // included so the host can offer to open it in the current view.
         val params = com.facebook.react.bridge.Arguments.createMap().apply {
             putString("targetUri", uri)
-            putString("type", "popup")
-            putString("promptId", java.util.UUID.randomUUID().toString())
         }
-        module.sendViewEvent(viewId, "onGeckoPopup", params)
+        module.sendViewEvent(viewId, "onGeckoPopupBlocked", params)
 
         return null
     }

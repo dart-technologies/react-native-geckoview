@@ -75,6 +75,7 @@ class GeckoViewManager :
         "topGeckoConfirm" to mapOf("registrationName" to "onGeckoConfirm"),
         "topGeckoPrompt" to mapOf("registrationName" to "onGeckoPrompt"),
         "topGeckoPopup" to mapOf("registrationName" to "onGeckoPopup"),
+        "topGeckoPopupBlocked" to mapOf("registrationName" to "onGeckoPopupBlocked"),
         "topGeckoBeforeUnload" to mapOf("registrationName" to "onGeckoBeforeUnload"),
         "topGeckoAuth" to mapOf("registrationName" to "onGeckoAuth"),
         "topPermissionRequest" to mapOf("registrationName" to "onPermissionRequest"),

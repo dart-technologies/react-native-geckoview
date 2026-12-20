@@ -13,6 +13,7 @@ import type {
     PageStartPayload,
     PageStopPayload,
     PermissionRequestPayload,
+    PopupBlockedPayload,
     PopupPromptPayload,
     ProgressChangePayload,
     SecurityChangePayload,
@@ -35,6 +36,7 @@ export type {
     PageStartPayload,
     PageStopPayload,
     PermissionRequestPayload,
+    PopupBlockedPayload,
     PopupPromptPayload,
     ProgressChangePayload,
     SecurityChangePayload,
@@ -137,8 +139,15 @@ export interface GeckoViewProps extends ViewProps {
     /** Fired when a page calls `window.prompt()`. Resolve via `resolvePrompt`. */
     onGeckoPrompt?: GeckoEventHandler<TextPromptPayload>;
 
-    /** Fired when a page attempts to open a popup window. */
+    /** Fired when a page attempts to open a popup window. Resolve via `resolvePrompt`. */
     onGeckoPopup?: GeckoEventHandler<PopupPromptPayload>;
+    /**
+     * Fired when a popup-style navigation (`target=_blank`, `window.open`
+     * without popup features) is denied. Informational only — carries no
+     * `promptId` and cannot be answered via `resolvePrompt`; `targetUri` is
+     * included so the host may offer to open it in the current view.
+     */
+    onGeckoPopupBlocked?: GeckoEventHandler<PopupBlockedPayload>;
     /** Fired on `beforeunload` navigation confirmation. */
     onGeckoBeforeUnload?: GeckoEventHandler<BeforeUnloadPromptPayload>;
     /** Fired on HTTP basic/digest auth challenges. */

@@ -62,6 +62,9 @@ interface NativeProps extends ViewProps {
         targetUri?: string;
         type: string;
     }>;
+    onGeckoPopupBlocked?: CodegenTypes.DirectEventHandler<{
+        targetUri?: string;
+    }>;
     onGeckoBeforeUnload?: CodegenTypes.DirectEventHandler<{
         promptId: string;
         type: string;

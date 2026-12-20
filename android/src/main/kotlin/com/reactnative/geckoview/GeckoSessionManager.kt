@@ -100,9 +100,15 @@ object GeckoSessionManager {
      * The pooled session for [key] if a view has opened it, else null. Never
      * creates or opens a session, so it is safe on any thread; ref methods
      * treat null as "session unavailable".
+     *
+     * A session whose content process died is closed by GeckoView itself, so
+     * it must not be handed out either: ref methods on a closed GeckoSession
+     * throw or silently lose the navigation, and the designed recovery is the
+     * host remounting the view after onContentProcessGone. Reopening is a
+     * UI-thread operation and cannot happen here — this is safe on any thread.
      */
     fun getOpenSession(key: String): GeckoSession? =
-        if (openedSessionKeys.contains(key)) sessions[key] else null
+        if (openedSessionKeys.contains(key)) sessions[key]?.takeIf { it.isOpen } else null
 
     /**
      * UI thread only (GeckoSession.close asserts it). Registered modules drop
