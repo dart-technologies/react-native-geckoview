@@ -413,19 +413,23 @@ const MyComponent: React.FC = () => {
 
 ## Security
 
-See the [CHANGELOG `[Unreleased]` entry](CHANGELOG.md#unreleased) for the
+The threat model, trust-boundary inventory, host integration contract, and
+residual-risk register live in [SECURITY.md](SECURITY.md). See the
+[CHANGELOG `[Unreleased]` entry](CHANGELOG.md#unreleased) for the
 security-audit baseline. Quick summary of what the library enforces:
 
 | Surface | Enforcement |
 |---|---|
 | `loadUrl` / `setSource` / popup URIs | Scheme allowlist: `http`, `https`, `about` only |
 | `onLoadRequest` (top-frame + subframe) | `javascript:`, `data:`, `file:`, `content:`, `blob:` denied |
-| `intent://` handling | Selector/component cleared, grant-URI flags masked, `BROWSABLE` required, dangerous data schemes rejected |
+| `intent://` handling | Rebuilt as a plain `VIEW` intent: only the validated http(s) data survives — no extras, flags, package pinning, or component authority; dangerous data schemes rejected |
 | `installWebExtension` | Path validated against `../`, `%2e`, `\`, null bytes, absolute paths |
 | Extension update prompts | Installed delegate denies new permissions/origins + unlisted IDs |
 | Content-process sandbox | Enabled in all builds; sandbox-disable flags are never set |
 | Autoplay / DRM | Blocked unless `configureGeckoViewSecurity(...)` opts in before first mount |
 | Page console output | Off by default; optional in debug builds via `configureGeckoViewSecurity(...)` |
+| Focus-exit signals | Accepted only from input-trusted extensions with validated directions; the legacy page-writable title fallback is opt-in and off by default |
+| Eval results | Settle only from the internal bridge, only on the exact request port |
 
 Security-sensitive runtime options are opt-in via `configureGeckoViewSecurity(options)`,
 which must be called before the first `GeckoView` mount:
@@ -437,6 +441,7 @@ which must be called before the first `GeckoView` mount:
 | `enableConsoleOutput` | `boolean` | `false` | Forward page console output to logcat (debug builds only) |
 | `cookieBehavior` | `number` | `4` (`ACCEPT_NON_TRACKERS`) | GeckoView `ContentBlocking.CookieBehavior` constant applied at runtime init |
 | `maxSnapshotPixels` | `number` | `16777216` (4096×4096) | Max `captureSnapshot` size before it rejects with `SNAPSHOT_TOO_LARGE` |
+| `allowLegacyTitleFocusExit` | `boolean` | `false` | Honor the page-writable `__FOCUS_EXIT__:` title prefix — enable only for pre-3.x spatial-navigation (see SECURITY.md) |
 
 Security-sensitive APIs are marked in the JSDoc of
 [src/types.ts](src/types.ts) and [index.tsx](index.tsx).

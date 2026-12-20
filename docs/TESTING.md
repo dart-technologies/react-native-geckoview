@@ -8,11 +8,14 @@ here rather than restating numbers.
 | Platform | Tests | Coverage |
 |----------|-------|----------|
 | **Kotlin** | 422 | 87% line / 80% branch (JaCoCo, report-only) |
-| **JavaScript** | 255 | 100% lines & branches (`src/**` + `index.tsx`) |
+| **JavaScript** | 260 | 97.8% lines / 95.7% branches — v8 provider, ratcheted at 97/94 (`src/**` + `index.tsx`) |
 | **E2E** | 13 | Detox integration (not run in CI — see [UPGRADE.md](UPGRADE.md)) |
 
-Counts are correct as of the last suite run; treat the running suites as the
-source of truth. The remaining Kotlin gap is Android-framework code
+Counts are correct as of the last suite run (2026-12-20: 260 JS); treat the
+running suites as the source of truth. The JavaScript coverage figures come
+from the v8 provider — the previous babel-provider configuration measured
+nothing at all because the library sources live outside jest's `rootDir`,
+and the zero thresholds hid it. The remaining Kotlin gap is Android-framework code
 (AudioManager, `AlertDialog` intent dialogs, `MotionEvent` synthesis,
 `SoLoader`) that needs instrumentation rather than unit tests.
 
