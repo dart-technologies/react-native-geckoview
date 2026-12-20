@@ -263,6 +263,16 @@ object GeckoSessionManager {
         synchronized(views) { views.entries.removeAll { it.value.get() == null || it.value.get() === view } }
     }
 
+    /**
+     * Drop [session]'s ownership registration if [view] is its registered
+     * owner — the rebind path's mirror of unregisterView: a session left
+     * behind when its owner view rebinds to another key is viewless and must
+     * not stay owned by a view that no longer displays it.
+     */
+    fun unregisterViewIfOwner(session: GeckoSession, view: org.mozilla.geckoview.GeckoView) {
+        synchronized(views) { if (views[session]?.get() === view) views.remove(session) }
+    }
+
     fun getView(session: GeckoSession): org.mozilla.geckoview.GeckoView? {
         return views[session]?.get()
     }
