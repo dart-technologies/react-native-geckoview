@@ -97,6 +97,44 @@ class GeckoViewPromptDelegateTest {
     }
 
     @Test
+    fun `popup prompt with a dangerous target scheme is denied without reaching the host`() {
+        // The asymmetric-twin regression guard: onNewSession dropped these,
+        // but the prompt path forwarded them unfiltered until the fix. The
+        // positive control in the same test proves the genuine path still
+        // reaches the host.
+        for (bad in listOf(
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "file:///etc/passwd",
+        )) {
+            every { popupWrapper.targetUri } returns bad
+            val result = promptDelegate.onPopupPrompt(session, popupPrompt)
+            assertNotNull(result)
+        }
+
+        verify(exactly = 0) { module.sendViewEvent(any(), "onGeckoPopup", any()) }
+        verify(exactly = 0) { module.storePendingPrompt(any(), any(), any()) }
+        // Every denied popup is answered immediately — the page must not hang.
+        verify(exactly = 3) { popupWrapper.respond(false) }
+
+        every { popupWrapper.targetUri } returns "https://example.com/popup"
+        promptDelegate.onPopupPrompt(session, popupPrompt)
+        verify(exactly = 1) { module.sendViewEvent(testViewId, "onGeckoPopup", any()) }
+    }
+
+    @Test
+    fun `popup prompt with a null target passes through to the host`() {
+        // window.open() without a URL carries no scheme to filter; the host
+        // decides on the popup itself.
+        every { popupWrapper.targetUri } returns null
+
+        promptDelegate.onPopupPrompt(session, popupPrompt)
+
+        verify(exactly = 1) { module.sendViewEvent(testViewId, "onGeckoPopup", any()) }
+        verify(exactly = 1) { module.storePendingPrompt(any(), popupWrapper, any()) }
+    }
+
+    @Test
     fun `distinct popup prompts generate distinct prompt ids`() {
         every { popupWrapper.targetUri } returns "https://a.com"
         val second: GeckoSession.PromptDelegate.PopupPrompt = mockk()

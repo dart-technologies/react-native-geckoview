@@ -11,6 +11,10 @@ class GeckoViewPromptDelegate(
     private val promptWrapperFactory: PromptWrapperFactory = DefaultPromptWrapperFactory()
 ) : GeckoSession.PromptDelegate {
 
+    companion object {
+        private const val TAG = "GeckoViewPromptDelegate"
+    }
+
     override fun onAlertPrompt(
         session: GeckoSession,
         prompt: GeckoSession.PromptDelegate.AlertPrompt
@@ -38,6 +42,18 @@ class GeckoViewPromptDelegate(
     ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
         val wrapper = promptWrapperFactory.createPopupPromptWrapper(prompt)
         val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+
+        // Same scheme gate as onNewSession (Class G4): until the fix the
+        // prompt path forwarded javascript:/data:/file: targets to host JS
+        // unfiltered even though the twin path dropped them. The prompt is
+        // answered with denial immediately — the page must not hang waiting
+        // for a decision we will never ask the host for.
+        if (!GeckoViewNavigationDelegate.isSafePopupUri(wrapper.targetUri)) {
+            GeckoLog.d(TAG, "Denying popup prompt with disallowed target scheme")
+            result.complete(wrapper.respond(false))
+            return result
+        }
+
         val promptId = UUID.randomUUID().toString()
         
         @Suppress("UNCHECKED_CAST")
