@@ -1070,6 +1070,7 @@ class GeckoViewModuleTest {
             putBoolean("allowDrm", true)
             putBoolean("allowAutoplay", true)
             putBoolean("enableConsoleOutput", true)
+            putBoolean("allowLegacyTitleFocusExit", true)
             putInt("cookieBehavior", ContentBlocking.CookieBehavior.ACCEPT_NONE)
             // ReadableMap has no putLong; doubles round-trip pixel counts.
             putDouble("maxSnapshotPixels", (1024.0 * 1024.0))
@@ -1083,6 +1084,7 @@ class GeckoViewModuleTest {
         assertTrue(captured.captured.allowDrm)
         assertTrue(captured.captured.allowAutoplay)
         assertTrue(captured.captured.enableConsoleOutput)
+        assertTrue(captured.captured.allowLegacyTitleFocusExit)
         verify { promise.resolve(null) }
     }
 
@@ -1105,6 +1107,8 @@ class GeckoViewModuleTest {
         assertFalse(captured.captured.allowDrm)
         assertFalse(captured.captured.allowAutoplay)
         assertFalse(captured.captured.enableConsoleOutput)
+        // Forgeable-signal opt-in must default off.
+        assertFalse(captured.captured.allowLegacyTitleFocusExit)
     }
 
     @Test
