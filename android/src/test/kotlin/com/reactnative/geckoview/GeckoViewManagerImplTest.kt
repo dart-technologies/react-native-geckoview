@@ -1124,7 +1124,48 @@ class GeckoViewManagerImplTest {
             .idleFor(java.time.Duration.ofMillis(500))
 
         verify { session.navigationDelegate = DetachedNavigationDelegate }
-        verify(exactly = 0) { session.promptDelegate = any() }
+        verify { session.promptDelegate = null }
+        verify { session.permissionDelegate = null }
+        verify { session.progressDelegate = null }
+    }
+
+    @Test
+    fun `attach give-up after a steal strips the previous owner's armed delegates`() {
+        // Steal carryover: view B binds a session view A had fully armed; the
+        // module never resolves, so B's attach gives up. A floor that only
+        // swaps the navigation delegate would leave A's prompt/permission
+        // delegates — still emitting to A's view id — armed on a session B
+        // now displays.
+        mockkObject(GeckoViewPackage.Companion)
+        val reactAppContext = mockk<com.facebook.react.bridge.ReactApplicationContext>(relaxed = true)
+        every { reactAppContext.getNativeModule(GeckoViewModule::class.java) } returns null
+        every { context.getNativeModule(GeckoViewModule::class.java) } returns null
+        every { context.reactApplicationContext } returns reactAppContext
+        every { GeckoViewPackage.getModuleInstance() } returns null
+        var held: GeckoSession? = null
+        every { geckoView.session } answers { held }
+        every { geckoView.setSession(any()) } answers { held = firstArg() }
+        every { geckoView.isAttachedToWindow } returns true
+        every { GeckoSessionManager.getView(session) } returns geckoView
+        val settings = mockk<GeckoSessionSettings>(relaxed = true)
+        every { session.settings } returns settings
+        // The carryover: A's armed delegates are still on the session.
+        val stolenPrompt = mockk<GeckoSession.PromptDelegate>(relaxed = true)
+        val stolenPermission = mockk<GeckoSession.PermissionDelegate>(relaxed = true)
+        var currentPrompt: GeckoSession.PromptDelegate? = stolenPrompt
+        var currentPermission: GeckoSession.PermissionDelegate? = stolenPermission
+        every { session.promptDelegate } answers { currentPrompt }
+        every { session.promptDelegate = any() } answers { currentPrompt = firstArg() }
+        every { session.permissionDelegate } answers { currentPermission }
+        every { session.permissionDelegate = any() } answers { currentPermission = firstArg() }
+
+        manager.setSessionKey(geckoView, "stolen-never-module")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(500))
+
+        verify { session.navigationDelegate = DetachedNavigationDelegate }
+        verify { session.promptDelegate = null }
+        verify { session.permissionDelegate = null }
     }
 
     @Test
