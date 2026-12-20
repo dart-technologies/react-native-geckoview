@@ -44,9 +44,11 @@ class MediaDelegate(
     private val playingMediaSessions = mutableSetOf<MediaSession>()
     // Muted for a duck, until focus comes back or the request is given up.
     private val duckedMediaSessions = mutableSetOf<MediaSession>()
-    // Between onActivated and onDeactivated, so a view that binds the session
-    // later can be told ([attachToView]).
-    private var activated = false
+    // The media sessions between onActivated and onDeactivated, so a view
+    // that binds the session later can be told ([attachToView]). Tracked per
+    // session like playback: one deactivating must not hide another still
+    // active.
+    private val activatedMediaSessions = mutableSetOf<MediaSession>()
     private var focusRequest: AudioFocusRequest? = null
 
     // Internal so tests can deliver focus changes.
@@ -85,6 +87,13 @@ class MediaDelegate(
         // additional media element would interrupt other audio for nothing.
         val wasEmpty = playingMediaSessions.isEmpty()
         playingMediaSessions.add(mediaSession)
+        // A duck in progress covers everything playing, including media that
+        // only starts or resumes now: otherwise it would blast at full volume
+        // over whatever the user is being ducked for.
+        if (duckedMediaSessions.isNotEmpty()) {
+            mediaSession.muteAudio(true)
+            duckedMediaSessions.add(mediaSession)
+        }
 
         if (handleAudioFocus && wasEmpty) {
             requestAudioFocus()
@@ -129,7 +138,7 @@ class MediaDelegate(
         // Likewise for a late activation: the view still showing the closed
         // session would be told its media is active.
         if (!session.isOpen) return
-        activated = true
+        activatedMediaSessions.add(mediaSession)
         // Don't request focus on activation, wait for actual play event
         val params = Arguments.createMap().apply {
             putString("action", "activated")
@@ -140,7 +149,7 @@ class MediaDelegate(
     override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) {
         GeckoLog.d(TAG, "onDeactivated called for MediaSession")
         unplay(mediaSession)
-        activated = false
+        activatedMediaSessions.remove(mediaSession)
 
         if (handleAudioFocus && playingMediaSessions.isEmpty()) {
             abandonAudioFocus()
@@ -177,7 +186,7 @@ class MediaDelegate(
     fun release() {
         playingMediaSessions.clear()
         duckedMediaSessions.clear()
-        activated = false
+        activatedMediaSessions.clear()
         if (handleAudioFocus) {
             abandonAudioFocus()
         }
@@ -217,7 +226,7 @@ class MediaDelegate(
     fun attachToView(module: GeckoViewModule, viewId: Int) {
         this.module = module
         this.viewId = viewId
-        if (activated) sendAction("activated")
+        if (activatedMediaSessions.isNotEmpty()) sendAction("activated")
         if (playingMediaSessions.isNotEmpty()) sendAction("play")
     }
 
