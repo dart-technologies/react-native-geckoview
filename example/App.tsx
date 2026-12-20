@@ -373,14 +373,23 @@ export default function App(): React.JSX.Element {
         // and must never reset it.
         if (userInitiated) errorRecoveryAttempts.current.clear();
         try {
-            const uri = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
-            if (uri.hostname) {
+            // Scheme-qualified input must never be https-prefixed: the ://
+            // test misses opaque schemes, so "about:blank" — a valid popup
+            // target the Open Here action passes here — became the meaningless
+            // https://about:blank and never loaded the blank page. Bare
+            // domains are the only inputs that earn the prefix.
+            const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+            const uri = new URL(hasScheme ? trimmed : `https://${trimmed}`);
+            if (uri.hostname || uri.protocol === 'about:') {
+                // about:blank is opaque but genuinely loadable, and the native
+                // gate allowlists the about scheme; other opaque or hostless
+                // URIs (file:///x, and — critically — javascript:) fall to the
+                // error branch below.
                 setCurrentUri(uri);
                 geckoRef.current?.loadUrl(uri.toString());
             } else {
-                // Opaque or hostless URIs (about:blank, file:///x, and —
-                // critically — javascript:) parse but cannot be loaded from
-                // the address bar. Surface that instead of swallowing the
+                // Opaque or hostless URIs that cannot be loaded from the
+                // address bar. Surface that instead of swallowing the
                 // submission.
                 setError(`Cannot load "${trimmed}" from the address bar`);
                 return;

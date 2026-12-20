@@ -286,15 +286,39 @@ describe('App', () => {
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
         });
 
+        it('an about:blank submission loads verbatim — the Open Here popup path', async () => {
+            // Blocked-popup targets arrive through this same funnel: the
+            // parser must not https-prefix opaque schemes — "about:blank"
+            // became the meaningless https://about:blank and never loaded.
+            const { getByPlaceholderText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'about:blank');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('about:blank');
+        });
+
+        it('a bare domain still earns the https prefix', async () => {
+            const { getByPlaceholderText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'example.com');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com/');
+        });
+
         it('a hostless address-bar submission surfaces feedback instead of silently swallowing', async () => {
             const { getByPlaceholderText, queryByText } = await render(<App />);
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
-            // file:///x parses (it carries ://) but has no hostname — pre-fix
-            // it was dropped with no load and no feedback. Inputs without
-            // :// (about:blank, javascript:) never reach this branch: the
-            // https:// prefixing turns them into invalid or search-bound URLs.
+            // file:///x parses with no hostname — pre-fix it was dropped with
+            // no load and no feedback. Opaque about: URIs no longer reach this
+            // branch: they are genuinely loadable and go through.
             await fireEvent.changeText(input, 'file:///etc/passwd');
             await fireEvent(input, 'submitEditing');
 

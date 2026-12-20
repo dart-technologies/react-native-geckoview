@@ -1421,6 +1421,61 @@ class GeckoViewModuleTest {
         verify(exactly = 0) { promise.resolve(any()) }
     }
 
+    // ========== native-modules-thread dispatch ==========
+    //
+    // React invokes module methods on the native-modules thread, and
+    // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
+    // thread. Every session-touching command must hop.
+
+    @Test
+    fun `loadUrl issued on the native-modules thread reaches the session on the UI thread`() {
+        val session: GeckoSession = mockk(relaxed = true)
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.isPlaybackAllowed() } returns true
+        every { GeckoSessionManager.getOpenSession("session-a") } returns session
+        var loadThread: Thread? = null
+        every { session.loadUri(any<String>()) } answers { loadThread = Thread.currentThread() }
+        val module = newModule()
+
+        val nativeModulesThread = Thread { module.loadUrl("session-a", "https://example.com") }
+        nativeModulesThread.start()
+        nativeModulesThread.join()
+        // Nothing yet: the command hopped rather than dying in the gate.
+        verify(exactly = 0) { session.loadUri(any<String>()) }
+
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify(exactly = 1) { session.loadUri("https://example.com") }
+        assertSame(android.os.Looper.getMainLooper().thread, loadThread)
+    }
+
+    @Test
+    fun `evaluateJavaScript issued on the native-modules thread reaches the bridge on the UI thread`() {
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.isPlaybackAllowed() } returns true
+        every { GeckoSessionManager.getOpenSession(any()) } returns mockk(relaxed = true)
+        mockkObject(GeckoRuntimeManager)
+        val controller: WebExtensionController = mockk(relaxed = true)
+        every { GeckoRuntimeManager.getWebExtensionController() } returns controller
+        var controllerThread: Thread? = null
+        every { controller.evaluateJavaScript(any(), any(), any()) } answers {
+            controllerThread = Thread.currentThread()
+            true
+        }
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        val nativeModulesThread = Thread { module.evaluateJavaScript("session-a", "1+1", promise) }
+        nativeModulesThread.start()
+        nativeModulesThread.join()
+        verify(exactly = 0) { controller.evaluateJavaScript(any(), any(), any()) }
+
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify(exactly = 1) { controller.evaluateJavaScript("session-a", "1+1", promise) }
+        assertSame(android.os.Looper.getMainLooper().thread, controllerThread)
+    }
+
     // ========== evaluateJavaScript — bridge connect-race retry ==========
     //
     // tryEvaluateJavaScript retries up to EVAL_BRIDGE_MAX_RETRIES (20 × 100ms)
