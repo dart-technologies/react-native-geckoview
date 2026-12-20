@@ -201,6 +201,11 @@ object GeckoRuntimeManager {
                 // dispatch does not know — e.g. one a future GeckoView adds —
                 // must resolve DENY, because returning null hands the decision
                 // back to the engine default, which is not guaranteed to refuse.
+                // Residual: if a future method's GeckoResult carries a payload
+                // type other than AllowOrDeny, unwrapping fails inside gecko's
+                // caller — a crashed dispatch still refuses the prompt, and is
+                // strictly safer than the engine-default null. The same residual
+                // applies to onUpdatePromptResult's return shape.
                 else -> when (method.returnType) {
                     GeckoResult::class.java -> {
                         GeckoLog.w(TAG, "Denying unrecognized extension prompt method: $name")

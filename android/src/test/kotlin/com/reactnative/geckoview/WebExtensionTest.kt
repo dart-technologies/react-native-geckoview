@@ -676,7 +676,7 @@ class WebExtensionTest {
         controller.handleMessageForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, result)
 
         verify(exactly = 0) { promise.resolve(any()) }
-        verify(exactly = 0) { promise.reject(any(), any()) }
+        verify(exactly = 0) { promise.reject(any<String>(), any<String>()) }
 
         controller.simulateEvalResultForTest("rid-1", "hello")
         verify { promise.resolve("hello") }
@@ -925,7 +925,7 @@ class WebExtensionTest {
         // Delivery on the NEW port must not settle the OLD port's eval...
         delegateB.captured.onPortMessage(result, portB)
         verify(exactly = 0) { promise.resolve(any()) }
-        verify(exactly = 0) { promise.reject(any(), any()) }
+        verify(exactly = 0) { promise.reject(any<String>(), any<String>()) }
 
         // ...while delivery on the request's own port still settles (positive control).
         delegateA.captured.onPortMessage(result, portA)
@@ -983,7 +983,7 @@ class WebExtensionTest {
 
         controller.handleMessageForTest("spatial-navigation@geckoview.dev", forged)
         verify(exactly = 0) { promise.resolve(any()) }
-        verify(exactly = 0) { promise.reject(any(), any()) }
+        verify(exactly = 0) { promise.reject(any<String>(), any<String>()) }
 
         // Positive control: the port-scoped channel settles the same eval.
         controller.simulateEvalResultForTest("rid-forge", "forged")
