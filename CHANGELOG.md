@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the target remains API 36 and the minimum remains API 26.
 - Keep the compiler and stdlib pins separate: Expo Modules v2 publishes its
   compiler plugin for Kotlin 2.4.20, while GeckoView 162 depends on stdlib
-  2.4.21. The app verifies the selected runtime graph before release builds.
+  2.4.21. Consuming apps should verify the resolved runtime graph in their own
+  release builds; the library pins both coordinates in `android/versions.json`.
 - Use public React Native component registration and host dependency alignment.
 - Close native sessions when AAOS playback is disallowed, keep a manual resume
   authorization latch, and remove released views from the weak session registry.

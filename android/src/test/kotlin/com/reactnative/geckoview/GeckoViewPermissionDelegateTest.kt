@@ -273,29 +273,44 @@ class GeckoViewPermissionDelegateTest {
     }
 
     @Test
-    fun `local network access permission reaches the host with its distinct permission string`() {
-        // End-to-end wiring check: the payload the host JS receives must carry
-        // "local_network_access", not "unknown". Before the mapping this test
-        // fails — the delegate always prompted, but with the generic string.
-        val perm = mockPermission(GeckoSession.PermissionDelegate.PERMISSION_LOCAL_NETWORK_ACCESS)
+    fun `every mapped permission type reaches the host with its distinct permission string`() {
+        // End-to-end wiring check across ALL mapped types, not just a sample
+        // (Class G4 — asymmetric twins): the payload the host receives must
+        // carry each distinct string, never "unknown". Before the mappings
+        // this test fails — the delegate prompted, but with the generic string.
+        val cases = listOf(
+            GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION to "geolocation",
+            GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION to "notification",
+            GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE to "persistent_storage",
+            GeckoSession.PermissionDelegate.PERMISSION_XR to "xr",
+            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE to "autoplay_audible",
+            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE to "autoplay_inaudible",
+            GeckoSession.PermissionDelegate.PERMISSION_TRACKING to "tracking",
+            GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS to "storage_access",
+            GeckoSession.PermissionDelegate.PERMISSION_LOCAL_DEVICE_ACCESS to "local_device_access",
+            GeckoSession.PermissionDelegate.PERMISSION_LOCAL_NETWORK_ACCESS to "local_network_access",
+        )
+        // Autoplay/DRM types auto-grant only when the host opts in; force the
+        // secure defaults so the case never depends on test-class ordering.
+        GeckoViewPermissionDelegate.autoGrantDrm = false
+        GeckoViewPermissionDelegate.autoGrantAutoplay = false
+        val capturedParams = mutableListOf<com.facebook.react.bridge.WritableMap>()
 
-        val result = permissionDelegate.onContentPermissionRequest(session, perm)
+        for ((constant, _) in cases) {
+            val perm = mockPermission(constant)
+            assertNotNull(permissionDelegate.onContentPermissionRequest(session, perm))
+        }
 
-        assertNotNull(result)
-        val params = io.mockk.slot<com.facebook.react.bridge.WritableMap>()
-        verify { module.sendViewEvent(testViewId, "onPermissionRequest", capture(params)) }
-        assertEquals("local_network_access", params.captured.getString("permission"))
-    }
-
-    @Test
-    fun `local device access permission reaches the host with its distinct permission string`() {
-        val perm = mockPermission(GeckoSession.PermissionDelegate.PERMISSION_LOCAL_DEVICE_ACCESS)
-
-        permissionDelegate.onContentPermissionRequest(session, perm)
-
-        val params = io.mockk.slot<com.facebook.react.bridge.WritableMap>()
-        verify { module.sendViewEvent(testViewId, "onPermissionRequest", capture(params)) }
-        assertEquals("local_device_access", params.captured.getString("permission"))
+        verify(exactly = cases.size) {
+            module.sendViewEvent(testViewId, "onPermissionRequest", capture(capturedParams))
+        }
+        for ((index, entry) in cases.withIndex()) {
+            assertEquals(
+                "permission string mismatch for constant ${entry.first}",
+                entry.second,
+                capturedParams[index].getString("permission"),
+            )
+        }
     }
 
     @Test
