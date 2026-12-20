@@ -677,6 +677,60 @@ class GeckoViewModuleTest {
         verify { result.complete(response) }
     }
 
+    // ========== Per-session pending-prompt cap (F4) ==========
+
+    @Test
+    fun `storePendingPrompt denies fail-closed beyond the per-session cap`() {
+        // Popup prompts do not block the page, so a hostile page can mint
+        // them in parallel — each would otherwise sit for the full timeout.
+        val module = newModule()
+        val session = pooledSession("s-cap")
+        val response: GeckoSession.PromptDelegate.PromptResponse = mockk(relaxed = true)
+
+        repeat(GeckoViewModule.MAX_PENDING_PROMPTS_PER_SESSION) { i ->
+            val alert: GeckoSession.PromptDelegate.AlertPrompt = mockk(relaxed = true)
+            assertTrue(module.storePendingPrompt("p-$i", alert, mockk(relaxed = true), session))
+        }
+
+        // The next one is dismissed immediately and not stored for an event.
+        val overAlert: GeckoSession.PromptDelegate.AlertPrompt = mockk(relaxed = true)
+        every { overAlert.dismiss() } returns response
+        val overResult: GeckoResult<Any> = mockk(relaxed = true)
+        assertFalse(module.storePendingPrompt("p-over", overAlert, overResult, session))
+        verify { overAlert.dismiss() }
+        verify { overResult.complete(response) }
+    }
+
+    @Test
+    fun `storePendingPrompt cap is per session, not global`() {
+        val module = newModule()
+        val sessionA = pooledSession("s-cap-a")
+        val sessionB = pooledSession("s-cap-b")
+
+        repeat(GeckoViewModule.MAX_PENDING_PROMPTS_PER_SESSION) { i ->
+            val alert: GeckoSession.PromptDelegate.AlertPrompt = mockk(relaxed = true)
+            assertTrue(module.storePendingPrompt("pa-$i", alert, mockk(relaxed = true), sessionA))
+        }
+
+        // Another session of the same host still stores fine.
+        val alert: GeckoSession.PromptDelegate.AlertPrompt = mockk(relaxed = true)
+        assertTrue(module.storePendingPrompt("pb-0", alert, mockk(relaxed = true), sessionB))
+    }
+
+    @Test
+    fun `storePendingPermission denies beyond the per-session cap`() {
+        val module = newModule()
+        val session = pooledSession("s-perm-cap")
+
+        repeat(GeckoViewModule.MAX_PENDING_PROMPTS_PER_SESSION) { i ->
+            assertTrue(module.storePendingPermission("perm-$i", mockk(relaxed = true), session))
+        }
+
+        val overResult: GeckoResult<Int> = mockk(relaxed = true)
+        assertFalse(module.storePendingPermission("perm-over", overResult, session))
+        verify { overResult.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
+    }
+
     // ========== configureSecurity option typing ==========
 
     @Test

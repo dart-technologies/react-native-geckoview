@@ -67,6 +67,13 @@ two disagree, that is a finding; please report it (see the bottom).
   rather than mutated: only the validated http(s) data survives as a plain
   `ACTION_VIEW` — no attacker extras, flags, package pinning, or component
   authority.
+- Popup-style navigations (`target=_blank`, bare `window.open`) are denied
+  unconditionally; the denial notification (`onGeckoPopupBlocked`) is
+  rate-limited to one per 5 seconds per view so a looping page cannot mint an
+  unbounded event stream or stacked host dialogs. Unanswered prompts and
+  permission requests are additionally capped per session (32): popup prompts
+  and permission requests do not block the caller, so without a cap a hostile
+  page could mint parallel entries that each persist for the full timeout.
 - Hosts receive every committed location via `onGeckoLocationChange`
   regardless of gestures, so custom deep-linking remains possible without
   weakening these gates.

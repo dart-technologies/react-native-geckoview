@@ -603,7 +603,27 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             }
             return false
         }
-        pendingPrompts[promptId] = PromptInfo(prompt, result, sessionKey)
+        // Cap per session: most prompt types are serial per page, but popup
+        // prompts are not — window.open never blocks the caller — so a page
+        // can mint parallel entries that each sit for the full timeout, an
+        // unbounded event stream to the host UI besides. Beyond the cap the
+        // prompt is denied fail-closed, exactly like the unattributable case.
+        val overCap = synchronized(pendingPrompts) {
+            val count = pendingPrompts.values.count { it.sessionKey == sessionKey }
+            if (count >= MAX_PENDING_PROMPTS_PER_SESSION) true else {
+                pendingPrompts[promptId] = PromptInfo(prompt, result, sessionKey)
+                false
+            }
+        }
+        if (overCap) {
+            GeckoLog.d(TAG, "Prompt over the per-session cap; dismissing immediately")
+            try {
+                dismissResponse(prompt)?.let { result.complete(it) }
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Error dismissing over-cap prompt", e)
+            }
+            return false
+        }
         schedulePromptTimeout(promptId)
         return true
     }
@@ -625,7 +645,24 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             }
             return false
         }
-        pendingPermissions[requestId] = PermissionInfo(result, sessionKey)
+        // Same cap as prompts: a page looping permission requests (they do
+        // not block the caller either) must not mint unbounded entries.
+        val overCap = synchronized(pendingPermissions) {
+            val count = pendingPermissions.values.count { it.sessionKey == sessionKey }
+            if (count >= MAX_PENDING_PROMPTS_PER_SESSION) true else {
+                pendingPermissions[requestId] = PermissionInfo(result, sessionKey)
+                false
+            }
+        }
+        if (overCap) {
+            GeckoLog.d(TAG, "Permission request over the per-session cap; denying immediately")
+            try {
+                result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Error denying over-cap permission", e)
+            }
+            return false
+        }
         schedulePermissionTimeout(requestId)
         return true
     }
@@ -778,6 +815,14 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     }
 
     companion object {
+        /**
+         * Cap on unanswered prompts/permissions per session. Legitimate pages
+         * never have more than one or two outstanding; the cap bounds what a
+         * hostile page can mint in parallel (popup prompts and permission
+         * requests do not block the caller, unlike alert/confirm).
+         */
+        internal const val MAX_PENDING_PROMPTS_PER_SESSION = 32
+
         private const val TAG = "GeckoViewModule"
         private const val PROMPT_TIMEOUT_MS = 60_000L
 
