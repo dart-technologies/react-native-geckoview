@@ -72,7 +72,10 @@ two disagree, that is a finding; please report it (see the bottom).
   prompting user (they disable tracking protection / lift storage
   partitioning for the grantee). Hosts should default them to deny.
 - Pending prompts/permissions are keyed to their session and settle
-  immediately when that session closes — fail-closed, exactly once.
+  immediately when that session closes — fail-closed, exactly once. A
+  prompt or permission request whose session cannot be attributed to the
+  pool (e.g. it arrives while the session is closing) is never stored:
+  it settles fail-closed at arrival instead.
 - Camera/microphone (`onMediaPermissionRequest`) and Android runtime
   permission (`onAndroidPermissionRequest`) requests are **not** mediated by
   this library: they fall to GeckoView's defaults, which deny. Hosts needing

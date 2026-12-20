@@ -710,20 +710,75 @@ class WebExtensionTest {
     }
 
     @Test
-    fun `evaluateJavaScript falls back to a bridge port registered before its session was keyed`() {
-        // Mirrors sendMessage's null-key fallback: if the port connected before
-        // the session entered the pool, eval must still route — same trusted
-        // principal, strict port identity at result time unaffected.
+    fun `evaluateJavaScript re-keys a bridge port whose session pooled after connect`() {
+        // The legitimate shape of the null-key fallback: the content script
+        // connected before its session entered the pool, so the port registered
+        // under the null key. By first use the owner keys correctly, the
+        // attribution check passes, and eval routes into the right document.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, session) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-a")
+        every { port.postMessage(any()) } returns Unit
+        // Connect-time: the session is not yet pooled.
+        every { GeckoSessionManager.getSessionKey(session!!) } returns null
+        controller.connectPortForTest(port)
+        // Eval-time: the session has since pooled under its key.
+        every { GeckoSessionManager.getSessionKey(session) } returns "session-a"
+
+        val promise: Promise = mockk(relaxed = true)
+        assert(controller.evaluateJavaScript("session-a", "1+1", promise)) {
+            "a re-keyable bridge port must carry evaluations for its own session"
+        }
+        verify { port.postMessage(any()) }
+    }
+
+    @Test
+    fun `evaluateJavaScript refuses a bridge port owned by a different session`() {
+        // Cross-session containment: a null-keyed port whose owner keys to
+        // session-b must never execute evals requested for session-a — that
+        // would run the host's code in another view's document.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, session) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-b")
+        every { port.postMessage(any()) } returns Unit
+        every { GeckoSessionManager.getSessionKey(session!!) } returns null
+        controller.connectPortForTest(port)
+        every { GeckoSessionManager.getSessionKey(session) } returns "session-b"
+
+        val foreignPromise: Promise = mockk(relaxed = true)
+        assert(!controller.evaluateJavaScript("session-a", "1+1", foreignPromise)) {
+            "eval for session-a must not route through session-b's port"
+        }
+        verify(exactly = 0) { port.postMessage(any()) }
+
+        // Positive control: the owning session's own eval routes fine.
+        val ownPromise: Promise = mockk(relaxed = true)
+        assert(controller.evaluateJavaScript("session-b", "1+1", ownPromise)) {
+            "the owning session's eval must still route"
+        }
+        verify { port.postMessage(any()) }
+    }
+
+    @Test
+    fun `evaluateJavaScript refuses a sessionless bridge port while sendMessage stays session-agnostic`() {
+        // A port with no sender session at all is background-shaped: eval has
+        // no attributable document and must refuse, while the message relay —
+        // session-agnostic by design — may still use it.
         mockkObject(GeckoSessionManager)
         val controller = WebExtensionController(runtime)
         val (port, _) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, null)
         every { port.postMessage(any()) } returns Unit
-
         controller.connectPortForTest(port)
-        val promise: Promise = mockk(relaxed = true)
 
-        assert(controller.evaluateJavaScript("session-a", "1+1", promise)) {
-            "a null-keyed bridge port must still carry evaluations"
+        val promise: Promise = mockk(relaxed = true)
+        assert(!controller.evaluateJavaScript("session-a", "1+1", promise)) {
+            "eval must require positive session attribution"
+        }
+        verify(exactly = 0) { port.postMessage(any()) }
+
+        // Positive control: the session-agnostic relay path still routes.
+        assert(controller.sendMessage("session-a", WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "hello")) {
+            "session-agnostic messaging must still use the null-key port"
         }
         verify { port.postMessage(any()) }
     }

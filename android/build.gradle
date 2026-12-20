@@ -204,7 +204,7 @@ afterEvaluate { project ->
 }
 
 // ---------------------------------------------------------------------------
-// Report-only JaCoCo coverage for the debug unit-test variant.
+// JaCoCo coverage for the debug unit-test variant.
 //
 // Run with:
 //

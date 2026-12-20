@@ -20,6 +20,13 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
         </intent>
+        <!-- intent:// URIs can rebuild to plain http VIEW intents; without
+             this entry they resolve to zero handlers on API 30+ and the
+             launch prompt silently never appears. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" />
+        </intent>
     </queries>
 
 </manifest>

@@ -7,12 +7,15 @@ here rather than restating numbers.
 
 | Platform | Tests | Coverage |
 |----------|-------|----------|
-| **Kotlin** | 422 | 87% line / 80% branch (JaCoCo, report-only) |
+| **Kotlin** | 554 | 87% line / 80% branch (JaCoCo — ratcheted: CI fails below 80% line / 70% branch) |
 | **JavaScript** | 260 | 97.8% lines / 95.7% branches — v8 provider, ratcheted at 97/94 (`src/**` + `index.tsx`) |
 | **E2E** | 13 | Detox integration (not run in CI — see [UPGRADE.md](UPGRADE.md)) |
 
 Counts are correct as of the last suite run (2026-12-20: 260 JS); treat the
-running suites as the source of truth. The JavaScript coverage figures come
+running suites as the source of truth. The Kotlin count is the static number
+of `@Test` methods under `android/src/test` — reproducible without a Gradle
+run — and corrects the previously documented 422, which does not reconcile
+with any countable artifact and was drift. The JavaScript coverage figures come
 from the v8 provider — the previous babel-provider configuration measured
 nothing at all because the library sources live outside jest's `rootDir`,
 and the zero thresholds hid it. The remaining Kotlin gap is Android-framework code
@@ -181,5 +184,6 @@ The security-hardening fixes are exercised across three layers:
   cannot be hit in unit tests without instantiating a >16MP `Bitmap`.
   The view-level early reject (line 274) covers the same defensive
   posture and is exercised.
-- JaCoCo coverage reports require additional configuration for Robolectric
-  tests.
+- JaCoCo measures Robolectric tests via `includeNoLocationClasses` (see
+  `android/build.gradle`); `jacocoTestCoverageVerification` enforces the
+  ratchet in CI.

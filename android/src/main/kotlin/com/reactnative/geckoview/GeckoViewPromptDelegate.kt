@@ -50,7 +50,14 @@ class GeckoViewPromptDelegate(
         // for a decision we will never ask the host for.
         if (!GeckoViewNavigationDelegate.isSafePopupUri(wrapper.targetUri)) {
             GeckoLog.d(TAG, "Denying popup prompt with disallowed target scheme")
-            result.complete(wrapper.respond(false))
+            try {
+                result.complete(wrapper.respond(false))
+            } catch (e: Throwable) {
+                // Same treatment as every other settle path: a dead prompt
+                // object must not escape as an uncaught exception on the
+                // caller's thread — the session is already gone either way.
+                GeckoLog.w(TAG, "Error denying popup prompt", e)
+            }
             return result
         }
 
