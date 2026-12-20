@@ -52,6 +52,9 @@ class GeckoViewPromptDelegateTest {
         every { factory.createPopupPromptWrapper(popupPrompt) } returns popupWrapper
         every { factory.createBeforeUnloadPromptWrapper(beforeUnloadPrompt) } returns beforeUnloadWrapper
         every { factory.createAuthPromptWrapper(authPrompt) } returns authWrapper
+        // The store reports whether the prompt was attributable to a pooled
+        // session; the default in tests is the ordinary stored-path.
+        every { module.storePendingPrompt(any(), any(), any(), any()) } returns true
     }
 
     @After
@@ -68,6 +71,19 @@ class GeckoViewPromptDelegateTest {
         assertNotNull(result)
         verify { module.sendViewEvent(testViewId, "onGeckoPopup", any()) }
         verify { module.storePendingPrompt(any(), popupWrapper, any()) }
+    }
+
+    @Test
+    fun `onPopupPrompt emits no event when the prompt could not be attributed`() {
+        // An unattributable prompt settles fail-closed inside the store; an
+        // event for it would invite the host to answer a dead request.
+        every { popupWrapper.targetUri } returns "https://example.com/popup"
+        every { module.storePendingPrompt(any(), any(), any(), any()) } returns false
+
+        val result = promptDelegate.onPopupPrompt(session, popupPrompt)
+
+        assertNotNull(result)
+        verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
     }
 
     @Test

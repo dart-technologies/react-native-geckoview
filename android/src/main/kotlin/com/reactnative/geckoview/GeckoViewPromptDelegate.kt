@@ -64,7 +64,10 @@ class GeckoViewPromptDelegate(
         val promptId = UUID.randomUUID().toString()
         
         @Suppress("UNCHECKED_CAST")
-        module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>, session)
+        if (!module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>, session)) {
+            // Already settled fail-closed — no host event for a dead prompt.
+            return result
+        }
 
         val params = Arguments.createMap().apply {
             putString("promptId", promptId)
@@ -85,7 +88,10 @@ class GeckoViewPromptDelegate(
         val promptId = UUID.randomUUID().toString()
         
         @Suppress("UNCHECKED_CAST")
-        module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>, session)
+        if (!module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>, session)) {
+            // Already settled fail-closed — no host event for a dead prompt.
+            return result
+        }
 
         val params = Arguments.createMap().apply {
             putString("promptId", promptId)
@@ -105,7 +111,10 @@ class GeckoViewPromptDelegate(
         val promptId = UUID.randomUUID().toString()
         
         @Suppress("UNCHECKED_CAST")
-        module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>, session)
+        if (!module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>, session)) {
+            // Already settled fail-closed — no host event for a dead prompt.
+            return result
+        }
 
         val params = Arguments.createMap().apply {
             putString("promptId", promptId)
@@ -131,7 +140,10 @@ class GeckoViewPromptDelegate(
 
         // Cast result to Any for storage in module
         @Suppress("UNCHECKED_CAST")
-        module.storePendingPrompt(promptId, prompt, result as GeckoResult<Any>, session)
+        if (!module.storePendingPrompt(promptId, prompt, result as GeckoResult<Any>, session)) {
+            // Already settled fail-closed — no host event for a dead prompt.
+            return result
+        }
 
         val params = Arguments.createMap().apply {
             putString("promptId", promptId)

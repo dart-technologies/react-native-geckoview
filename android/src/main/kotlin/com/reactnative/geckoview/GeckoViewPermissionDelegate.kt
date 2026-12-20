@@ -40,7 +40,11 @@ class GeckoViewPermissionDelegate(
         val result = GeckoResult<Int>()
         val requestId = UUID.randomUUID().toString()
 
-        module.storePendingPermission(requestId, result, session)
+        if (!module.storePendingPermission(requestId, result, session)) {
+            // Already settled fail-closed — emitting an event would invite the
+            // host to answer a dead request.
+            return result
+        }
 
         val params = Arguments.createMap().apply {
             putString("requestId", requestId)
