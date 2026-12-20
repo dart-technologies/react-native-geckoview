@@ -311,6 +311,57 @@ describe('App', () => {
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com/');
         });
 
+        it('a bare host with a port still earns the https prefix', async () => {
+            // "example.com:8443" satisfies the scheme production (dots are
+            // legal scheme characters), so a naive scheme test treats the
+            // host as a scheme and rejects the input. The numeric-port
+            // remainder is the giveaway of a bare host.
+            const { getByPlaceholderText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'example.com:8443');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com:8443/');
+        });
+
+        it('localhost with a port earns the https prefix', async () => {
+            const { getByPlaceholderText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'localhost:8080');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://localhost:8080/');
+        });
+
+        it('an about: URL with a fragment loads verbatim', async () => {
+            const { getByPlaceholderText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'about:blank#section');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('about:blank#section');
+        });
+
+        it('an uppercase ABOUT: submission still loads rather than erroring', async () => {
+            // The raw-input scheme comparison is lowercased by hand because
+            // the on-device URL polyfill may preserve case in protocol.
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'ABOUT:blank');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('about:blank');
+            expect(queryByText(/Cannot load/)).toBeNull();
+        });
+
         it('a hostless address-bar submission surfaces feedback instead of silently swallowing', async () => {
             const { getByPlaceholderText, queryByText } = await render(<App />);
             const input = getByPlaceholderText('Enter URL or search');
