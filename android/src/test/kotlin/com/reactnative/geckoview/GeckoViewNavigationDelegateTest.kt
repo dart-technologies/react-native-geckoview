@@ -65,6 +65,7 @@ class GeckoViewNavigationDelegateTest {
         navigationDelegate = GeckoViewNavigationDelegate(context, module, testViewId)
         // Prompt rate-limiting is process-wide; never let cases interfere.
         GeckoViewNavigationDelegate.resetExternalLaunchPromptSlotsForTest()
+        GeckoViewNavigationDelegate.resetPopupBlockedNotifySlotsForTest()
     }
 
     @After
@@ -674,9 +675,26 @@ class GeckoViewNavigationDelegateTest {
     }
 
     @Test
-    fun `onNewSession emits event for http popup`() {
+    fun `onNewSession emits blocked event for http popup`() {
         navigationDelegate.onNewSession(session, "http://example.com/popup")
-        verify(exactly = 1) { module.sendViewEvent(testViewId, "onGeckoPopup", any()) }
+        verify(exactly = 1) { module.sendViewEvent(testViewId, "onGeckoPopupBlocked", any()) }
+        verify(exactly = 0) { module.sendViewEvent(testViewId, "onGeckoPopup", any()) }
+    }
+
+    @Test
+    fun `onNewSession denial is unconditional while the notification is rate-limited`() {
+        // The abuse case: a page looping window.open. Every call is denied,
+        // but only the first notification per interval reaches JS — anything
+        // more re-opens the stacked-dialog takeover the funnel was closed on.
+        assertNull(navigationDelegate.onNewSession(session, "https://a.example/1"))
+        assertNull(navigationDelegate.onNewSession(session, "https://a.example/2"))
+        assertNull(navigationDelegate.onNewSession(session, "https://a.example/3"))
+        verify(exactly = 1) { module.sendViewEvent(testViewId, "onGeckoPopupBlocked", any()) }
+
+        // A quiet interval re-arms the next genuine notification.
+        GeckoViewNavigationDelegate.resetPopupBlockedNotifySlotsForTest()
+        navigationDelegate.onNewSession(session, "https://a.example/4")
+        verify(exactly = 2) { module.sendViewEvent(testViewId, "onGeckoPopupBlocked", any()) }
     }
 
     // ========== getErrorCategory — WebRequestError category mapping ==========

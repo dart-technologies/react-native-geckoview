@@ -59,10 +59,18 @@ class GeckoViewNavigationDelegate(
         // product scope. So no promptId is emitted: a host must never be shown
         // an "Allow" button that silently resolves nothing. The targetUri is
         // included so the host can offer to open it in the current view.
-        val params = com.facebook.react.bridge.Arguments.createMap().apply {
-            putString("targetUri", uri)
+        //
+        // The denial above is unconditional; only the notification is
+        // rate-limited. A page looping window.open would otherwise mint an
+        // unbounded stream of non-coalescable view events (and, in hosts that
+        // surface each one, a stacked-dialog takeover — the same abuse class
+        // as the external-launch funnel).
+        if (claimPopupBlockedNotifySlot(viewId)) {
+            val params = com.facebook.react.bridge.Arguments.createMap().apply {
+                putString("targetUri", uri)
+            }
+            module.sendViewEvent(viewId, "onGeckoPopupBlocked", params)
         }
-        module.sendViewEvent(viewId, "onGeckoPopupBlocked", params)
 
         return null
     }
@@ -295,9 +303,13 @@ class GeckoViewNavigationDelegate(
                     .setTitle(title)
                     .setMessage(message)
                     .setPositiveButton("Open") { _, _ ->
-                        // The dialog can outlive what spawned it: a UX
-                        // restriction or a closed session since the prompt
-                        // must not still launch the external app.
+                        // The dialog can outlive what spawned it. Playback
+                        // restriction is enforced because that gate exists to
+                        // stop all page-driven activity; the launch is
+                        // user-consented at tap time, so session close or
+                        // navigation since the prompt deliberately does not
+                        // revoke it — gating close without gating navigation
+                        // would only pretend the context was verified.
                         if (!GeckoSessionManager.isPlaybackAllowed()) {
                             GeckoLog.d(TAG, "Dropping external launch: playback restricted since prompt")
                             return@setPositiveButton
@@ -398,6 +410,36 @@ class GeckoViewNavigationDelegate(
         internal fun resetExternalLaunchPromptSlotsForTest() {
             synchronized(lastExternalLaunchPromptAtByView) {
                 lastExternalLaunchPromptAtByView.clear()
+            }
+        }
+
+        /** Minimum interval between blocked-popup notifications per view. */
+        internal const val POPUP_BLOCKED_NOTIFY_MIN_INTERVAL_MS = 5_000L
+
+        private val lastPopupBlockedNotifyAtByView =
+            java.util.Collections.synchronizedMap(mutableMapOf<Int, Long>())
+
+        /**
+         * Same claim discipline as the external-launch slot: the denial itself
+         * is unconditional — this gates only the JS notification, so a page
+         * looping window.open mints at most one event (and, in the example,
+         * one dialog) per interval instead of an unbounded stream.
+         */
+        internal fun claimPopupBlockedNotifySlot(viewId: Int, now: Long = System.currentTimeMillis()): Boolean {
+            synchronized(lastPopupBlockedNotifyAtByView) {
+                val last = lastPopupBlockedNotifyAtByView[viewId]
+                if (last != null && now - last < POPUP_BLOCKED_NOTIFY_MIN_INTERVAL_MS) {
+                    return false
+                }
+                lastPopupBlockedNotifyAtByView[viewId] = now
+                return true
+            }
+        }
+
+        /** Test hook: forget claimed slots so cases don't depend on execution order. */
+        internal fun resetPopupBlockedNotifySlotsForTest() {
+            synchronized(lastPopupBlockedNotifyAtByView) {
+                lastPopupBlockedNotifyAtByView.clear()
             }
         }
 
