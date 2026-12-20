@@ -7,7 +7,7 @@ here rather than restating numbers.
 
 | Platform | Tests | Coverage |
 |----------|-------|----------|
-| **Kotlin** | 554 | 87% line / 80% branch (JaCoCo — ratcheted: CI fails below 80% line / 70% branch) |
+| **Kotlin** | 551 | 87% line / 80% branch (JaCoCo — ratcheted: CI fails below 80% line / 70% branch) |
 | **JavaScript** | 260 | 97.8% lines / 95.7% branches — v8 provider, ratcheted at 97/94 (`src/**` + `index.tsx`) |
 | **E2E** | 13 | Detox integration (not run in CI — see [UPGRADE.md](UPGRADE.md)) |
 

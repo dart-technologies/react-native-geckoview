@@ -262,7 +262,11 @@ class GeckoViewManagerImpl {
     }
 
     private fun loadUriWithRetry(view: GeckoView, uri: String, retryCount: Int = 0) {
-        // Like setSessionKey: a source set while restricted is dropped until remount.
+        // Nothing loads while restricted. Unlike setSessionKey — which drops
+        // outright — a URI already queued for a not-yet-ready session survives
+        // the restriction and loads when the remounted view's session binds:
+        // the navigation gate re-validates it at load time, so deferring the
+        // user's intent is safe and dropping it would just lose navigation.
         if (!GeckoSessionManager.isPlaybackAllowed()) return
         val session = view.session
 
