@@ -117,25 +117,37 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     @ReactMethod
     fun reload(sessionKey: String) {
         if (!GeckoSessionManager.isPlaybackAllowed()) return
-        openSession(sessionKey)?.reload()
+        // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
+        // thread, and React calls this on the native-modules thread. The
+        // commands themselves are @AnyThread; the gate is not.
+        UiThreadUtil.runOnUiThread { openSession(sessionKey)?.reload() }
     }
 
     @ReactMethod
     fun goBack(sessionKey: String) {
         if (!GeckoSessionManager.isPlaybackAllowed()) return
-        openSession(sessionKey)?.goBack()
+        // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
+        // thread, and React calls this on the native-modules thread. The
+        // commands themselves are @AnyThread; the gate is not.
+        UiThreadUtil.runOnUiThread { openSession(sessionKey)?.goBack() }
     }
 
     @ReactMethod
     fun goForward(sessionKey: String) {
         if (!GeckoSessionManager.isPlaybackAllowed()) return
-        openSession(sessionKey)?.goForward()
+        // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
+        // thread, and React calls this on the native-modules thread. The
+        // commands themselves are @AnyThread; the gate is not.
+        UiThreadUtil.runOnUiThread { openSession(sessionKey)?.goForward() }
     }
 
     @ReactMethod
     fun stop(sessionKey: String) {
         if (!GeckoSessionManager.isPlaybackAllowed()) return
-        openSession(sessionKey)?.stop()
+        // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
+        // thread, and React calls this on the native-modules thread. The
+        // commands themselves are @AnyThread; the gate is not.
+        UiThreadUtil.runOnUiThread { openSession(sessionKey)?.stop() }
     }
 
     @ReactMethod
@@ -159,19 +171,23 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             GeckoLog.d(TAG, "Rejecting loadUrl with disallowed scheme")
             return
         }
-        openSession(sessionKey)?.loadUri(url)
+        // Same threading contract as the navigation commands above.
+        UiThreadUtil.runOnUiThread { openSession(sessionKey)?.loadUri(url) }
     }
 
     @ReactMethod
     fun setUserAgent(sessionKey: String, userAgent: String) {
         if (!GeckoSessionManager.isPlaybackAllowed()) return
-        val session = openSession(sessionKey) ?: return
-        if (userAgent.isEmpty()) {
-            session.settings.userAgentMode = org.mozilla.geckoview.GeckoSessionSettings.USER_AGENT_MODE_MOBILE
-            session.settings.userAgentOverride = null
-        } else {
-            session.settings.userAgentMode = org.mozilla.geckoview.GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
-            session.settings.userAgentOverride = userAgent
+        // Same threading contract as the navigation commands.
+        UiThreadUtil.runOnUiThread {
+            val session = openSession(sessionKey) ?: return@runOnUiThread
+            if (userAgent.isEmpty()) {
+                session.settings.userAgentMode = org.mozilla.geckoview.GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                session.settings.userAgentOverride = null
+            } else {
+                session.settings.userAgentMode = org.mozilla.geckoview.GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                session.settings.userAgentOverride = userAgent
+            }
         }
     }
 
@@ -527,7 +543,12 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     @ReactMethod
     fun evaluateJavaScript(sessionKey: String, code: String, promise: Promise) {
-        tryEvaluateJavaScript(sessionKey, code, promise, attempt = 0)
+        // The retries already post to the main looper; the initial call is
+        // the only one React delivers off it, and the session-openness gate
+        // asserts the UI thread.
+        UiThreadUtil.runOnUiThread {
+            tryEvaluateJavaScript(sessionKey, code, promise, attempt = 0)
+        }
     }
 
     private fun tryEvaluateJavaScript(sessionKey: String, code: String, promise: Promise, attempt: Int) {
