@@ -1012,25 +1012,29 @@ class GeckoViewManagerImplTest {
     // ========== attachDelegates retry when the module is not yet available ==========
 
     @Test
-    fun `setSessionKey schedules a delegate-attach retry when the module is unavailable`() {
+    fun `a delegate-attach retry abandons without installing anything when ownership is lost`() {
+        // The retry chain's ownership guard is the ONLY abort condition: a
+        // not-yet-attached owner still retries (delegates are session-level),
+        // but a bind that lost the session must neither retry nor install the
+        // floor — both belong to the new owner. Here ownership never lands at
+        // all (the pool registration is mocked away), so nothing may happen.
         mockkObject(GeckoViewPackage.Companion)
-        // Every module-resolution avenue fails -> getModule() returns null.
         val reactAppContext = mockk<com.facebook.react.bridge.ReactApplicationContext>(relaxed = true)
         every { reactAppContext.getNativeModule(GeckoViewModule::class.java) } returns null
         every { context.getNativeModule(GeckoViewModule::class.java) } returns null
         every { context.reactApplicationContext } returns reactAppContext
         every { GeckoViewPackage.getModuleInstance() } returns null
         every { geckoView.session } returns null
-        every { geckoView.isAttachedToWindow } returns false
         val settings = mockk<GeckoSessionSettings>(relaxed = true)
         every { session.settings } returns settings
 
         manager.setSessionKey(geckoView, "no-module-yet")
-        // Drain the postDelayed retry; isAttachedToWindow=false stops further retries.
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
             .idleFor(java.time.Duration.ofMillis(500))
 
-        // No delegate could be attached because no module resolved.
+        // Neither a real delegate nor the detached floor: ownership loss is a
+        // clean abort, distinct from the give-up floor path (covered by the
+        // floor test, which arranges a retained ownership).
         verify(exactly = 0) { session.navigationDelegate = any() }
     }
 
@@ -1121,6 +1125,62 @@ class GeckoViewManagerImplTest {
 
         verify { session.navigationDelegate = DetachedNavigationDelegate }
         verify(exactly = 0) { session.promptDelegate = any() }
+    }
+
+    @Test
+    fun `rebinding sessionKey strips the displaced session to the detached floor`() {
+        // The native setter permits what the JS wrapper discourages: one view
+        // rebound from key A to key B. Without teardown the displaced session
+        // stays pooled and fully armed, attributed to a view showing other
+        // content — a strictly worse posture than the drop path's floor.
+        val sessionA: GeckoSession = mockk(relaxed = true)
+        val sessionB: GeckoSession = mockk(relaxed = true)
+        every { sessionA.isOpen } returns true
+        every { sessionB.isOpen } returns true
+        var held: GeckoSession? = sessionA
+        every { geckoView.session } answers { held }
+        every { geckoView.setSession(any()) } answers { held = firstArg() }
+        every { GeckoSessionManager.getOrCreateSession("key-b") } returns sessionB
+        // This view owns A; the registration lookup must reflect that until
+        // the teardown unregisters it.
+        var ownerA: GeckoView? = geckoView
+        every { GeckoSessionManager.getView(sessionA) } answers { ownerA }
+        every { GeckoSessionManager.unregisterViewIfOwner(sessionA, geckoView) } answers {
+            ownerA = null
+        }
+
+        manager.setSessionKey(geckoView, "key-b")
+
+        verify { geckoView.setSession(sessionB) }
+        verify { sessionA.navigationDelegate = DetachedNavigationDelegate }
+        verify { sessionA.promptDelegate = null }
+        verify { sessionA.permissionDelegate = null }
+        verify { sessionA.progressDelegate = null }
+        verify { GeckoSessionManager.unregisterViewIfOwner(sessionA, geckoView) }
+        // The new session binds and is registered normally.
+        verify { GeckoSessionManager.registerView(sessionB, geckoView) }
+    }
+
+    @Test
+    fun `rebinding does not strip a displaced session owned by another view`() {
+        // Multi-view sharing: ownership of A belongs to a survivor — this
+        // view's rebind must leave A's delegates entirely alone.
+        val sessionA: GeckoSession = mockk(relaxed = true)
+        val sessionB: GeckoSession = mockk(relaxed = true)
+        every { sessionA.isOpen } returns true
+        every { sessionB.isOpen } returns true
+        var held: GeckoSession? = sessionA
+        every { geckoView.session } answers { held }
+        every { geckoView.setSession(any()) } answers { held = firstArg() }
+        every { GeckoSessionManager.getOrCreateSession("key-b") } returns sessionB
+        val survivor: GeckoView = mockk(relaxed = true)
+        every { GeckoSessionManager.getView(sessionA) } returns survivor
+
+        manager.setSessionKey(geckoView, "key-b")
+
+        verify(exactly = 0) { sessionA.navigationDelegate = any() }
+        verify(exactly = 0) { sessionA.promptDelegate = any() }
+        verify(exactly = 0) { GeckoSessionManager.unregisterViewIfOwner(any(), any()) }
     }
 
     @Test

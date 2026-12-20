@@ -41,8 +41,20 @@ class GeckoViewManagerImpl {
         try {
             val session = GeckoSessionManager.getOrCreateSession(sessionKey)
             if (view.session != session) {
+                val displaced = view.session
                 view.setSession(session)
                 view.post { view.requestFocus() }
+                // A rebind leaves the displaced session viewless exactly like
+                // a drop does: pooled, open, and — without this — still armed
+                // with the full interactive delegate set attributed to a view
+                // that no longer displays it. Only strip when this view was
+                // its registered owner: in multi-view sharing the surviving
+                // owner keeps its own delegates untouched.
+                if (displaced != null && displaced != session &&
+                    GeckoSessionManager.getView(displaced) === view) {
+                    GeckoSessionManager.unregisterViewIfOwner(displaced, view)
+                    stripInteractiveDelegates(displaced, displaced.isOpen)
+                }
                 GeckoSessionManager.registerView(session, view)
                 applyDesktopMode(session, desktopModeMap[view] ?: true)
                 val themedContext = view.context as? ThemedReactContext
@@ -243,8 +255,12 @@ class GeckoViewManagerImpl {
                     // view bound to the same key steals it, and this retry must
                     // not overwrite the new owner's delegates with this view's
                     // id — the mirror image of the teardown ownership guard in
-                    // onDropViewInstance.
-                    if (view.isAttachedToWindow && view.session === session &&
+                    // onDropViewInstance. Window attachment is deliberately NOT
+                    // a condition: delegates are session-level, not window-level,
+                    // and aborting a not-yet-attached owner's chain here stranded
+                    // the session gateless without even reaching the give-up
+                    // floor — only genuine ownership loss should abandon.
+                    if (view.session === session &&
                         GeckoSessionManager.getView(session) === view) {
                         attachDelegates(context, view, session, retryCount + 1)
                     }
@@ -263,6 +279,34 @@ class GeckoViewManagerImpl {
             }
         } catch (e: Exception) {
             GeckoLog.e(TAG, "Error attaching delegates", e)
+        }
+    }
+
+    /**
+     * Strip a session that is becoming viewless down to the detached floor:
+     * the scheme gate stays up with everything interactive removed. Shared by
+     * the drop path and the sessionKey-rebind path — a session left behind by
+     * a rebind is viewless exactly like a dropped one and must not keep armed
+     * delegates attributed to a view that no longer displays it. When
+     * [pooledAlive] is false the session is closing or closed and needs no
+     * gate at all. The media handling mirrors the drop rationale: a live
+     * pooled session keeps its MediaDelegate (without events) so audio focus
+     * still pauses playback; anything else is released.
+     */
+    private fun stripInteractiveDelegates(session: GeckoSession, pooledAlive: Boolean) {
+        session.navigationDelegate =
+            if (pooledAlive) DetachedNavigationDelegate else null
+        session.promptDelegate = null
+        session.permissionDelegate = null
+        session.progressDelegate = null
+        val media = session.mediaSessionDelegate
+        if (media is MediaDelegate && pooledAlive) {
+            media.detachFromView()
+            session.contentDelegate = DetachedContentDelegate
+        } else {
+            (media as? MediaDelegate)?.release()
+            session.mediaSessionDelegate = null
+            session.contentDelegate = null
         }
     }
 
@@ -302,27 +346,7 @@ class GeckoViewManagerImpl {
                 // to the engine default — which loads. The detached gate keeps
                 // the scheme boundary up with everything interactive stripped.
                 // A session closing with this view needs no gate at all.
-                val pooledAlive = session.isOpen && closingKey == null
-                session.navigationDelegate =
-                    if (pooledAlive) DetachedNavigationDelegate else null
-                session.promptDelegate = null
-                session.permissionDelegate = null
-                session.progressDelegate = null
-                // A pooled session outlives this view and may keep playing.
-                // Its MediaDelegate stays, without events, to handle audio focus
-                // until the session closes or another view binds it; releasing it
-                // here left the page playing with nothing to pause it on a focus
-                // loss. A session GeckoView already closed plays nothing, nor
-                // does one that closes with this view.
-                val media = session.mediaSessionDelegate
-                if (media is MediaDelegate && pooledAlive) {
-                    media.detachFromView()
-                    session.contentDelegate = DetachedContentDelegate
-                } else {
-                    (media as? MediaDelegate)?.release()
-                    session.mediaSessionDelegate = null
-                    session.contentDelegate = null
-                }
+                stripInteractiveDelegates(session, session.isOpen && closingKey == null)
             }
             view.releaseSession()
         } catch (e: Throwable) {
