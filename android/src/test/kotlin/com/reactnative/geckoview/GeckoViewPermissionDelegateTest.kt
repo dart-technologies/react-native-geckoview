@@ -70,7 +70,7 @@ class GeckoViewPermissionDelegateTest {
 
         assertNotNull(result)
         verify(exactly = 1) { module.sendViewEvent(testViewId, "onPermissionRequest", any()) }
-        verify(exactly = 1) { module.storePendingPermission(any(), any()) }
+        verify(exactly = 1) { module.storePendingPermission(any(), any(), any()) }
     }
 
     @Test
@@ -115,7 +115,7 @@ class GeckoViewPermissionDelegateTest {
 
         assertNotNull(result)
         verify { module.sendViewEvent(testViewId, "onPermissionRequest", any()) }
-        verify { module.storePendingPermission(any(), any()) }
+        verify { module.storePendingPermission(any(), any(), any()) }
     }
 
     @Test
@@ -159,7 +159,7 @@ class GeckoViewPermissionDelegateTest {
         assertNotNull(first)
         assertNotNull(second)
         verify(exactly = 2) { module.sendViewEvent(testViewId, "onPermissionRequest", any()) }
-        verify(exactly = 2) { module.storePendingPermission(any(), any()) }
+        verify(exactly = 2) { module.storePendingPermission(any(), any(), any()) }
     }
 
     // ========== explicit DRM/autoplay opt-in ==========
@@ -171,7 +171,7 @@ class GeckoViewPermissionDelegateTest {
             val perm = mockPermission(GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS)
             permissionDelegate.onContentPermissionRequest(session, perm)
             verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
-            verify(exactly = 0) { module.storePendingPermission(any(), any()) }
+            verify(exactly = 0) { module.storePendingPermission(any(), any(), any()) }
         } finally {
             GeckoViewPermissionDelegate.autoGrantDrm = false
         }
