@@ -704,17 +704,26 @@ class GeckoViewModuleTest {
     @Test
     fun `storePendingPrompt cap is per session, not global`() {
         val module = newModule()
-        val sessionA = pooledSession("s-cap-a")
-        val sessionB = pooledSession("s-cap-b")
+        val sessionA: GeckoSession = mockk(relaxed = true)
+        val sessionB: GeckoSession = mockk(relaxed = true)
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.getSessionKey(sessionA) } returns "s-cap-a"
+        every { GeckoSessionManager.getSessionKey(sessionB) } returns "s-cap-b"
 
         repeat(GeckoViewModule.MAX_PENDING_PROMPTS_PER_SESSION) { i ->
             val alert: GeckoSession.PromptDelegate.AlertPrompt = mockk(relaxed = true)
-            assertTrue(module.storePendingPrompt("pa-$i", alert, mockk(relaxed = true), sessionA))
+            assertTrue(
+                "store #$i for the capped session must succeed",
+                module.storePendingPrompt("pa-$i", alert, mockk(relaxed = true), sessionA)
+            )
         }
 
         // Another session of the same host still stores fine.
         val alert: GeckoSession.PromptDelegate.AlertPrompt = mockk(relaxed = true)
-        assertTrue(module.storePendingPrompt("pb-0", alert, mockk(relaxed = true), sessionB))
+        assertTrue(
+            "a different session must not inherit the cap",
+            module.storePendingPrompt("pb-0", alert, mockk(relaxed = true), sessionB)
+        )
     }
 
     @Test

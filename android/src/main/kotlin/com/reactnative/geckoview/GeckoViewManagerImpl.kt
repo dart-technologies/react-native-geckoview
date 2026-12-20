@@ -56,7 +56,8 @@ class GeckoViewManagerImpl {
                     GeckoLog.d(TAG, "Loading pending URI")
                     loadUriWithRetry(view, pendingUri)
                 }
-            } else if (session.navigationDelegate !is GeckoViewNavigationDelegate) {
+            } else if (session.navigationDelegate !is GeckoViewNavigationDelegate &&
+                session.isOpen && GeckoSessionManager.getView(session) === view) {
                 // The session is already bound, yet its navigation gate is
                 // missing: attachDelegates gave up after its retries (module
                 // absent through ~300 ms of binding) or a detached gate from
@@ -65,6 +66,14 @@ class GeckoViewManagerImpl {
                 // branch it was permanent — every later setSessionKey returns
                 // early here. registerView/applyDesktopMode already ran in the
                 // original bind, so only the delegates need re-arming.
+                //
+                // The ownership guard matches the attach-retry guard: a view
+                // that still holds the session reference but is NOT the
+                // registered owner must not re-arm — its delegates would be
+                // attributed to the wrong viewId, and it would strip the
+                // detached gate the owner's drop intentionally installed on a
+                // pooled viewless session. The liveness check skips closed
+                // pooled sessions, which need nothing re-attached.
                 GeckoLog.w(TAG, "Session bound without delegates, re-attaching")
                 val themedContext = view.context as? ThemedReactContext
                 if (themedContext != null) {
@@ -120,7 +129,14 @@ class GeckoViewManagerImpl {
         // ownership in multi-view sharing.
         try {
             val session = view.session
-            if (session != null && session.navigationDelegate !is GeckoViewNavigationDelegate) {
+            if (session != null && session.navigationDelegate !is GeckoViewNavigationDelegate &&
+                session.isOpen && GeckoSessionManager.getView(session) === view) {
+                // Same ownership discipline as the attach-retry guard: only the
+                // registered owner may re-arm. Without it a stale-bound view —
+                // one whose session was stolen by a second binding that has
+                // since dropped — would strip the detached gate intentionally
+                // installed on the pooled, viewless session and restore every
+                // interactive funnel attributed to the wrong viewId.
                 val themedContext = view.context as? ThemedReactContext
                 if (themedContext != null) {
                     GeckoLog.w(TAG, "Bound session missing delegates, re-attaching after update")
