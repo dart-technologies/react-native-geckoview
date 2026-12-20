@@ -1566,8 +1566,9 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         module.evaluateJavaScript("vimeo-tier", "player.currentTime", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
-        // Settled synchronously, before any retry could run.
+        // Settled on the first UI-thread pass, before any retry could run.
         verify(exactly = 1) { promise.reject("EVAL_BRIDGE_UNAVAILABLE", any<String>()) }
         assertFalse(GeckoSessionManager.getAllSessions().containsKey("vimeo-tier"))
 
@@ -1609,6 +1610,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().reload("s")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { session.reload() }
     }
@@ -1620,6 +1622,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().goBack("s")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { session.goBack() }
     }
@@ -1631,6 +1634,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().goForward("s")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { session.goForward() }
     }
@@ -1642,6 +1646,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().stop("s")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { session.stop() }
     }
@@ -1653,6 +1658,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().loadUrl("s", "https://example.com")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { session.loadUri("https://example.com") }
     }
@@ -1664,6 +1670,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession(any()) } returns session
 
         newModule().loadUrl("s", "javascript:alert(document.cookie)")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify(exactly = 0) { session.loadUri(any<String>()) }
         // A disallowed scheme must not even resolve a session.
@@ -1679,6 +1686,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().setUserAgent("s", "")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { settings.userAgentMode = org.mozilla.geckoview.GeckoSessionSettings.USER_AGENT_MODE_MOBILE }
         verify { settings.userAgentOverride = null }
@@ -1693,6 +1701,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().setUserAgent("s", "CustomUA/1.0")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { settings.userAgentMode = org.mozilla.geckoview.GeckoSessionSettings.USER_AGENT_MODE_DESKTOP }
         verify { settings.userAgentOverride = "CustomUA/1.0" }
