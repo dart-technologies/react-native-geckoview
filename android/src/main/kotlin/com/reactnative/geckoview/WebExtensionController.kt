@@ -227,9 +227,25 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
         return GeckoRuntimeManager.allowedExtensionIds.contains(extensionId)
     }
 
-    private fun emitFocusExit(direction: String) {
+    /**
+     * Where an input-injection message lands. A sender attributable to a
+     * session gets that session's view or NOTHING — its content script lives
+     * in one specific document, so injecting its input into another session's
+     * view would be cross-session injection. Only session-agnostic senders
+     * (background scripts, which carry no session) fall back to the
+     * best-guess heuristic.
+     */
+    private fun resolveTargetView(sessionKey: String?): GeckoView? {
+        if (sessionKey != null) {
+            val session = GeckoSessionManager.getOpenSession(sessionKey)
+            return session?.let { GeckoSessionManager.getView(it) }
+        }
+        return findBestTargetView()
+    }
+
+    private fun emitFocusExit(direction: String, sessionKey: String? = null) {
         val module = GeckoViewPackage.getModuleInstance() ?: return
-        val view = findBestTargetView()
+        val view = resolveTargetView(sessionKey)
         if (view == null) {
             GeckoLog.d(TAG, "focusExit received without mounted GeckoView")
             return
@@ -362,7 +378,7 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
                     val y = message.optDouble("y", Double.NaN)
 
                     if (x.isFinite() && y.isFinite()) {
-                        val view = findBestTargetView()
+                        val view = resolveTargetView(sessionKey)
                         if (view != null) {
                             simulateClick(view, x, y)
                         } else {
@@ -388,7 +404,7 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
                     }
                     val direction = message.optString("direction").lowercase()
                     if (GeckoViewContentDelegate.isValidFocusExitDirection(direction)) {
-                        emitFocusExit(direction)
+                        emitFocusExit(direction, sessionKey)
                     } else {
                         GeckoLog.d(TAG, "Dropping focusExit with invalid direction")
                     }
