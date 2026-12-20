@@ -96,6 +96,13 @@ export interface AuthPromptPayload {
 
 export interface PermissionRequestPayload {
     requestId: string;
+    /**
+     * One of `geolocation`, `notification`, `persistent_storage`, `xr`,
+     * `media_key_system_access`, `autoplay_audible`, `autoplay_inaudible`,
+     * `tracking`, `storage_access`, `local_device_access`,
+     * `local_network_access` — or `unknown` for a permission type the library
+     * does not map. Unmapped types still prompt; they never auto-grant.
+     */
     permission: string;
     uri: string;
 }
