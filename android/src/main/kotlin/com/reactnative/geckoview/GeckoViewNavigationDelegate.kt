@@ -451,3 +451,37 @@ class GeckoViewNavigationDelegate(
         }
     }
 }
+
+/**
+ * Navigation gate for a pooled session whose view was dropped. The page keeps
+ * running while invisible — timers, meta refresh, in-flight redirects — and a
+ * null delegate hands every scheme to the engine default, which loads. This
+ * gate re-applies the scheme policy with everything interactive stripped:
+ * external launches (`intent:`/`market:`/`geo:`) are denied outright because
+ * no view exists to host the confirmation funnel, popups get no session
+ * (the engine default), and no events are emitted — the view id is dead.
+ *
+ * Host-driven `loadUrl()` into a pooled viewless session still works:
+ * http/https/about pass, exactly as when attached.
+ */
+internal object DetachedNavigationDelegate : GeckoSession.NavigationDelegate {
+    override fun onLoadRequest(
+        session: GeckoSession,
+        request: GeckoSession.NavigationDelegate.LoadRequest
+    ): GeckoResult<AllowOrDeny> = GeckoResult.fromValue(decideDetached(request.uri))
+
+    override fun onSubframeLoadRequest(
+        session: GeckoSession,
+        request: GeckoSession.NavigationDelegate.LoadRequest
+    ): GeckoResult<AllowOrDeny> = GeckoResult.fromValue(decideDetached(request.uri))
+
+    internal fun decideDetached(uri: String): AllowOrDeny {
+        val scheme = uri.substringBefore(':', missingDelimiterValue = "").lowercase()
+        return if (scheme in GeckoViewNavigationDelegate.ALLOWED_NAVIGATION_SCHEMES) {
+            AllowOrDeny.ALLOW
+        } else {
+            GeckoLog.d("GeckoNavDelegate", "Denying detached-session load with disallowed scheme")
+            AllowOrDeny.DENY
+        }
+    }
+}

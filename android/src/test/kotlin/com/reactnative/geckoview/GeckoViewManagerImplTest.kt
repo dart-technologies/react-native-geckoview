@@ -287,8 +287,30 @@ class GeckoViewManagerImplTest {
     // ========== onDropViewInstance ==========
 
     @Test
-    fun `onDropViewInstance nulls the page delegates and releases the session`() {
+    fun `onDropViewInstance gates a surviving pooled session and releases the session`() {
+        // The harness session is open and stays pooled (no closeOnDrop): the
+        // page keeps running invisibly, so the navigation boundary must stay
+        // up in its stripped-down detached form rather than fall to the
+        // engine default, which loads everything.
         every { geckoView.session } returns session
+
+        manager.onDropViewInstance(geckoView)
+
+        verify { session.navigationDelegate = DetachedNavigationDelegate }
+        verify { session.promptDelegate = null }
+        verify { session.permissionDelegate = null }
+        verify { session.progressDelegate = null }
+        verify { geckoView.releaseSession() }
+    }
+
+    @Test
+    fun `onDropViewInstance installs no gate on a session that closes with the view`() {
+        // closeOnDrop: the session dies with the view — a gate on a corpse
+        // would be noise, and the closing path must see closingKey.
+        every { geckoView.session } returns session
+        every { GeckoSessionManager.getSessionKey(session) } returns "generated"
+        every { GeckoSessionManager.releaseSession(any()) } just Runs
+        manager.setCloseSessionOnDrop(geckoView, true)
 
         manager.onDropViewInstance(geckoView)
 
@@ -333,7 +355,7 @@ class GeckoViewManagerImplTest {
 
         manager.onDropViewInstance(geckoView)
 
-        verify { session.navigationDelegate = null }
+        verify { session.navigationDelegate = DetachedNavigationDelegate }
         verify { session.promptDelegate = null }
     }
 

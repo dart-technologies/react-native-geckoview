@@ -725,4 +725,47 @@ class GeckoViewNavigationDelegateTest {
         val message = navigationDelegate.getErrorMessage(errorWithCode(987654))
         assertEquals("Error code: 987654", message)
     }
+
+    // ========== DetachedNavigationDelegate — viewless pooled sessions ==========
+    //
+    // A pooled session whose view dropped keeps running invisibly. The detached
+    // gate must allow exactly what the attached gate allows for host-driven
+    // loads (http/https/about) and deny everything else unconditionally —
+    // including intent:/market:/geo:, which while attached can launch through
+    // the gesture funnel but while viewless have no funnel at all.
+
+    @Test
+    fun `detached gate allows http https and about`() {
+        assertEquals(AllowOrDeny.ALLOW, DetachedNavigationDelegate.decideDetached("http://example.com"))
+        assertEquals(AllowOrDeny.ALLOW, DetachedNavigationDelegate.decideDetached("https://example.com/path"))
+        assertEquals(AllowOrDeny.ALLOW, DetachedNavigationDelegate.decideDetached("about:blank"))
+    }
+
+    @Test
+    fun `detached gate denies every dangerous scheme`() {
+        for (uri in listOf(
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "file:///etc/passwd",
+            "content://com.android.contacts/contacts/1",
+            "blob:https://example.com/abc",
+        )) {
+            assertEquals("$uri must be denied", AllowOrDeny.DENY, DetachedNavigationDelegate.decideDetached(uri))
+        }
+    }
+
+    @Test
+    fun `detached gate denies external-launch schemes unconditionally`() {
+        // While attached these can route through the user-gesture funnel;
+        // a viewless session has no funnel, so they are denied outright.
+        assertEquals(AllowOrDeny.DENY, DetachedNavigationDelegate.decideDetached("intent://x#Intent;scheme=https;end"))
+        assertEquals(AllowOrDeny.DENY, DetachedNavigationDelegate.decideDetached("market://details?id=com.example"))
+        assertEquals(AllowOrDeny.DENY, DetachedNavigationDelegate.decideDetached("geo:37.7749,-122.4194"))
+    }
+
+    @Test
+    fun `detached gate denies scheme-less and unknown schemes fail-closed`() {
+        assertEquals(AllowOrDeny.DENY, DetachedNavigationDelegate.decideDetached("no-scheme-here"))
+        assertEquals(AllowOrDeny.DENY, DetachedNavigationDelegate.decideDetached("weird+proprietary://x"))
+    }
 }

@@ -7,11 +7,11 @@ here rather than restating numbers.
 
 | Platform | Tests | Coverage |
 |----------|-------|----------|
-| **Kotlin** | 561 | 87% line / 80% branch (JaCoCo — ratcheted: CI fails below 80% line / 70% branch) |
-| **JavaScript** | 264 | 97.8% lines / 95.7% branches — v8 provider, ratcheted at 97/94 (`src/**` + `index.tsx`) |
+| **Kotlin** | 566 | 87% line / 80% branch (JaCoCo — ratcheted: CI fails below 80% line / 70% branch) |
+| **JavaScript** | 265 | 97.8% lines / 95.7% branches — v8 provider, ratcheted at 97/94 (`src/**` + `index.tsx`) |
 | **E2E** | 13 | Detox integration (not run in CI — see [UPGRADE.md](UPGRADE.md)) |
 
-Counts are correct as of the last suite run (2026-12-20: 264 JS); treat the
+Counts are correct as of the last suite run (2026-12-20: 265 JS); treat the
 running suites as the source of truth. The Kotlin count is the static number
 of `@Test` methods under `android/src/test` — reproducible without a Gradle
 run — and corrects the previously documented 422, which does not reconcile
