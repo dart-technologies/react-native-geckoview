@@ -373,14 +373,27 @@ export default function App(): React.JSX.Element {
         // and must never reset it.
         if (userInitiated) errorRecoveryAttempts.current.clear();
         try {
-            // Scheme-qualified input must never be https-prefixed: the ://
-            // test misses opaque schemes, so "about:blank" — a valid popup
-            // target the Open Here action passes here — became the meaningless
-            // https://about:blank and never loaded the blank page. Bare
-            // domains are the only inputs that earn the prefix.
-            const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
-            const uri = new URL(hasScheme ? trimmed : `https://${trimmed}`);
-            if (uri.hostname || uri.protocol === 'about:') {
+            // Bare hosts are the only inputs that earn the https prefix —
+            // but the scheme production alone cannot tell a scheme from a
+            // host:port pair: "example.com:8443" and "localhost:8080" both
+            // satisfy it (dots and digits are legal scheme characters), and
+            // treating them as scheme-qualified rejects input that used to
+            // open over HTTPS. A numeric-port remainder or a dotted prefix
+            // never occurs in a real scheme, so both shapes classify as bare
+            // hosts. Genuine scheme-qualified input — including opaque
+            // "about:blank", a valid popup target the Open Here action passes
+            // here — must never be https-prefixed.
+            const schemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
+            const remainder = schemeMatch ? trimmed.slice(schemeMatch[0].length) : '';
+            const bareHost = schemeMatch === null
+                || schemeMatch[1].includes('.')
+                || /^\d+([/?#]|$)/.test(remainder);
+            const uri = new URL(bareHost ? `https://${trimmed}` : trimmed);
+            // Compare the scheme against the raw input, lowercased by hand:
+            // React Native's URL polyfill is not fully conformant and its
+            // protocol getter may preserve case on-device.
+            const isAbout = !bareHost && schemeMatch![1].toLowerCase() === 'about';
+            if (uri.hostname || isAbout) {
                 // about:blank is opaque but genuinely loadable, and the native
                 // gate allowlists the about scheme; other opaque or hostless
                 // URIs (file:///x, and — critically — javascript:) fall to the
@@ -395,6 +408,16 @@ export default function App(): React.JSX.Element {
                 return;
             }
         } catch {
+            // React Native's URL polyfill can also throw on opaque URLs
+            // carrying fragments — shapes GeckoView itself loads fine. An
+            // about: target is meaningful verbatim, so pass it through rather
+            // than searching for it.
+            if (/^about:/i.test(trimmed)) {
+                setCurrentUri(null);
+                geckoRef.current?.loadUrl(trimmed);
+                setError(null);
+                return;
+            }
             // Treat as search query
             const searchQuery = encodeURIComponent(trimmed);
             const fallback = new URL(`https://www.google.com/search?q=${searchQuery}`);
