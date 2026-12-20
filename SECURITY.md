@@ -148,6 +148,22 @@ Honesty about what is *not* closed, with rationale:
    `docs/UPGRADE.md` for the loopback-fixture plan. The navigation scheme
    gates deny `file:` by design, so fixtures must serve over loopback or use
    a direct-navigation-scoped allowance.
+6. **Detached pooled sessions are ungated in their navigation delegates.**
+   When the last view bound to a host-keyed session unmounts, the session
+   stays alive (by design — hosts can remount it) but its navigation/prompt/
+   permission delegates are torn down with the view. In that window the
+   page's own navigation (timers, meta refresh, redirects) is constrained by
+   the engine's defaults rather than this library's scheme gates. Bounded
+   because the engine itself blocks top-frame `data:`/`file:`/`javascript:`
+   in modern Gecko, external launches need a gesture funnelled through a
+   dialog, and the window closes on remount or close — but it is a real
+   gap in defense-in-depth, tracked as follow-up work (a detached-state
+   fail-closed delegate).
+7. **Extension-message fan-out is view-unscoped by design for background
+   senders.** Content-script messages carry `sessionKey` when the pool can
+   attribute them; background-script messages are session-agnostic and fan
+   out to every view — the host owns all views, so nothing crosses a trust
+   boundary, but multi-view hosts should use the `sessionKey` when present.
 
 ## Reporting
 

@@ -84,7 +84,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     @ReactMethod
     fun configureSecurity(options: ReadableMap, promise: Promise) {
-        val configured = GeckoRuntimeManager.configureSecurity(
+        val parsed = try {
             GeckoSecurityConfig.Options(
                 allowDrm = options.getBooleanOrDefault("allowDrm", false),
                 allowAutoplay = options.getBooleanOrDefault("allowAutoplay", false),
@@ -96,7 +96,14 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
                 maxSnapshotPixels = options.getLongOrDefault("maxSnapshotPixels", 4096L * 4096L),
                 allowLegacyTitleFocusExit = options.getBooleanOrDefault("allowLegacyTitleFocusExit", false),
             )
-        )
+        } catch (e: Exception) {
+            // JS is untyped: a wrong-typed option throws out of the getters,
+            // and an exception escaping a @ReactMethod does NOT reject the
+            // promise — the awaiting host hangs forever. Reject instead.
+            promise.reject("INVALID_OPTIONS", e)
+            return
+        }
+        val configured = GeckoRuntimeManager.configureSecurity(parsed)
         if (configured) {
             promise.resolve(null)
         } else {

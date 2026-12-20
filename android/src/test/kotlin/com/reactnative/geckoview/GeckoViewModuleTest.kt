@@ -4,6 +4,7 @@ import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.uimanager.UIManagerHelper
+import io.mockk.eq
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -675,6 +676,26 @@ class GeckoViewModuleTest {
 
         verify { buttonPrompt.dismiss() }
         verify { result.complete(response) }
+    }
+
+    // ========== configureSecurity option typing ==========
+
+    @Test
+    fun `configureSecurity rejects INVALID_OPTIONS on a wrong-typed option rather than hanging`() {
+        // JS is untyped: a string where a boolean belongs throws inside the
+        // option getters, and an exception escaping a @ReactMethod does NOT
+        // reject the promise — without the guard the awaiting host hangs.
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+        val options = JavaOnlyMap.of().apply {
+            putString("allowDrm", "not-a-boolean")
+        }
+
+        module.configureSecurity(options, promise)
+
+        verify { promise.reject(eq("INVALID_OPTIONS"), any<Throwable>()) }
+        // Positive control: nothing resolves.
+        verify(exactly = 0) { promise.resolve(any()) }
     }
 
     // ========== session-close settlement ==========
