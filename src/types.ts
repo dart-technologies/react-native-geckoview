@@ -108,6 +108,10 @@ export interface GeckoViewProps extends ViewProps {
      * a `sessionKey` reuse the same underlying session (history, cookies), which
      * stays open after they unmount, until `closeSession()`. Without one, the
      * view gets a session of its own, closed when the view unmounts.
+     *
+     * Read once at mount: changing the prop afterwards is ignored (a dev-mode
+     * warning is logged). To rebind a view to another session, remount it —
+     * e.g. by changing its React `key`.
      */
     sessionKey?: string;
     /** When true, requests system audio focus while media plays. */
