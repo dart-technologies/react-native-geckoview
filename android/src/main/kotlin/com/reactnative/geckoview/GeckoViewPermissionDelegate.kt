@@ -33,14 +33,18 @@ class GeckoViewPermissionDelegate(
             return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
         }
 
-        return handlePermissionRequest(perm.permission, perm.uri)
+        return handlePermissionRequest(perm.permission, perm.uri, session)
     }
 
-    private fun handlePermissionRequest(permission: Int, uri: String): GeckoResult<Int> {
+    private fun handlePermissionRequest(permission: Int, uri: String, session: GeckoSession): GeckoResult<Int> {
         val result = GeckoResult<Int>()
         val requestId = UUID.randomUUID().toString()
 
-        module.storePendingPermission(requestId, result)
+        if (!module.storePendingPermission(requestId, result, session)) {
+            // Already settled fail-closed — emitting an event would invite the
+            // host to answer a dead request.
+            return result
+        }
 
         val params = Arguments.createMap().apply {
             putString("requestId", requestId)
@@ -57,9 +61,17 @@ class GeckoViewPermissionDelegate(
             GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> "geolocation"
             GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> "notification"
             GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE -> "persistent_storage"
+            GeckoSession.PermissionDelegate.PERMISSION_XR -> "xr"
             GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS -> "media_key_system_access"
             GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE -> "autoplay_audible"
             GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE -> "autoplay_inaudible"
+            GeckoSession.PermissionDelegate.PERMISSION_TRACKING -> "tracking"
+            GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS -> "storage_access"
+            // Since GeckoView 143; load-bearing on Android 17+, where local
+            // network access is permission-mediated. Hosts must be able to
+            // tell these apart from a generic "unknown" request.
+            GeckoSession.PermissionDelegate.PERMISSION_LOCAL_DEVICE_ACCESS -> "local_device_access"
+            GeckoSession.PermissionDelegate.PERMISSION_LOCAL_NETWORK_ACCESS -> "local_network_access"
             else -> "unknown"
         }
     }

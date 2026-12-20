@@ -4,22 +4,23 @@ A React Native wrapper for Mozilla's [GeckoView](https://github.com/mozilla/geck
 
 ## Version Information
 
-**GeckoView Version**: 150.0.20260415192539
+**GeckoView Version**: 162.0.20261214154921
 - [GeckoView JavaDoc](https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/package-summary.html)
 - [GeckoView Changelog](https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/doc-files/CHANGELOG)
 - [Mozilla Maven Repository](https://maven.mozilla.org/maven2/)
 
 **Build Requirements**:
-- React Native: **0.85+** (Expo SDK 56-aligned)
-- Gradle: 9.1.0
-- Android Gradle Plugin: 8.12.0
-- Kotlin: 2.2.20
-- Android compileSdkVersion: 36
-- Android minSdkVersion: 26 (GeckoView 150 requires API 26+)
+- React Native: **0.88+** (Expo SDK 58-aligned)
+- Gradle: 9.4.1
+- Android Gradle Plugin: 9.2.1
+- Kotlin: compiler 2.4.20, stdlib 2.4.21 (split pin — see `android/versions.json`)
+- Android compileSdk: 37.2 (a GeckoView requirement)
+- Android targetSdkVersion: 36
+- Android minSdkVersion: 26
 
 ## New Architecture (Fabric) Only
 
-This library targets React Native 0.85+, which is **New-Architecture-only**.
+This library targets React Native 0.88+, which is **New-Architecture-only**.
 The `com.facebook.react` Gradle plugin runs codegen unconditionally, builds
 `libreact_codegen_geckoviewspec.so`, and registers the GeckoView
 ComponentDescriptor automatically. No `newArchEnabled` flag needed.
@@ -48,7 +49,7 @@ allprojects {
 
 ## Features
 
-- ✅ GeckoView 150 with modern web platform support
+- ✅ GeckoView 162 with modern web platform support
 - ✅ Media playback with audio focus management
 - ✅ Page load progress events and security monitoring
 - ✅ Enhanced Tracking Protection (ETP)
@@ -127,7 +128,8 @@ Actions: `'play'`, `'pause'`, `'stop'`, `'activated'`, `'deactivated'`, `'metada
 | `onGeckoAlert` | `{ promptId, message, defaultValue? }` | JavaScript alert() |
 | `onGeckoConfirm` | `{ promptId, message, defaultValue? }` | JavaScript confirm() |
 | `onGeckoPrompt` | `{ promptId, message, defaultValue? }` | JavaScript prompt() |
-| `onGeckoPopup` | `{ promptId, targetUri?, type }` | Popup blocked |
+| `onGeckoPopup` | `{ promptId, targetUri?, type }` | Popup window request — answer via `resolvePrompt` |
+| `onGeckoPopupBlocked` | `{ targetUri? }` | Popup-style navigation denied — informational, not answerable |
 | `onGeckoBeforeUnload` | `{ promptId, type }` | Before page unload |
 | `onGeckoAuth` | `{ promptId, title?, message?, authOptions, type }` | HTTP authentication required |
 
@@ -412,19 +414,23 @@ const MyComponent: React.FC = () => {
 
 ## Security
 
-See the [CHANGELOG `[Unreleased]` entry](CHANGELOG.md#unreleased) for the
+The threat model, trust-boundary inventory, host integration contract, and
+residual-risk register live in [SECURITY.md](SECURITY.md). See the
+[CHANGELOG `[Unreleased]` entry](CHANGELOG.md#unreleased) for the
 security-audit baseline. Quick summary of what the library enforces:
 
 | Surface | Enforcement |
 |---|---|
 | `loadUrl` / `setSource` / popup URIs | Scheme allowlist: `http`, `https`, `about` only |
 | `onLoadRequest` (top-frame + subframe) | `javascript:`, `data:`, `file:`, `content:`, `blob:` denied |
-| `intent://` handling | Selector/component cleared, grant-URI flags masked, `BROWSABLE` required, dangerous data schemes rejected |
+| `intent://` handling | Rebuilt as a plain `VIEW` intent: only the validated http(s) data survives — no extras, flags, package pinning, or component authority; dangerous data schemes rejected |
 | `installWebExtension` | Path validated against `../`, `%2e`, `\`, null bytes, absolute paths |
 | Extension update prompts | Installed delegate denies new permissions/origins + unlisted IDs |
 | Content-process sandbox | Enabled in all builds; sandbox-disable flags are never set |
 | Autoplay / DRM | Blocked unless `configureGeckoViewSecurity(...)` opts in before first mount |
 | Page console output | Off by default; optional in debug builds via `configureGeckoViewSecurity(...)` |
+| Focus-exit signals | Accepted only from input-trusted extensions with validated directions; the legacy page-writable title fallback is opt-in and off by default |
+| Eval results | Settle only from the internal bridge, only on the exact request port |
 
 Security-sensitive runtime options are opt-in via `configureGeckoViewSecurity(options)`,
 which must be called before the first `GeckoView` mount:
@@ -436,6 +442,7 @@ which must be called before the first `GeckoView` mount:
 | `enableConsoleOutput` | `boolean` | `false` | Forward page console output to logcat (debug builds only) |
 | `cookieBehavior` | `number` | `4` (`ACCEPT_NON_TRACKERS`) | GeckoView `ContentBlocking.CookieBehavior` constant applied at runtime init |
 | `maxSnapshotPixels` | `number` | `16777216` (4096×4096) | Max `captureSnapshot` size before it rejects with `SNAPSHOT_TOO_LARGE` |
+| `allowLegacyTitleFocusExit` | `boolean` | `false` | Honor the page-writable `__FOCUS_EXIT__:` title prefix — enable only for pre-3.x spatial-navigation (see SECURITY.md) |
 
 Security-sensitive APIs are marked in the JSDoc of
 [src/types.ts](src/types.ts) and [index.tsx](index.tsx).

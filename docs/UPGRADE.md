@@ -7,8 +7,10 @@ recorded in [CHANGELOG.md](../CHANGELOG.md); this file tracks what's left.
 
 ## SDK 58 integration baseline
 
-The current Dart TV integration uses RN 0.88 / React 19.3, GeckoView 159,
-Kotlin 2.4.20 and Media3 1.11.1. See `android/versions.json` and the
+The current Dart TV integration uses RN 0.88 / React 19.3, GeckoView 162,
+Kotlin compiler 2.4.20 / stdlib 2.4.21 and Media3 1.11.1. Expo's compiler
+plugin requires the published 2.4.20 build; the runtime follows Gecko's POM.
+See `android/versions.json` and the
 unreleased changelog for authoritative pins and the removed cookie-banner API.
 The Android compile SDK is 37.2 because the GeckoView AAR declares that minimum;
 target API 36 and min API 26 are unchanged. The historical shipped baseline
@@ -59,10 +61,38 @@ CI emulators have unreliable / no internet access. Page loads time out.
 
 ### Path to CI-Compatible E2E Tests
 
-**Option A: Local HTML content (recommended)**
+> **Updated for the 2026 hardening pass:** the navigation scheme gate
+> now *denies* the `file:` scheme outright (no allowlist entry,
+> gesture-independent), so the original Option A recommendation
+> (`file:///android_asset/`) is dead by design. **Use Option B** — the
+> loopback HTTP server — which passes the gate as ordinary `http:`
+> traffic. Option A is preserved below only as a record of the original
+> plan.
 
-Bundle test HTML in `example/android/app/src/main/assets/test/` and load
-them via `file:///android_asset/`:
+**Option B: Local HTTP server (now the recommended path)**
+
+Start a lightweight HTTP server in the CI workflow before running tests:
+
+```yaml
+- name: Start test server
+  run: |
+    cd example/e2e/fixtures
+    python3 -m http.server 8080 &
+```
+
+Tests load `http://10.0.2.2:8080/` (Android emulator host loopback).
+Serve fixture HTML — navigation, progress (JS-delayed), user-agent echo,
+and an HTTP-scheme security page — from `example/e2e/fixtures/`.
+
+**Option A: Local HTML content (superseded — file: scheme is denied)**
+
+~~Bundle test HTML in `example/android/app/src/main/assets/test/` and load
+them via `file:///android_asset/`~~ — the hardened navigation gate rejects
+the `file:` scheme for all navigation including direct user input. Reviving
+this option would require a deliberate, narrowly-scoped gate exception,
+which is a security regression not justified by test convenience.
+
+Historical spec, for the record:
 
 ```
 example/android/app/src/main/assets/test/
@@ -86,25 +116,12 @@ await element(by.id('url-input')).typeText('file:///android_asset/test/index.htm
 
 No network needed. Deterministic. Fast.
 
-**Option B: Local HTTP server**
-
-Start a lightweight HTTP server in the CI workflow before running tests:
-
-```yaml
-- name: Start test server
-  run: |
-    cd example/e2e/fixtures
-    python3 -m http.server 8080 &
-```
-
-Tests load `http://10.0.2.2:8080/` (Android emulator host loopback).
-
 **Option C: Detox network mocking** — most complex.
 
 ### Recommended Sequence
 
-1. Create local HTML test fixtures (Option A).
-2. Rewrite the 5 test suites to use local assets.
+1. Create fixture HTML under `example/e2e/fixtures/` (Option B server).
+2. Rewrite the 5 test suites to load `http://10.0.2.2:8080/` fixtures.
 3. Add `theme.test.ts` to CI first (no network needed).
 4. Add remaining tests incrementally.
 5. Add an emulator step to the existing `.github/workflows/ci.yml`:

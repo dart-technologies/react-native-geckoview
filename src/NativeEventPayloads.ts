@@ -73,6 +73,14 @@ export interface PopupPromptPayload {
     type: string;
 }
 
+/**
+ * Informational payload for a denied popup-style navigation. Carries no
+ * `promptId`: the denial is final and `resolvePrompt` cannot answer it.
+ */
+export interface PopupBlockedPayload {
+    targetUri?: string;
+}
+
 export interface BeforeUnloadPromptPayload {
     promptId: string;
     type: string;
@@ -96,6 +104,19 @@ export interface AuthPromptPayload {
 
 export interface PermissionRequestPayload {
     requestId: string;
+    /**
+     * One of `geolocation`, `notification`, `persistent_storage`, `xr`,
+     * `media_key_system_access`, `autoplay_audible`, `autoplay_inaudible`,
+     * `tracking`, `storage_access`, `local_device_access`,
+     * `local_network_access` — or `unknown` for a permission type the library
+     * does not map. Unmapped types still prompt; they never auto-grant.
+     *
+     * **Grant sensitivity:** `tracking` disables Gecko's tracking-protection
+     * features for the requesting site, and `storage_access` lifts
+     * storage-partitioning between sites — both weaken the privacy boundary
+     * for the grantee, not just for the user who was asked. Default them to
+     * deny unless the host has a product reason to allow.
+     */
     permission: string;
     uri: string;
 }
@@ -109,6 +130,13 @@ export interface WebExtensionMessage {
     type?: string;
     direction?: string;
     inTrap?: boolean;
+    modality?: string;
+    /**
+     * Present only when the sending content script's session is attributable
+     * to a pooled session; background-script messages are session-agnostic
+     * and omit it. Lets multi-view hosts scope the message to its view.
+     */
+    sessionKey?: string;
     raw?: string;
     [key: string]: unknown;
 }

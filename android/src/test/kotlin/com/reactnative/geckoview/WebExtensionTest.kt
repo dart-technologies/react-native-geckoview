@@ -39,6 +39,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class WebExtensionTest {
 
+    private val SPATIAL_NAV_EXTENSION_ID = "spatial-navigation@geckoview.dev"
+
     private lateinit var runtime: GeckoRuntime
 
     @Before
@@ -301,9 +303,12 @@ class WebExtensionTest {
     // ========== isTrustedForInput — input-injection trust gate ==========
 
     @Test
-    fun `isTrustedForInput trusts the internal bridge extension`() {
+    fun `isTrustedForInput does not trust the internal bridge extension`() {
+        // Least privilege: the eval bridge never legitimately sends input
+        // messages, so it must not hold input-injection trust — eval-channel
+        // abuse must not amplify into synthesized input.
         val controller = WebExtensionController(runtime)
-        assert(controller.isTrustedForInputForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID))
+        assert(!controller.isTrustedForInputForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID))
     }
 
     @Test
@@ -346,7 +351,7 @@ class WebExtensionTest {
     }
 
     @Test
-    fun `simulateClick from trusted bridge resolves a target view`() {
+    fun `simulateClick from a trusted allowlisted extension resolves a target view`() {
         mockkObject(GeckoSessionManager)
         every { GeckoSessionManager.getAllViews() } returns emptyList()
         val controller = WebExtensionController(runtime)
@@ -356,7 +361,7 @@ class WebExtensionTest {
             put("y", 20.0)
         }
 
-        controller.handleMessageForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, message)
+        controller.handleMessageForTest(SPATIAL_NAV_EXTENSION_ID, message)
 
         // Trusted: the handler proceeds past the gate and resolves a view
         // (empty here, so it logs and returns — no crash).
@@ -374,7 +379,7 @@ class WebExtensionTest {
             // No x/y -> optDouble returns NaN -> not finite.
         }
 
-        controller.handleMessageForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, message)
+        controller.handleMessageForTest(SPATIAL_NAV_EXTENSION_ID, message)
 
         verify(exactly = 0) { view.dispatchTouchEvent(any()) }
     }
@@ -390,7 +395,7 @@ class WebExtensionTest {
 
         val controller = WebExtensionController(runtime)
         controller.handleMessageForTest(
-            WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID,
+            SPATIAL_NAV_EXTENSION_ID,
             JSONObject().apply { put("type", "simulateClick"); put("x", 5.0); put("y", 6.0) },
         )
 
@@ -411,11 +416,58 @@ class WebExtensionTest {
 
         val controller = WebExtensionController(runtime)
         controller.handleMessageForTest(
-            WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID,
+            SPATIAL_NAV_EXTENSION_ID,
             JSONObject().apply { put("type", "simulateClick"); put("x", 5.0); put("y", 6.0) },
         )
 
         verify { attached.post(any()) }
+    }
+
+    @Test
+    fun `simulateClick attributed to a session targets that session's view over the focused one`() {
+        // The sender's content script lives in one specific document; its input
+        // must land in that document's view even when another view has focus.
+        mockkObject(GeckoSessionManager)
+        val senderSession: GeckoSession = mockk(relaxed = true)
+        val senderView: GeckoView = mockk(relaxed = true)
+        val focusedOther: GeckoView = mockk(relaxed = true)
+        every { focusedOther.hasFocus() } returns true
+        every { GeckoSessionManager.getOpenSession("sender-key") } returns senderSession
+        every { GeckoSessionManager.getView(senderSession) } returns senderView
+        every { GeckoSessionManager.getAllViews() } returns listOf(focusedOther, senderView)
+
+        val controller = WebExtensionController(runtime)
+        controller.handleMessageForTest(
+            SPATIAL_NAV_EXTENSION_ID,
+            JSONObject().apply { put("type", "simulateClick"); put("x", 5.0); put("y", 6.0) },
+            "sender-key",
+        )
+
+        verify { senderView.post(any()) }
+        verify(exactly = 0) { focusedOther.post(any()) }
+    }
+
+    @Test
+    fun `simulateClick attributed to a session with no view dispatches nowhere`() {
+        // Strict attribution: falling back to another session's view would be
+        // cross-session input injection. No fallback for attributed senders.
+        mockkObject(GeckoSessionManager)
+        val senderSession: GeckoSession = mockk(relaxed = true)
+        val otherView: GeckoView = mockk(relaxed = true)
+        every { otherView.hasFocus() } returns true
+        every { GeckoSessionManager.getOpenSession("sender-key") } returns senderSession
+        every { GeckoSessionManager.getView(senderSession) } returns null
+        every { GeckoSessionManager.getAllViews() } returns listOf(otherView)
+
+        val controller = WebExtensionController(runtime)
+        controller.handleMessageForTest(
+            SPATIAL_NAV_EXTENSION_ID,
+            JSONObject().apply { put("type", "simulateClick"); put("x", 5.0); put("y", 6.0) },
+            "sender-key",
+        )
+
+        verify(exactly = 0) { otherView.post(any()) }
+        verify(exactly = 0) { GeckoSessionManager.getAllViews() }
     }
 
     // ========== focusExit (incoming message dispatch) ==========
@@ -436,9 +488,36 @@ class WebExtensionTest {
             put("direction", "DOWN")
         }
 
-        controller.handleMessageForTest(WebExtensionController.SPATIAL_NATIVE_APP_ID, message)
+        controller.handleMessageForTest(SPATIAL_NAV_EXTENSION_ID, message)
 
         verify(exactly = 1) { module.sendViewEvent(77, "onFocusExit", any()) }
+    }
+
+    @Test
+    fun `focusExit attributed to a session targets that session's view over the focused one`() {
+        mockkObject(GeckoSessionManager)
+        mockkObject(GeckoViewPackage.Companion)
+        val module: GeckoViewModule = mockk(relaxed = true)
+        val senderSession: GeckoSession = mockk(relaxed = true)
+        val senderView: GeckoView = mockk(relaxed = true)
+        val focusedOther: GeckoView = mockk(relaxed = true)
+        every { senderView.id } returns 88
+        every { focusedOther.id } returns 99
+        every { focusedOther.hasFocus() } returns true
+        every { GeckoViewPackage.getModuleInstance() } returns module
+        every { GeckoSessionManager.getOpenSession("sender-key") } returns senderSession
+        every { GeckoSessionManager.getView(senderSession) } returns senderView
+        every { GeckoSessionManager.getAllViews() } returns listOf(focusedOther, senderView)
+
+        val controller = WebExtensionController(runtime)
+        controller.handleMessageForTest(
+            SPATIAL_NAV_EXTENSION_ID,
+            JSONObject().apply { put("type", "focusExit"); put("direction", "LEFT") },
+            "sender-key",
+        )
+
+        verify(exactly = 1) { module.sendViewEvent(88, "onFocusExit", any()) }
+        verify(exactly = 0) { module.sendViewEvent(99, "onFocusExit", any()) }
     }
 
     @Test
@@ -455,7 +534,7 @@ class WebExtensionTest {
             put("direction", "")
         }
 
-        controller.handleMessageForTest(WebExtensionController.SPATIAL_NATIVE_APP_ID, message)
+        controller.handleMessageForTest(SPATIAL_NAV_EXTENSION_ID, message)
 
         verify(exactly = 0) { module.sendViewEvent(any(), "onFocusExit", any()) }
     }
@@ -474,9 +553,53 @@ class WebExtensionTest {
             put("direction", "up")
         }
 
-        controller.handleMessageForTest(WebExtensionController.SPATIAL_NATIVE_APP_ID, message)
+        controller.handleMessageForTest(SPATIAL_NAV_EXTENSION_ID, message)
 
         verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
+    }
+
+    @Test
+    fun `focusExit from an untrusted extension is dropped before view lookup`() {
+        // The signal steers host focus, so it is gated exactly like
+        // simulateClick: before the fix any installed extension could forge it.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val message = JSONObject().apply {
+            put("type", "focusExit")
+            put("direction", "up")
+        }
+
+        controller.handleMessageForTest("evil@attacker.example", message)
+
+        verify(exactly = 0) { GeckoSessionManager.getAllViews() }
+    }
+
+    @Test
+    fun `focusExit with an invalid direction is dropped even from a trusted extension`() {
+        // Positive control in the same test: a valid direction from the same
+        // extension reaches the view.
+        mockkObject(GeckoSessionManager)
+        mockkObject(GeckoViewPackage.Companion)
+        val module: GeckoViewModule = mockk(relaxed = true)
+        val view: GeckoView = mockk(relaxed = true)
+        every { view.id } returns 78
+        every { GeckoViewPackage.getModuleInstance() } returns module
+        every { GeckoSessionManager.getAllViews() } returns listOf(view)
+
+        val controller = WebExtensionController(runtime)
+        for (bad in listOf("diagonal", "up-left", "UPWARDS", "u p")) {
+            controller.handleMessageForTest(
+                SPATIAL_NAV_EXTENSION_ID,
+                JSONObject().apply { put("type", "focusExit"); put("direction", bad) },
+            )
+        }
+        verify(exactly = 0) { module.sendViewEvent(any(), "onFocusExit", any()) }
+
+        controller.handleMessageForTest(
+            SPATIAL_NAV_EXTENSION_ID,
+            JSONObject().apply { put("type", "focusExit"); put("direction", "left") },
+        )
+        verify(exactly = 1) { module.sendViewEvent(78, "onFocusExit", any()) }
     }
 
     // ========== onWebExtensionMessage fan-out + modality extraction ==========
@@ -569,6 +692,50 @@ class WebExtensionTest {
     }
 
     @Test
+    fun `fan-out payload carries the sender session key when attributable`() {
+        mockkObject(GeckoSessionManager)
+        mockkObject(GeckoViewPackage.Companion)
+        val module: GeckoViewModule = mockk(relaxed = true)
+        val view: GeckoView = mockk(relaxed = true)
+        every { view.id } returns 11
+        every { GeckoViewPackage.getModuleInstance() } returns module
+        every { GeckoSessionManager.getAllViews() } returns listOf(view)
+
+        val params = slot<com.facebook.react.bridge.WritableMap>()
+        every { module.sendViewEvent(11, "onWebExtensionMessage", capture(params)) } returns Unit
+
+        val controller = WebExtensionController(runtime)
+        val message = JSONObject().apply { put("type", "inputModalityChange") }
+
+        controller.handleMessageForTest("ext@geckoview.dev", message, sessionKey = "session-a")
+
+        val inner = params.captured.getMap("message")!!
+        org.junit.Assert.assertEquals("session-a", inner.getString("sessionKey"))
+    }
+
+    @Test
+    fun `fan-out payload omits the session key for session-agnostic senders`() {
+        mockkObject(GeckoSessionManager)
+        mockkObject(GeckoViewPackage.Companion)
+        val module: GeckoViewModule = mockk(relaxed = true)
+        val view: GeckoView = mockk(relaxed = true)
+        every { view.id } returns 11
+        every { GeckoViewPackage.getModuleInstance() } returns module
+        every { GeckoSessionManager.getAllViews() } returns listOf(view)
+
+        val params = slot<com.facebook.react.bridge.WritableMap>()
+        every { module.sendViewEvent(11, "onWebExtensionMessage", capture(params)) } returns Unit
+
+        val controller = WebExtensionController(runtime)
+        val message = JSONObject().apply { put("type", "inputModalityChange") }
+
+        controller.handleMessageForTest("ext@geckoview.dev", message)
+
+        val inner = params.captured.getMap("message")!!
+        org.junit.Assert.assertFalse(inner.hasKey("sessionKey"))
+    }
+
+    @Test
     fun `non-JSON message is forwarded with only extensionId and raw`() {
         mockkObject(GeckoSessionManager)
         mockkObject(GeckoViewPackage.Companion)
@@ -610,44 +777,131 @@ class WebExtensionTest {
         controller.handleMessageForTest("ext@geckoview.dev", message)
     }
 
-    // ========== EVAL_RESULT_TYPE routing through handleIncomingMessage ==========
+    // ========== EVAL_RESULT_TYPE on the port-less message channel is dead protocol ==========
 
     @Test
-    fun `EVAL_RESULT_TYPE message routes to the pending eval and resolves`() {
+    fun `EVAL_RESULT_TYPE arriving via onMessage is dropped even from the bridge`() {
+        // bridge.js always answers via port.postMessage, so a result on the
+        // port-less channel is a forgery or dead protocol — drop regardless of
+        // sender, fail-closed. Positive control: the same result delivered
+        // through the port-scoped channel settles.
         val controller = WebExtensionController(runtime)
         val promise: Promise = mockk(relaxed = true)
         controller.seedPendingEvalForTest(requestId = "rid-1", promise = promise)
 
-        // Arrives as a top-level message of type EVAL_RESULT_TYPE -> handleEvalResult.
-        controller.handleMessageForTest(
-            WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID,
-            JSONObject().apply {
-                put("type", WebExtensionController.EVAL_RESULT_TYPE)
-                put("requestId", "rid-1")
-                put("result", "hello")
-            },
-        )
+        val result = JSONObject().apply {
+            put("type", WebExtensionController.EVAL_RESULT_TYPE)
+            put("requestId", "rid-1")
+            put("result", "hello")
+        }
+        controller.handleMessageForTest(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, result)
 
+        verify(exactly = 0) { promise.resolve(any()) }
+        verify(exactly = 0) { promise.reject(any<String>(), any<String>()) }
+
+        controller.simulateEvalResultForTest("rid-1", "hello")
         verify { promise.resolve("hello") }
     }
 
     @Test
-    fun `EVAL_RESULT_TYPE message with an error field rejects the pending eval`() {
+    fun `eval error results reject through the production port path`() {
+        // End-to-end through the real transport: request out on the bridge
+        // port, error result back through the registered PortDelegate.
+        mockkObject(GeckoSessionManager)
         val controller = WebExtensionController(runtime)
-        val promise: Promise = mockk(relaxed = true)
-        controller.seedPendingEvalForTest(requestId = "rid-err", promise = promise)
+        val (port, _) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-a")
+        val posted = slot<JSONObject>()
+        every { port.postMessage(capture(posted)) } returns Unit
+        val portDelegate = slot<WebExtension.PortDelegate>()
+        every { port.setDelegate(capture(portDelegate)) } returns Unit
 
-        controller.handleMessageForTest(
-            WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID,
-            JSONObject().apply {
-                put("type", WebExtensionController.EVAL_RESULT_TYPE)
-                put("requestId", "rid-err")
-                put("error", "ReferenceError: x is not defined")
-            },
-        )
+        controller.connectPortForTest(port)
+        val promise: Promise = mockk(relaxed = true)
+        controller.evaluateJavaScript("session-a", "x", promise)
+
+        val result = JSONObject().apply {
+            put("type", WebExtensionController.EVAL_RESULT_TYPE)
+            put("requestId", posted.captured.getString("requestId"))
+            put("error", "ReferenceError: x is not defined")
+        }
+        portDelegate.captured.onPortMessage(result, port)
 
         verify { promise.reject("EVAL_ERROR", "ReferenceError: x is not defined") }
         verify(exactly = 0) { promise.resolve(any()) }
+    }
+
+    @Test
+    fun `evaluateJavaScript re-keys a bridge port whose session pooled after connect`() {
+        // The legitimate shape of the null-key fallback: the content script
+        // connected before its session entered the pool, so the port registered
+        // under the null key. By first use the owner keys correctly, the
+        // attribution check passes, and eval routes into the right document.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, session) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-a")
+        every { port.postMessage(any()) } returns Unit
+        // Connect-time: the session is not yet pooled.
+        every { GeckoSessionManager.getSessionKey(session!!) } returns null
+        controller.connectPortForTest(port)
+        // Eval-time: the session has since pooled under its key.
+        every { GeckoSessionManager.getSessionKey(session!!) } returns "session-a"
+
+        val promise: Promise = mockk(relaxed = true)
+        assert(controller.evaluateJavaScript("session-a", "1+1", promise)) {
+            "a re-keyable bridge port must carry evaluations for its own session"
+        }
+        verify { port.postMessage(any()) }
+    }
+
+    @Test
+    fun `evaluateJavaScript refuses a bridge port owned by a different session`() {
+        // Cross-session containment: a null-keyed port whose owner keys to
+        // session-b must never execute evals requested for session-a — that
+        // would run the host's code in another view's document.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, session) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-b")
+        every { port.postMessage(any()) } returns Unit
+        every { GeckoSessionManager.getSessionKey(session!!) } returns null
+        controller.connectPortForTest(port)
+        every { GeckoSessionManager.getSessionKey(session!!) } returns "session-b"
+
+        val foreignPromise: Promise = mockk(relaxed = true)
+        assert(!controller.evaluateJavaScript("session-a", "1+1", foreignPromise)) {
+            "eval for session-a must not route through session-b's port"
+        }
+        verify(exactly = 0) { port.postMessage(any()) }
+
+        // Positive control: the owning session's own eval routes fine.
+        val ownPromise: Promise = mockk(relaxed = true)
+        assert(controller.evaluateJavaScript("session-b", "1+1", ownPromise)) {
+            "the owning session's eval must still route"
+        }
+        verify { port.postMessage(any()) }
+    }
+
+    @Test
+    fun `evaluateJavaScript refuses a sessionless bridge port while sendMessage stays session-agnostic`() {
+        // A port with no sender session at all is background-shaped: eval has
+        // no attributable document and must refuse, while the message relay —
+        // session-agnostic by design — may still use it.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, _) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, null)
+        every { port.postMessage(any()) } returns Unit
+        controller.connectPortForTest(port)
+
+        val promise: Promise = mockk(relaxed = true)
+        assert(!controller.evaluateJavaScript("session-a", "1+1", promise)) {
+            "eval must require positive session attribution"
+        }
+        verify(exactly = 0) { port.postMessage(any()) }
+
+        // Positive control: the session-agnostic relay path still routes.
+        assert(controller.sendMessage("session-a", WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "hello")) {
+            "session-agnostic messaging must still use the null-key port"
+        }
+        verify { port.postMessage(any()) }
     }
 
     @Test
@@ -757,6 +1011,104 @@ class WebExtensionTest {
         portDelegate.captured.onPortMessage(result, port)
 
         verify { promise.resolve("Example") }
+    }
+
+    @Test
+    fun `eval result arriving on a port other than the request's port is dropped`() {
+        // Strict identity (Class A1): a document that replaced the original one
+        // connects a fresh port under the same key. A result replayed or forged
+        // on it must not settle the old document's evaluation. Before the fix
+        // any bridge port could settle any pending eval.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (portA, _) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-a")
+        val posted = slot<JSONObject>()
+        every { portA.postMessage(capture(posted)) } returns Unit
+        val delegateA = slot<WebExtension.PortDelegate>()
+        every { portA.setDelegate(capture(delegateA)) } returns Unit
+
+        controller.connectPortForTest(portA)
+        val promise: Promise = mockk(relaxed = true)
+        controller.evaluateJavaScript("session-a", "1+1", promise)
+        val requestId = posted.captured.getString("requestId")
+
+        // A second document connects a new bridge port for the same session.
+        val (portB, _) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-a")
+        val delegateB = slot<WebExtension.PortDelegate>()
+        every { portB.setDelegate(capture(delegateB)) } returns Unit
+        controller.connectPortForTest(portB)
+
+        val result = JSONObject().apply {
+            put("type", WebExtensionController.EVAL_RESULT_TYPE)
+            put("requestId", requestId)
+            put("result", "forged")
+        }
+        // Delivery on the NEW port must not settle the OLD port's eval...
+        delegateB.captured.onPortMessage(result, portB)
+        verify(exactly = 0) { promise.resolve(any()) }
+        verify(exactly = 0) { promise.reject(any<String>(), any<String>()) }
+
+        // ...while delivery on the request's own port still settles (positive control).
+        delegateA.captured.onPortMessage(result, portA)
+        verify { promise.resolve("forged") }
+    }
+
+    @Test
+    fun `eval result from a non-bridge extension port is dropped`() {
+        // The input-trusted spatial-nav extension is a different principal for
+        // the eval channel: even with a valid requestId its result must be
+        // ignored. Positive control: the genuine bridge port settles.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (bridgePort, _) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-a")
+        val posted = slot<JSONObject>()
+        every { bridgePort.postMessage(capture(posted)) } returns Unit
+        val bridgeDelegate = slot<WebExtension.PortDelegate>()
+        every { bridgePort.setDelegate(capture(bridgeDelegate)) } returns Unit
+
+        controller.connectPortForTest(bridgePort)
+        val promise: Promise = mockk(relaxed = true)
+        controller.evaluateJavaScript("session-a", "1+1", promise)
+        val requestId = posted.captured.getString("requestId")
+
+        val (foreignPort, _) = mockPort("spatial-navigation@geckoview.dev", "session-a")
+        val foreignDelegate = slot<WebExtension.PortDelegate>()
+        every { foreignPort.setDelegate(capture(foreignDelegate)) } returns Unit
+        controller.connectPortForTest(foreignPort)
+
+        val result = JSONObject().apply {
+            put("type", WebExtensionController.EVAL_RESULT_TYPE)
+            put("requestId", requestId)
+            put("result", "forged")
+        }
+        foreignDelegate.captured.onPortMessage(result, foreignPort)
+        verify(exactly = 0) { promise.resolve(any()) }
+
+        bridgeDelegate.captured.onPortMessage(result, bridgePort)
+        verify { promise.resolve("forged") }
+    }
+
+    @Test
+    fun `eval result via onMessage from a non-bridge extension is dropped`() {
+        // The onMessage transport shares the trust rule: only the internal
+        // bridge settles evaluations. Before the fix any installed extension
+        // could route EVAL_RESULT_TYPE through handleIncomingMessage.
+        val controller = WebExtensionController(runtime)
+        val promise: Promise = mockk(relaxed = true)
+        controller.seedPendingEvalForTest(requestId = "rid-forge", promise = promise)
+        val forged = JSONObject().apply {
+            put("type", WebExtensionController.EVAL_RESULT_TYPE)
+            put("requestId", "rid-forge")
+            put("result", "forged")
+        }
+
+        controller.handleMessageForTest("spatial-navigation@geckoview.dev", forged)
+        verify(exactly = 0) { promise.resolve(any()) }
+        verify(exactly = 0) { promise.reject(any<String>(), any<String>()) }
+
+        // Positive control: the port-scoped channel settles the same eval.
+        controller.simulateEvalResultForTest("rid-forge", "forged")
+        verify { promise.resolve("forged") }
     }
 
     @Test

@@ -28,6 +28,14 @@ class GeckoViewNavigationDelegate(
         }
         module.sendViewEvent(viewId, "onGeckoLocationChange", params)
 
+        // Post-commit deep-link prompts (a committed https navigation to the
+        // Play Store or Maps) fire only on an active user gesture. Scripted
+        // redirects used to be able to loop these into an endless queue of
+        // system dialogs. Hosts that want gesture-less deep-linking implement
+        // it themselves from the onGeckoLocationChange event above.
+        if (!hasUserGesture) {
+            return
+        }
         handleExternalNavigation(url)
     }
 
@@ -40,18 +48,29 @@ class GeckoViewNavigationDelegate(
         // Reject popups that carry a dangerous scheme. A popup URL feeds back
         // into host-app JS — a page calling `window.open("javascript:...")`
         // must not be handed that URL for the app to re-load in a new session.
-        val scheme = uri.substringBefore(':', missingDelimiterValue = "").lowercase()
-        if (scheme !in ALLOWED_POPUP_SCHEMES) {
+        if (!isSafePopupUri(uri)) {
             GeckoLog.d(TAG, "Dropping onNewSession with disallowed scheme")
             return null
         }
 
-        val params = com.facebook.react.bridge.Arguments.createMap().apply {
-            putString("targetUri", uri)
-            putString("type", "popup")
-            putString("promptId", java.util.UUID.randomUUID().toString())
+        // Informational only: unlike the onPopupPrompt path, this result type
+        // (GeckoResult<GeckoSession>) cannot be deferred for a host decision —
+        // answering it would mean materializing a new window, which is host
+        // product scope. So no promptId is emitted: a host must never be shown
+        // an "Allow" button that silently resolves nothing. The targetUri is
+        // included so the host can offer to open it in the current view.
+        //
+        // The denial above is unconditional; only the notification is
+        // rate-limited. A page looping window.open would otherwise mint an
+        // unbounded stream of non-coalescable view events (and, in hosts that
+        // surface each one, a stacked-dialog takeover — the same abuse class
+        // as the external-launch funnel).
+        if (claimPopupBlockedNotifySlot(viewId)) {
+            val params = com.facebook.react.bridge.Arguments.createMap().apply {
+                putString("targetUri", uri)
+            }
+            module.sendViewEvent(viewId, "onGeckoPopupBlocked", params)
         }
-        module.sendViewEvent(viewId, "onGeckoPopup", params)
 
         return null
     }
@@ -72,7 +91,12 @@ class GeckoViewNavigationDelegate(
         session: GeckoSession,
         request: GeckoSession.NavigationDelegate.LoadRequest
     ): GeckoResult<AllowOrDeny>? {
-        val decision = decideNavigation(request.uri, isTopFrame = true)
+        val decision = decideNavigation(
+            request.uri,
+            isTopFrame = true,
+            hasUserGesture = request.hasUserGesture,
+            isDirectNavigation = request.isDirectNavigation,
+        )
         return GeckoResult.fromValue(decision)
     }
 
@@ -93,7 +117,9 @@ class GeckoViewNavigationDelegate(
         val scheme = uri.substringBefore(':', missingDelimiterValue = "").lowercase()
         return when {
             scheme in ALLOWED_NAVIGATION_SCHEMES -> AllowOrDeny.ALLOW
-            scheme.isEmpty() -> AllowOrDeny.ALLOW
+            // A proof-level gate fails closed: LoadRequest.uri is documented
+            // @NonNull absolute, so a scheme-less URI is outside the contract
+            // and is denied rather than waved through.
             else -> {
                 GeckoLog.d(TAG, "Denying subframe load with disallowed scheme")
                 AllowOrDeny.DENY
@@ -101,17 +127,34 @@ class GeckoViewNavigationDelegate(
         }
     }
 
-    internal fun decideNavigation(uri: String, isTopFrame: Boolean): AllowOrDeny {
+    internal fun decideNavigation(
+        uri: String,
+        isTopFrame: Boolean,
+        hasUserGesture: Boolean = false,
+        isDirectNavigation: Boolean = false,
+    ): AllowOrDeny {
         val scheme = uri.substringBefore(':', missingDelimiterValue = "").lowercase()
         return when {
             scheme in ALLOWED_NAVIGATION_SCHEMES -> AllowOrDeny.ALLOW
-            scheme.isEmpty() -> AllowOrDeny.ALLOW
+            scheme.isEmpty() -> {
+                // Proof-level gates fail closed; see decideSubframeNavigation.
+                GeckoLog.d(TAG, "Denying top-frame load with scheme-less URI")
+                AllowOrDeny.DENY
+            }
             scheme == "intent" && isTopFrame -> {
-                handleIntentScheme(uri)
+                if (mayPromptForExternalLaunch(hasUserGesture, isDirectNavigation)) {
+                    handleIntentScheme(uri)
+                } else {
+                    GeckoLog.d(TAG, "Dropping gestureless intent navigation without prompting")
+                }
                 AllowOrDeny.DENY
             }
             scheme == "market" || scheme == "geo" -> {
-                handleExternalNavigation(uri)
+                if (mayPromptForExternalLaunch(hasUserGesture, isDirectNavigation)) {
+                    handleExternalNavigation(uri)
+                } else {
+                    GeckoLog.d(TAG, "Dropping gestureless external navigation without prompting")
+                }
                 AllowOrDeny.DENY
             }
             scheme in DENIED_NAVIGATION_SCHEMES -> {
@@ -124,6 +167,17 @@ class GeckoViewNavigationDelegate(
             }
         }
     }
+
+    /**
+     * Page-initiated launches of other apps prompt the user only when the
+     * navigation carries an active user gesture or came straight from the host
+     * app. A redirect or scripted navigation loops otherwise: each denied load
+     * used to pop a system dialog, so a page could hold the UI hostage behind
+     * an endless queue of confirmations.
+     */
+    private fun mayPromptForExternalLaunch(hasUserGesture: Boolean, isDirectNavigation: Boolean): Boolean =
+        hasUserGesture || isDirectNavigation
+
 
     private fun handleExternalNavigation(url: String) {
         val parsed = try { Uri.parse(url) } catch (_: Throwable) { return }
@@ -179,19 +233,19 @@ class GeckoViewNavigationDelegate(
      * app itself).
      */
     internal fun sanitizeParsedIntent(intent: Intent): Intent? {
-        intent.selector = null
-        intent.component = null
-        intent.removeCategory(Intent.CATEGORY_DEFAULT)
-        val denyFlags =
-            (Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
-        intent.flags = intent.flags and denyFlags.inv()
-        // CATEGORY_BROWSABLE is the canonical indicator that a browser-initiated
-        // intent is safe to forward — require it before launch.
-        intent.addCategory(Intent.CATEGORY_BROWSABLE)
-        return intent
+        // Rebuild rather than mutate. Everything parseUri can carry — extras,
+        // flags, package, component, selector, categories, even the action —
+        // is attacker-controlled, and mutation-based stripping can never prove
+        // it removed everything: one forgotten extra type (a URI-grant flag
+        // added in a future API level, a parcelable the target trusts) and the
+        // sanitizer is a validation-evasion pattern. What survives is only the
+        // validated http(s) data URI as a plain VIEW intent, which is the web's
+        // semantic for intent:// links.
+        val data = intent.data ?: return null
+        return Intent(Intent.ACTION_VIEW).apply {
+            this.data = data
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
     }
 
     /**
@@ -227,15 +281,39 @@ class GeckoViewNavigationDelegate(
         )
     }
 
-    /** Every page-initiated launch of another app waits for the user to confirm. */
+    /**
+     * Every page-initiated launch of another app waits for the user to confirm,
+     * and prompts at most once per [EXTERNAL_LAUNCH_PROMPT_MIN_INTERVAL_MS] per
+     * view: one user gesture can trigger several navigations inside its
+     * activation window, and each would otherwise stack another system dialog.
+     * Keyed by view because the dialog is per-screen UX; suppression is shared
+     * across all external-launch types (Class C5 — per-type limits compose).
+     */
     private fun confirmExternalLaunch(title: String, message: String, intent: Intent) {
+        // The activity check comes first: a slot claimed for a prompt that can
+        // never appear would suppress the next legitimate one for nothing.
         val activity = context.currentActivity ?: return
+        if (!claimExternalLaunchPromptSlot(viewId)) {
+            GeckoLog.d(TAG, "Suppressing external-launch prompt inside the rate-limit window")
+            return
+        }
         activity.runOnUiThread {
             try {
                 AlertDialog.Builder(activity)
                     .setTitle(title)
                     .setMessage(message)
                     .setPositiveButton("Open") { _, _ ->
+                        // The dialog can outlive what spawned it. Playback
+                        // restriction is enforced because that gate exists to
+                        // stop all page-driven activity; the launch is
+                        // user-consented at tap time, so session close or
+                        // navigation since the prompt deliberately does not
+                        // revoke it — gating close without gating navigation
+                        // would only pretend the context was verified.
+                        if (!GeckoSessionManager.isPlaybackAllowed()) {
+                            GeckoLog.d(TAG, "Dropping external launch: playback restricted since prompt")
+                            return@setPositiveButton
+                        }
                         try {
                             activity.startActivity(intent)
                         } catch (e: Throwable) {
@@ -304,6 +382,67 @@ class GeckoViewNavigationDelegate(
     companion object {
         private const val TAG = "GeckoNavDelegate"
 
+        /** Minimum interval between external-launch confirmation prompts per view. */
+        internal const val EXTERNAL_LAUNCH_PROMPT_MIN_INTERVAL_MS = 5_000L
+
+        private val lastExternalLaunchPromptAtByView =
+            java.util.Collections.synchronizedMap(mutableMapOf<Int, Long>())
+
+        /**
+         * Atomically claim the view's prompt slot: true if at least the minimum
+         * interval passed since the last claimed slot, in which case the clock
+         * restarts now. The timestamp advances only on a granted slot, so a
+         * continuous spam stream can never produce more than one prompt per
+         * interval — and a quiet interval always re-arms the next genuine one.
+         */
+        internal fun claimExternalLaunchPromptSlot(viewId: Int, now: Long = System.currentTimeMillis()): Boolean {
+            synchronized(lastExternalLaunchPromptAtByView) {
+                val last = lastExternalLaunchPromptAtByView[viewId]
+                if (last != null && now - last < EXTERNAL_LAUNCH_PROMPT_MIN_INTERVAL_MS) {
+                    return false
+                }
+                lastExternalLaunchPromptAtByView[viewId] = now
+                return true
+            }
+        }
+
+        /** Test hook: forget claimed slots so cases don't depend on execution order. */
+        internal fun resetExternalLaunchPromptSlotsForTest() {
+            synchronized(lastExternalLaunchPromptAtByView) {
+                lastExternalLaunchPromptAtByView.clear()
+            }
+        }
+
+        /** Minimum interval between blocked-popup notifications per view. */
+        internal const val POPUP_BLOCKED_NOTIFY_MIN_INTERVAL_MS = 5_000L
+
+        private val lastPopupBlockedNotifyAtByView =
+            java.util.Collections.synchronizedMap(mutableMapOf<Int, Long>())
+
+        /**
+         * Same claim discipline as the external-launch slot: the denial itself
+         * is unconditional — this gates only the JS notification, so a page
+         * looping window.open mints at most one event (and, in the example,
+         * one dialog) per interval instead of an unbounded stream.
+         */
+        internal fun claimPopupBlockedNotifySlot(viewId: Int, now: Long = System.currentTimeMillis()): Boolean {
+            synchronized(lastPopupBlockedNotifyAtByView) {
+                val last = lastPopupBlockedNotifyAtByView[viewId]
+                if (last != null && now - last < POPUP_BLOCKED_NOTIFY_MIN_INTERVAL_MS) {
+                    return false
+                }
+                lastPopupBlockedNotifyAtByView[viewId] = now
+                return true
+            }
+        }
+
+        /** Test hook: forget claimed slots so cases don't depend on execution order. */
+        internal fun resetPopupBlockedNotifySlotsForTest() {
+            synchronized(lastPopupBlockedNotifyAtByView) {
+                lastPopupBlockedNotifyAtByView.clear()
+            }
+        }
+
         /** Schemes that may navigate a top frame (`about:` covers blank/error pages). */
         internal val ALLOWED_NAVIGATION_SCHEMES = setOf("http", "https", "about")
 
@@ -322,6 +461,19 @@ class GeckoViewNavigationDelegate(
 
         /** Schemes allowed for popup (`window.open`) destinations. */
         internal val ALLOWED_POPUP_SCHEMES = setOf("http", "https", "about")
+
+        /**
+         * The single scheme gate for popup targets, applied symmetrically to
+         * both popup paths (Class G4 — asymmetric twins): `onNewSession` here
+         * and the `onPopupPrompt` prompt path in GeckoViewPromptDelegate. A
+         * null target is `window.open()` without a URL: there is no scheme to
+         * filter, and the host decides on the popup itself.
+         */
+        internal fun isSafePopupUri(uri: String?): Boolean {
+            if (uri == null) return true
+            val scheme = uri.substringBefore(':', missingDelimiterValue = "").lowercase()
+            return scheme in ALLOWED_POPUP_SCHEMES
+        }
 
         /** Android package IDs: 1+ dot-separated identifiers, conservative charset. */
         internal val APP_ID_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
@@ -342,6 +494,40 @@ class GeckoViewNavigationDelegate(
             return scheme == "geo" ||
                 ((scheme == "https" || scheme == "http") &&
                     host in setOf("maps.google.com", "maps.app.goo.gl"))
+        }
+    }
+}
+
+/**
+ * Navigation gate for a pooled session whose view was dropped. The page keeps
+ * running while invisible — timers, meta refresh, in-flight redirects — and a
+ * null delegate hands every scheme to the engine default, which loads. This
+ * gate re-applies the scheme policy with everything interactive stripped:
+ * external launches (`intent:`/`market:`/`geo:`) are denied outright because
+ * no view exists to host the confirmation funnel, popups get no session
+ * (the engine default), and no events are emitted — the view id is dead.
+ *
+ * Host-driven `loadUrl()` into a pooled viewless session still works:
+ * http/https/about pass, exactly as when attached.
+ */
+internal object DetachedNavigationDelegate : GeckoSession.NavigationDelegate {
+    override fun onLoadRequest(
+        session: GeckoSession,
+        request: GeckoSession.NavigationDelegate.LoadRequest
+    ): GeckoResult<AllowOrDeny> = GeckoResult.fromValue(decideDetached(request.uri))
+
+    override fun onSubframeLoadRequest(
+        session: GeckoSession,
+        request: GeckoSession.NavigationDelegate.LoadRequest
+    ): GeckoResult<AllowOrDeny> = GeckoResult.fromValue(decideDetached(request.uri))
+
+    internal fun decideDetached(uri: String): AllowOrDeny {
+        val scheme = uri.substringBefore(':', missingDelimiterValue = "").lowercase()
+        return if (scheme in GeckoViewNavigationDelegate.ALLOWED_NAVIGATION_SCHEMES) {
+            AllowOrDeny.ALLOW
+        } else {
+            GeckoLog.d("GeckoNavDelegate", "Denying detached-session load with disallowed scheme")
+            AllowOrDeny.DENY
         }
     }
 }

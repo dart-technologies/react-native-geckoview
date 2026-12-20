@@ -23,6 +23,16 @@ object GeckoSecurityConfig {
          * with `SNAPSHOT_TOO_LARGE`. Defaults to 16,777,216 (4096×4096).
          */
         val maxSnapshotPixels: Long = 4096L * 4096L,
+        /**
+         * Honor the legacy `__FOCUS_EXIT__:<direction>` document.title prefix as
+         * a focus-exit signal. Defaults to false: the title is fully controlled
+         * by the page, so any web content could otherwise forge the trusted
+         * spatial-navigation signal and yank host focus at will. Enable only
+         * for hosts pinned to a spatial-navigation extension older than 3.x
+         * (whose injected-script path cannot use native messaging); 3.x and
+         * later use the trusted message channel and are unaffected.
+         */
+        val allowLegacyTitleFocusExit: Boolean = false,
     )
 
     @Volatile

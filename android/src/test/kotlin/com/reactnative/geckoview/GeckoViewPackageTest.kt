@@ -8,6 +8,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import org.junit.After
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Before
@@ -69,12 +70,28 @@ class GeckoViewPackageTest {
     }
 
     @Test
-    fun `getModule returns the same singleton on repeated lookups`() {
+    fun `getModule returns the same instance on repeated lookups for one context`() {
+        val pkg = GeckoViewPackage()
+        val context = newContext()
+        val first = pkg.getModule("GeckoViewModule", context)
+        val second = pkg.getModule("GeckoViewModule", context)
+
+        assertSame("one React instance must not duplicate its module", first, second)
+    }
+
+    @Test
+    fun `getModule returns a fresh instance for a new React context after reload`() {
+        // React instance reload: the new ReactApplicationContext must not
+        // inherit the module bound to the destroyed one's dead emitter —
+        // every security-relevant view event would drop or throw for the
+        // rest of the process lifetime.
         val pkg = GeckoViewPackage()
         val first = pkg.getModule("GeckoViewModule", newContext())
-        val second = pkg.getModule("GeckoViewModule", newContext())
+        val reloaded = pkg.getModule("GeckoViewModule", newContext())
 
-        assertSame("module must be a process-wide singleton", first, second)
+        assertNotSame("a torn-down React instance's module must not be reused",
+            first, reloaded)
+        assertSame(reloaded, GeckoViewPackage.getModuleInstance())
     }
 
     @Test

@@ -77,6 +77,12 @@ jobs:
         working-directory: example/android
         run: ./gradlew :react-native-geckoview:testDebugUnitTest :react-native-geckoview:testReleaseUnitTest --stacktrace
 
+      # The ratchet is a floor, not the goal: it fails the build on coverage
+      # regressions while the measured baseline (docs/TESTING.md) only moves up.
+      - name: Verify Kotlin coverage ratchet
+        working-directory: example/android
+        run: ./gradlew :react-native-geckoview:jacocoTestReport :react-native-geckoview:jacocoTestCoverageVerification --stacktrace
+
       - name: Upload Kotlin test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -85,6 +91,7 @@ jobs:
           path: |
             example/android/**/build/reports/tests/
             example/android/**/build/test-results/
+            example/android/**/build/reports/jacoco/
           if-no-files-found: ignore
 
   android-build:
@@ -117,7 +124,6 @@ jobs:
     name: Dependency audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -125,7 +131,10 @@ jobs:
           node-version-file: ".nvmrc"
 
       # The library has no runtime dependencies (react and react-native are peers),
-      # so what ships to consumers is its production dependency tree.
+      # so what ships to consumers is its production dependency tree. Note the
+      # corollary: with zero production dependencies this gate currently asserts
+      # nothing — it becomes load-bearing the day a runtime dependency is added.
+      # (Verified: `yarn npm audit` exits nonzero at/above --severity high.)
       - name: Audit root (shipped dependencies)
         run: corepack enable && yarn install --immutable && yarn npm audit --environment production --severity high --recursive
 

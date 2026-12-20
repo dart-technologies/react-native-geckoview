@@ -197,7 +197,23 @@ object GeckoRuntimeManager {
                 name == "toString" -> "GeckoRuntimeManager.ExtensionPromptHandler"
                 name == "hashCode" -> System.identityHashCode(proxy)
                 name == "equals" -> (args?.firstOrNull() === proxy)
-                else -> null
+                // Deny-by-default means exactly that: a prompt method this
+                // dispatch does not know — e.g. one a future GeckoView adds —
+                // must resolve DENY, because returning null hands the decision
+                // back to the engine default, which is not guaranteed to refuse.
+                // Residual: if a future method's GeckoResult carries a payload
+                // type other than AllowOrDeny, unwrapping fails inside gecko's
+                // caller — a crashed dispatch still refuses the prompt, and is
+                // strictly safer than the engine-default null. The same residual
+                // applies to onUpdatePromptResult's return shape.
+                else -> when (method.returnType) {
+                    GeckoResult::class.java -> {
+                        GeckoLog.w(TAG, "Denying unrecognized extension prompt method: $name")
+                        GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
+                    java.lang.Boolean.TYPE -> false
+                    else -> null
+                }
             }
         }
 
@@ -207,8 +223,15 @@ object GeckoRuntimeManager {
                 GeckoLog.w(TAG, "Denying update prompt for unlisted extension")
                 return GeckoResult.fromValue(AllowOrDeny.DENY)
             }
+            // New permissions/origins arrive as String arrays in current
+            // GeckoView; a Collection under some SDK variant must escalate the
+            // same way rather than slip past the array-only cast.
             val anyNewPerms = args?.any { arg ->
-                (arg as? Array<*>)?.any { it is String } == true
+                when (arg) {
+                    is Array<*> -> arg.any { it is String }
+                    is Collection<*> -> arg.any { it is String }
+                    else -> false
+                }
             } ?: false
             if (anyNewPerms) {
                 GeckoLog.w(TAG, "Denying permission-escalating extension update")

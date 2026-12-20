@@ -36,6 +36,7 @@ class GeckoViewManagerNewArchTest {
         "topGeckoConfirm" to "onGeckoConfirm",
         "topGeckoPrompt" to "onGeckoPrompt",
         "topGeckoPopup" to "onGeckoPopup",
+        "topGeckoPopupBlocked" to "onGeckoPopupBlocked",
         "topGeckoBeforeUnload" to "onGeckoBeforeUnload",
         "topGeckoAuth" to "onGeckoAuth",
         "topPermissionRequest" to "onPermissionRequest",
@@ -52,9 +53,9 @@ class GeckoViewManagerNewArchTest {
     }
 
     @Test
-    fun `exported direct events expose all 19 registrations`() {
+    fun `exported direct events expose all 20 registrations`() {
         val events = GeckoViewManager().getExportedCustomDirectEventTypeConstants()
-        assertEquals("expected exactly 19 direct events", 19, events.size)
+        assertEquals("expected exactly 20 direct events", 20, events.size)
         assertEquals(expectedEvents.keys, events.keys)
     }
 

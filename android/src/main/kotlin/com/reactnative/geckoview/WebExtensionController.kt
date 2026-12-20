@@ -16,7 +16,6 @@ import java.util.Collections
 import java.util.UUID
 
 class WebExtensionController(private val runtime: GeckoRuntime) {
-    private var extension: WebExtension? = null
     private var internalBridge: WebExtension? = null
     private val ports: MutableMap<PortKey, WebExtension.Port> =
         Collections.synchronizedMap(mutableMapOf())
@@ -56,7 +55,6 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
             INTERNAL_BRIDGE_ASSET_PATH,
             onInstalled,
             forcedExtensionId = INTERNAL_BRIDGE_EXTENSION_ID,
-            reportAsUserExtension = false,
         )
     }
 
@@ -64,7 +62,6 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
         assetPath: String,
         onInstalled: ((Boolean, Throwable?) -> Unit)? = null,
         forcedExtensionId: String? = null,
-        reportAsUserExtension: Boolean = true,
     ) {
         if (!isSafeAssetPath(assetPath)) {
             // Single completion path: callback only. A trailing `throw` here
@@ -90,7 +87,6 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
         }
 
         installResult.accept({ ext ->
-            if (reportAsUserExtension) extension = ext
             if (forcedExtensionId == INTERNAL_BRIDGE_EXTENSION_ID && ext != null) {
                 internalBridge = ext
                 // ensureBuiltIn completes asynchronously: bind sessions which
@@ -120,9 +116,37 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
         session.webExtensionController.setMessageDelegate(bridge, messageDelegate, NATIVE_APP_ID)
     }
 
+    /**
+     * Resolve the port serving (extensionId, sessionKey), preferring the exact
+     * key and falling back to the null key. A null-key port is either
+     * session-agnostic (a background-script sender never carries a session) or
+     * a content port whose session was not yet pooled at connect time. The
+     * second case is decidable by first use: when the owner now keys to the
+     * requested session the port migrates to its exact key; when it keys to a
+     * DIFFERENT session the port is foreign to this request — routing into it
+     * would execute or deliver in another view's document. [allowSessionAgnostic]
+     * controls the background-port case: message relays are session-agnostic by
+     * design, while document eval must be positively attributed.
+     */
+    private fun resolvePort(extensionId: String, sessionKey: String, allowSessionAgnostic: Boolean): WebExtension.Port? {
+        ports[PortKey(extensionId, sessionKey)]?.let { return it }
+        val fallback = ports[PortKey(extensionId, null)] ?: return null
+        val ownerSession = fallback.sender.session
+            ?: return if (allowSessionAgnostic) fallback else null
+        val ownerKey = GeckoSessionManager.getSessionKey(ownerSession) ?: return null
+        if (ownerKey != sessionKey) return null
+        synchronized(ports) {
+            if (ports[PortKey(extensionId, null)] === fallback &&
+                !ports.containsKey(PortKey(extensionId, ownerKey))) {
+                ports.remove(PortKey(extensionId, null))
+                ports[PortKey(extensionId, ownerKey)] = fallback
+            }
+        }
+        return fallback
+    }
+
     fun sendMessage(sessionKey: String, extensionId: String, message: String): Boolean {
-        val port = ports[PortKey(extensionId, sessionKey)]
-            ?: ports[PortKey(extensionId, null)]
+        val port = resolvePort(extensionId, sessionKey, allowSessionAgnostic = true)
             ?: return false
         return try {
             port.postMessage(JSONObject().apply {
@@ -137,7 +161,13 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
     }
 
     fun evaluateJavaScript(sessionKey: String, code: String, promise: Promise): Boolean {
-        val port = ports[PortKey(INTERNAL_BRIDGE_EXTENSION_ID, sessionKey)] ?: return false
+        // Eval targets one specific document, so unlike sendMessage the
+        // null-key fallback must be positively attributed to this session:
+        // a port that belongs to another view would execute the host's code
+        // in the wrong document. Ports that connect before their session is
+        // pooled still resolve — resolvePort re-keys them lazily on first use.
+        val port = resolvePort(INTERNAL_BRIDGE_EXTENSION_ID, sessionKey, allowSessionAgnostic = false)
+            ?: return false
         val requestId = UUID.randomUUID().toString()
         val timeout = Runnable {
             pendingEval.remove(requestId)?.promise?.reject(
@@ -188,13 +218,34 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
     }
 
     private fun isTrustedForInput(extensionId: String): Boolean {
-        return extensionId == INTERNAL_BRIDGE_EXTENSION_ID ||
-            GeckoRuntimeManager.allowedExtensionIds.contains(extensionId)
+        // Deliberately excludes the internal eval bridge: input injection is
+        // the spatial-navigation extension's job, and the bridge content
+        // script never sends input messages. The eval channel is the
+        // highest-value target in the library — if evaluated code is ever
+        // tricked into abusing the bridge's native-messaging capability, it
+        // must find no input-injection principal behind it.
+        return GeckoRuntimeManager.allowedExtensionIds.contains(extensionId)
     }
 
-    private fun emitFocusExit(direction: String) {
+    /**
+     * Where an input-injection message lands. A sender attributable to a
+     * session gets that session's view or NOTHING — its content script lives
+     * in one specific document, so injecting its input into another session's
+     * view would be cross-session injection. Only session-agnostic senders
+     * (background scripts, which carry no session) fall back to the
+     * best-guess heuristic.
+     */
+    private fun resolveTargetView(sessionKey: String?): GeckoView? {
+        if (sessionKey != null) {
+            val session = GeckoSessionManager.getOpenSession(sessionKey)
+            return session?.let { GeckoSessionManager.getView(it) }
+        }
+        return findBestTargetView()
+    }
+
+    private fun emitFocusExit(direction: String, sessionKey: String? = null) {
         val module = GeckoViewPackage.getModuleInstance() ?: return
-        val view = findBestTargetView()
+        val view = resolveTargetView(sessionKey)
         if (view == null) {
             GeckoLog.d(TAG, "focusExit received without mounted GeckoView")
             return
@@ -233,24 +284,50 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
         }
     }
 
+    /**
+     * The id of the extension a message or port came from. GeckoView declares
+     * `MessageSender.webExtension` `@NonNull`, so a null here is outside the
+     * documented contract — attribute to "unknown" rather than to the last
+     * installed user extension, which is exactly the fail-open attribution
+     * that would grant an unattributed message the input trust of an
+     * allowlisted extension.
+     */
+    private fun resolveExtensionId(webExtension: WebExtension?): String {
+        val id = webExtension?.id
+        if (id == null) {
+            GeckoLog.w(TAG, "Message sender carried no extension; attributing to unknown")
+            return "unknown"
+        }
+        return id
+    }
+
     private val messageDelegate = object : WebExtension.MessageDelegate {
         override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
             GeckoLog.d(TAG, "Received message from extension")
-            val extensionId = sender.webExtension?.id ?: extension?.id ?: "unknown"
-            handleIncomingMessage(extensionId, message)
+            val extensionId = resolveExtensionId(sender.webExtension)
+            val sessionKey = sender.session?.let { GeckoSessionManager.getSessionKey(it) }
+            handleIncomingMessage(extensionId, message, sessionKey)
             return null
         }
 
         override fun onConnect(port: WebExtension.Port) {
             val key = PortKey(
-                extensionId = port.sender.webExtension?.id ?: extension?.id ?: "unknown",
+                extensionId = resolveExtensionId(port.sender.webExtension),
                 sessionKey = port.sender.session?.let { GeckoSessionManager.getSessionKey(it) },
             )
             ports[key] = port
             port.setDelegate(object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                     if (message is JSONObject && message.optString("type") == EVAL_RESULT_TYPE) {
-                        handleEvalResult(message)
+                        // Only the trusted eval bridge may settle evaluations,
+                        // and only over the exact port the request went out on
+                        // (strict identity — a foreign port carrying a guessable
+                        // or replayed result must not settle anything).
+                        if (key.extensionId != INTERNAL_BRIDGE_EXTENSION_ID) {
+                            GeckoLog.d(TAG, "Dropping eval result from a non-bridge extension port")
+                            return
+                        }
+                        handleEvalResult(message, port)
                     } else {
                         GeckoLog.d(TAG, "Received WebExtension port message")
                     }
@@ -269,7 +346,7 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
      * already-resolved [extensionId] so the gating/branching is identical
      * whether the message arrives via the GeckoView sender or a test hook.
      */
-    private fun handleIncomingMessage(extensionId: String, message: Any) {
+    private fun handleIncomingMessage(extensionId: String, message: Any, sessionKey: String? = null) {
         try {
             if (message is JSONObject) {
                 val type = message.optString("type")
@@ -278,7 +355,14 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
                     return
                 }
                 if (type == EVAL_RESULT_TYPE) {
-                    handleEvalResult(message)
+                    // Eval results must arrive on the exact bridge port their
+                    // request went out on (see handleEvalResult). The bridge
+                    // always answers via port.postMessage, so a result on this
+                    // port-less channel is dead protocol at best and a forgery
+                    // at worst: drop it regardless of sender, fail-closed —
+                    // a genuine transport regression surfaces as an eval
+                    // timeout, never as silent acceptance.
+                    GeckoLog.d(TAG, "Dropping eval result arriving outside the bridge port channel")
                     return
                 }
                 if (type == "simulateClick") {
@@ -294,7 +378,7 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
                     val y = message.optDouble("y", Double.NaN)
 
                     if (x.isFinite() && y.isFinite()) {
-                        val view = findBestTargetView()
+                        val view = resolveTargetView(sessionKey)
                         if (view != null) {
                             simulateClick(view, x, y)
                         } else {
@@ -310,8 +394,20 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
                     // The spatial-nav extension posts focusExit as a native
                     // message; emit the same onFocusExit event the legacy
                     // title-prefix path (GeckoViewContentDelegate) produces.
+                    // The signal steers host focus, so it is gated exactly like
+                    // simulateClick: an arbitrary installed extension must not
+                    // forge it, and its payload must be a direction the codegen
+                    // type admits.
+                    if (!isTrustedForInput(extensionId)) {
+                        GeckoLog.d(TAG, "Ignoring focusExit from untrusted extension")
+                        return
+                    }
                     val direction = message.optString("direction").lowercase()
-                    if (direction.isNotBlank()) emitFocusExit(direction)
+                    if (GeckoViewContentDelegate.isValidFocusExitDirection(direction)) {
+                        emitFocusExit(direction, sessionKey)
+                    } else {
+                        GeckoLog.d(TAG, "Dropping focusExit with invalid direction")
+                    }
                     return
                 }
             }
@@ -324,6 +420,10 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
 
             val messageMap = Arguments.createMap().apply {
                 putString("extensionId", extensionId)
+                // Present only for content-script senders the pool can
+                // attribute; background-script messages are session-agnostic
+                // by design and carry none.
+                sessionKey?.let { putString("sessionKey", it) }
                 when (message) {
                     is JSONObject -> {
                         putString("type", message.optString("type"))
@@ -356,9 +456,19 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
         }
     }
 
-    private fun handleEvalResult(message: JSONObject) {
+    private fun handleEvalResult(message: JSONObject, port: WebExtension.Port? = null) {
         val requestId = message.optString("requestId")
         if (requestId.isBlank()) return
+        val candidate = pendingEval[requestId] ?: return
+        // Strict identity, not containment: a result must arrive on the exact
+        // port its request went out on. A document that replaced the original
+        // one connects a fresh port under the same key; results replayed or
+        // forged on it must not settle the old document's evaluation. Entries
+        // seeded without a port (tests) skip the check.
+        if (port != null && candidate.port != null && candidate.port !== port) {
+            GeckoLog.d(TAG, "Dropping eval result arriving on a foreign port")
+            return
+        }
         val pending = pendingEval.remove(requestId) ?: return
         timeoutHandler.removeCallbacks(pending.timeout)
         if (message.has("error")) {
@@ -404,8 +514,8 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
      * is unchanged — `messageDelegate.onMessage` resolves the same `extensionId`
      * from the sender and then calls the identical [handleIncomingMessage] path.
      */
-    internal fun handleMessageForTest(extensionId: String, message: Any) {
-        handleIncomingMessage(extensionId, message)
+    internal fun handleMessageForTest(extensionId: String, message: Any, sessionKey: String? = null) {
+        handleIncomingMessage(extensionId, message, sessionKey)
     }
 
     internal fun isTrustedForInputForTest(extensionId: String): Boolean =

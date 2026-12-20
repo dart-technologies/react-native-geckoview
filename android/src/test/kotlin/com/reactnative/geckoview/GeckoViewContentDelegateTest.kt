@@ -36,12 +36,20 @@ class GeckoViewContentDelegateTest {
     @Before
     fun setUp() {
         TestHelpers.mockArguments()
+        // The legacy-title gate is process-wide; start every test at the
+        // secure default (off) so nothing depends on test-class order.
+        GeckoSecurityConfig.resetForTests()
         contentDelegate = GeckoViewContentDelegate(module, testViewId)
     }
 
     @After
     fun tearDown() {
+        GeckoSecurityConfig.resetForTests()
         TestHelpers.unmockArguments()
+    }
+
+    private fun optInToLegacyTitleFocusExit() {
+        GeckoSecurityConfig.set(GeckoSecurityConfig.Options(allowLegacyTitleFocusExit = true))
     }
 
     // Title Change Events
@@ -104,44 +112,76 @@ class GeckoViewContentDelegateTest {
         verify { module.sendViewEvent(testViewId, "onTitleChange", any()) }
     }
 
-    // Focus Exit Hack Detection
+    // Legacy title focus-exit path (opt-in since the page owns the title)
 
     @Test
-    fun `onTitleChange detects focus exit up`() {
+    fun `focus exit title is ordinary page data by default`() {
+        // The regression guard for the forgery finding: the document title is
+        // page-controlled, so honoring the prefix by default hands any web
+        // content the trusted focus-exit signal. Pre-fix this test fails: the
+        // delegate emitted onFocusExit and swallowed the title.
+        contentDelegate.onTitleChange(session, "__FOCUS_EXIT__:UP")
+
+        verify(exactly = 0) { module.sendViewEvent(testViewId, "onFocusExit", any()) }
+        val params = slot<WritableMap>()
+        verify { module.sendViewEvent(testViewId, "onTitleChange", capture(params)) }
+        assertEquals("__FOCUS_EXIT__:UP", params.captured.getString("title"))
+    }
+
+    @Test
+    fun `opt-in detects focus exit up`() {
+        optInToLegacyTitleFocusExit()
         contentDelegate.onTitleChange(session, "__FOCUS_EXIT__:UP")
         verify { module.sendViewEvent(testViewId, "onFocusExit", any()) }
         verify(exactly = 0) { module.sendViewEvent(testViewId, "onTitleChange", any()) }
     }
 
     @Test
-    fun `onTitleChange detects focus exit down`() {
+    fun `opt-in detects focus exit down`() {
+        optInToLegacyTitleFocusExit()
         contentDelegate.onTitleChange(session, "__FOCUS_EXIT__:DOWN")
         verify { module.sendViewEvent(testViewId, "onFocusExit", any()) }
         verify(exactly = 0) { module.sendViewEvent(testViewId, "onTitleChange", any()) }
     }
 
     @Test
-    fun `onTitleChange detects focus exit left`() {
+    fun `opt-in detects focus exit left`() {
+        optInToLegacyTitleFocusExit()
         contentDelegate.onTitleChange(session, "__FOCUS_EXIT__:LEFT")
         verify { module.sendViewEvent(testViewId, "onFocusExit", any()) }
         verify(exactly = 0) { module.sendViewEvent(testViewId, "onTitleChange", any()) }
     }
 
     @Test
-    fun `onTitleChange detects focus exit right`() {
+    fun `opt-in detects focus exit right`() {
+        optInToLegacyTitleFocusExit()
         contentDelegate.onTitleChange(session, "__FOCUS_EXIT__:RIGHT")
         verify { module.sendViewEvent(testViewId, "onFocusExit", any()) }
         verify(exactly = 0) { module.sendViewEvent(testViewId, "onTitleChange", any()) }
     }
 
     @Test
-    fun `onTitleChange normalizes focus exit direction to lowercase`() {
+    fun `opt-in normalizes focus exit direction to lowercase`() {
+        optInToLegacyTitleFocusExit()
+        val params = slot<WritableMap>()
         contentDelegate.onTitleChange(session, "__FOCUS_EXIT__:UP")
-        verify { module.sendViewEvent(testViewId, "onFocusExit", any()) }
+        verify { module.sendViewEvent(testViewId, "onFocusExit", capture(params)) }
+        assertEquals("up", params.captured.getString("direction"))
+    }
+
+    @Test
+    fun `opt-in treats a prefix title with an invalid direction as ordinary page data`() {
+        optInToLegacyTitleFocusExit()
+        for (bad in listOf("__FOCUS_EXIT__:sideways", "__FOCUS_EXIT__:", "__FOCUS_EXIT__:up-left")) {
+            contentDelegate.onTitleChange(session, bad)
+        }
+        verify(exactly = 0) { module.sendViewEvent(testViewId, "onFocusExit", any()) }
+        verify(exactly = 3) { module.sendViewEvent(testViewId, "onTitleChange", any()) }
     }
 
     @Test
     fun `onTitleChange ignores similar but non-matching prefix`() {
+        optInToLegacyTitleFocusExit()
         val titles = listOf(
             "_FOCUS_EXIT__:UP",
             "__FOCUS_EXIT_:UP",
@@ -157,7 +197,8 @@ class GeckoViewContentDelegateTest {
     }
 
     @Test
-    fun `onTitleChange handles focus exit with lowercase direction`() {
+    fun `opt-in handles focus exit with lowercase direction`() {
+        optInToLegacyTitleFocusExit()
         contentDelegate.onTitleChange(session, "__FOCUS_EXIT__:up")
         verify { module.sendViewEvent(testViewId, "onFocusExit", any()) }
     }
@@ -174,6 +215,7 @@ class GeckoViewContentDelegateTest {
 
     @Test
     fun `focus exit followed by regular title change works correctly`() {
+        optInToLegacyTitleFocusExit()
         contentDelegate.onTitleChange(session, "__FOCUS_EXIT__:UP")
         contentDelegate.onTitleChange(session, "Normal Title")
 

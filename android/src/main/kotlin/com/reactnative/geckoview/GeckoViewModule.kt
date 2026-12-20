@@ -36,7 +36,7 @@ private class GeckoGenericEvent(
 class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
     private val pendingPrompts: MutableMap<String, PromptInfo> =
         Collections.synchronizedMap(mutableMapOf())
-    private val pendingPermissions: MutableMap<String, GeckoResult<Int>> =
+    private val pendingPermissions: MutableMap<String, PermissionInfo> =
         Collections.synchronizedMap(mutableMapOf())
     private val timeoutHandler = Handler(Looper.getMainLooper())
     // A capture must run on the UI thread; its PNG encoding and file I/O must not.
@@ -60,7 +60,14 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     }
     private val pendingSnapshots: MutableSet<PendingSnapshot> = mutableSetOf()
 
-    data class PromptInfo(val prompt: Any, val result: GeckoResult<Any>, val createdAt: Long = System.currentTimeMillis())
+    data class PromptInfo(
+        val prompt: Any,
+        val result: GeckoResult<Any>,
+        val sessionKey: String? = null,
+        val createdAt: Long = System.currentTimeMillis(),
+    )
+
+    data class PermissionInfo(val result: GeckoResult<Int>, val sessionKey: String? = null)
 
     init {
         GeckoSessionManager.init(reactContext.applicationContext)
@@ -77,7 +84,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     @ReactMethod
     fun configureSecurity(options: ReadableMap, promise: Promise) {
-        val configured = GeckoRuntimeManager.configureSecurity(
+        val parsed = try {
             GeckoSecurityConfig.Options(
                 allowDrm = options.getBooleanOrDefault("allowDrm", false),
                 allowAutoplay = options.getBooleanOrDefault("allowAutoplay", false),
@@ -87,8 +94,16 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
                     org.mozilla.geckoview.ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS
                 ),
                 maxSnapshotPixels = options.getLongOrDefault("maxSnapshotPixels", 4096L * 4096L),
+                allowLegacyTitleFocusExit = options.getBooleanOrDefault("allowLegacyTitleFocusExit", false),
             )
-        )
+        } catch (e: Exception) {
+            // JS is untyped: a wrong-typed option throws out of the getters,
+            // and an exception escaping a @ReactMethod does NOT reject the
+            // promise — the awaiting host hangs forever. Reject instead.
+            promise.reject("INVALID_OPTIONS", e)
+            return
+        }
+        val configured = GeckoRuntimeManager.configureSecurity(parsed)
         if (configured) {
             promise.resolve(null)
         } else {
@@ -172,8 +187,11 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     }
 
     private fun resolvePromptOnUiThread(promptId: String, confirm: Boolean, text: String?, username: String?, password: String?) {
-        cancelTimeout(promptId)
+        // Remove before cancelling: if the id actually belongs to a pending
+        // PERMISSION, cancelling first would strip its deny-timeout while the
+        // entry stays behind — a permanent engine hang from one misrouted id.
         val pending = pendingPrompts.remove(promptId) ?: return
+        cancelTimeout(promptId)
         val response = try {
             promptResponse(pending.prompt, confirm, text, username, password)
         } catch (e: Exception) {
@@ -242,9 +260,11 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     @ReactMethod
     fun resolvePermission(requestId: String, allow: Boolean) {
-        cancelTimeout(requestId)
-        pendingPermissions.remove(requestId)?.let { result ->
-            result.complete(if (allow)
+        // Same ordering as resolvePrompt: a misrouted prompt id must not
+        // strip this permission's deny-timeout.
+        pendingPermissions.remove(requestId)?.let { info ->
+            cancelTimeout(requestId)
+            info.result.complete(if (allow)
                 org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
             else
                 org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
@@ -561,14 +581,106 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             if (it == null) GeckoLog.d(TAG, "No open session for ref method; ignoring")
         }
 
-    fun storePendingPrompt(promptId: String, prompt: Any, result: GeckoResult<Any>) {
-        pendingPrompts[promptId] = PromptInfo(prompt, result)
+    /**
+     * Store a prompt awaiting the host's answer. Returns false when the prompt
+     * could not be attributed to a pooled session — it was already settled
+     * fail-closed, so the caller must not emit a host event for it.
+     */
+    fun storePendingPrompt(promptId: String, prompt: Any, result: GeckoResult<Any>, session: GeckoSession? = null): Boolean {
+        val sessionKey = session?.let { GeckoSessionManager.getSessionKey(it) }
+        if (sessionKey == null) {
+            // A prompt whose session is not in the pool is either closing
+            // (the close notification has already fired, so nothing would
+            // ever settle it early) or foreign to this library. Storing it
+            // under a null key leaves it for the full timeout, during which a
+            // host answer completes a prompt whose page is gone. Settle it
+            // fail-closed right now instead.
+            GeckoLog.d(TAG, "Prompt from an unattributable session; dismissing immediately")
+            try {
+                dismissResponse(prompt)?.let { result.complete(it) }
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Error dismissing unattributable prompt", e)
+            }
+            return false
+        }
+        // Cap per session: most prompt types are serial per page, but popup
+        // prompts are not — window.open never blocks the caller — so a page
+        // can mint parallel entries that each sit for the full timeout, an
+        // unbounded event stream to the host UI besides. Beyond the cap the
+        // prompt is denied fail-closed, exactly like the unattributable case.
+        //
+        // Attribution is rechecked inside the insert critical section: the
+        // key was resolved before the lock, and releaseSession now unindexes
+        // before it settles — without the recheck an insert racing that
+        // window would sit answerable for the full timeout on a dead page.
+        val rejectReason = synchronized(pendingPrompts) {
+            when {
+                session == null || GeckoSessionManager.getSessionKey(session) != sessionKey ->
+                    "unattributable at insert"
+                pendingPrompts.values.count { it.sessionKey == sessionKey } >= MAX_PENDING_PROMPTS_PER_SESSION ->
+                    "over the per-session cap"
+                else -> {
+                    pendingPrompts[promptId] = PromptInfo(prompt, result, sessionKey)
+                    null
+                }
+            }
+        }
+        if (rejectReason != null) {
+            GeckoLog.d(TAG, "Prompt rejected at store ($rejectReason); dismissing immediately")
+            try {
+                dismissResponse(prompt)?.let { result.complete(it) }
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Error dismissing rejected prompt", e)
+            }
+            return false
+        }
         schedulePromptTimeout(promptId)
+        return true
     }
 
-    fun storePendingPermission(requestId: String, result: GeckoResult<Int>) {
-        pendingPermissions[requestId] = result
+    /**
+     * Store a permission request awaiting the host's answer. Same contract as
+     * [storePendingPrompt]: false means already-denied, emit no event.
+     */
+    fun storePendingPermission(requestId: String, result: GeckoResult<Int>, session: GeckoSession? = null): Boolean {
+        val sessionKey = session?.let { GeckoSessionManager.getSessionKey(it) }
+        if (sessionKey == null) {
+            // Same reasoning as storePendingPrompt: no close notification can
+            // match a null-keyed entry, so deny immediately, fail-closed.
+            GeckoLog.d(TAG, "Permission request from an unattributable session; denying immediately")
+            try {
+                result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Error denying unattributable permission", e)
+            }
+            return false
+        }
+        // Same cap as prompts: a page looping permission requests (they do
+        // not block the caller either) must not mint unbounded entries. Same
+        // insert-time attribution recheck as storePendingPrompt, same reason.
+        val rejectReason = synchronized(pendingPermissions) {
+            when {
+                session == null || GeckoSessionManager.getSessionKey(session) != sessionKey ->
+                    "unattributable at insert"
+                pendingPermissions.values.count { it.sessionKey == sessionKey } >= MAX_PENDING_PROMPTS_PER_SESSION ->
+                    "over the per-session cap"
+                else -> {
+                    pendingPermissions[requestId] = PermissionInfo(result, sessionKey)
+                    null
+                }
+            }
+        }
+        if (rejectReason != null) {
+            GeckoLog.d(TAG, "Permission request rejected at store ($rejectReason); denying immediately")
+            try {
+                result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Error denying rejected permission", e)
+            }
+            return false
+        }
         schedulePermissionTimeout(requestId)
+        return true
     }
 
     private fun schedulePromptTimeout(promptId: String) {
@@ -593,7 +705,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         val runnable = Runnable {
             pendingPermissions.remove(requestId)?.let {
                 GeckoLog.d(TAG, "Permission timed out; denying")
-                it.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                it.result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
             }
             timeoutRunnables.remove(requestId)
         }
@@ -631,6 +743,43 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
      */
     internal fun onSessionClosing(sessionKey: String) {
         cleanupSnapshotsForSession(sessionKey)
+        settlePendingForClosingSession(sessionKey)
+    }
+
+    /**
+     * A prompt or permission request belongs to the page that raised it; once
+     * that session closes the decision is meaningless, but the entry used to
+     * sit in the map until its 60s timeout — and a host answer in between
+     * completed a dead GeckoResult. Settle immediately instead: prompts are
+     * dismissed, permissions denied, both fail-closed. Entries without a
+     * resolved session key are left to their timeouts.
+     */
+    private fun settlePendingForClosingSession(sessionKey: String) {
+        val promptEntries = synchronized(pendingPrompts) {
+            pendingPrompts.entries.filter { it.value.sessionKey == sessionKey }
+        }
+        for ((promptId, info) in promptEntries) {
+            cancelTimeout(promptId)
+            if (pendingPrompts.remove(promptId) == null) continue
+            try {
+                dismissResponse(info.prompt)?.let { info.result.complete(it) }
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Error dismissing prompt for closing session", e)
+            }
+        }
+
+        val permissionEntries = synchronized(pendingPermissions) {
+            pendingPermissions.entries.filter { it.value.sessionKey == sessionKey }
+        }
+        for ((requestId, info) in permissionEntries) {
+            cancelTimeout(requestId)
+            if (pendingPermissions.remove(requestId) == null) continue
+            try {
+                info.result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Error denying permission for closing session", e)
+            }
+        }
     }
 
     private fun cleanupSnapshotsForSession(sessionKey: String) {
@@ -673,15 +822,31 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             eventName
         }
         GeckoLog.d(TAG, "Sending view event")
-        val dispatcher = UIManagerHelper.getEventDispatcher(reactApplicationContext)
-        if (dispatcher == null) {
-            GeckoLog.d(TAG, "No EventDispatcher for view; dropping event")
-            return
+        try {
+            val dispatcher = UIManagerHelper.getEventDispatcher(reactApplicationContext)
+            if (dispatcher == null) {
+                GeckoLog.d(TAG, "No EventDispatcher for view; dropping event")
+                return
+            }
+            dispatcher.dispatchEvent(GeckoGenericEvent(-1, viewId, nativeEventName, params))
+        } catch (e: Exception) {
+            // Event emission is best-effort signaling: a failure — such as
+            // dispatching through a React instance mid-teardown — must never
+            // propagate back into the GeckoView delegate callback that
+            // produced the event.
+            GeckoLog.w(TAG, "Failed to dispatch view event", e)
         }
-        dispatcher.dispatchEvent(GeckoGenericEvent(-1, viewId, nativeEventName, params))
     }
 
     companion object {
+        /**
+         * Cap on unanswered prompts/permissions per session. Legitimate pages
+         * never have more than one or two outstanding; the cap bounds what a
+         * hostile page can mint in parallel (popup prompts and permission
+         * requests do not block the caller, unlike alert/confirm).
+         */
+        internal const val MAX_PENDING_PROMPTS_PER_SESSION = 32
+
         private const val TAG = "GeckoViewModule"
         private const val PROMPT_TIMEOUT_MS = 60_000L
 

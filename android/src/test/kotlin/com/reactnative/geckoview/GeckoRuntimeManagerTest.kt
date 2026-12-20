@@ -391,8 +391,9 @@ class GeckoRuntimeManagerTest {
         assertEquals(true, h.invoke(proxy, equals, arrayOf(proxy)))
         assertEquals(false, h.invoke(proxy, equals, arrayOf(Any())))
 
-        // An unrecognized prompt method falls through to `else -> null`.
+        // An unrecognized prompt method is refused: deny-by-default must not
+        // hand the decision back to the engine default.
         val unknown = method(GeckoResultReturning::class.java, "someUnknownPrompt")
-        assertNull(h.invoke(proxy, unknown, null))
+        assertEquals(org.mozilla.geckoview.AllowOrDeny.DENY, resolveAllowOrDeny(h.invoke(proxy, unknown, null)))
     }
 }
