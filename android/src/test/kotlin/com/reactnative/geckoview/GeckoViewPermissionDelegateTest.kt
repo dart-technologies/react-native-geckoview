@@ -233,6 +233,72 @@ class GeckoViewPermissionDelegateTest {
     }
 
     @Test
+    fun `getPermissionString maps xr`() {
+        assertEquals(
+            "xr",
+            permissionDelegate.getPermissionString(GeckoSession.PermissionDelegate.PERMISSION_XR),
+        )
+    }
+
+    @Test
+    fun `getPermissionString maps tracking`() {
+        assertEquals(
+            "tracking",
+            permissionDelegate.getPermissionString(GeckoSession.PermissionDelegate.PERMISSION_TRACKING),
+        )
+    }
+
+    @Test
+    fun `getPermissionString maps storage access`() {
+        assertEquals(
+            "storage_access",
+            permissionDelegate.getPermissionString(GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS),
+        )
+    }
+
+    @Test
+    fun `getPermissionString maps local device access`() {
+        assertEquals(
+            "local_device_access",
+            permissionDelegate.getPermissionString(GeckoSession.PermissionDelegate.PERMISSION_LOCAL_DEVICE_ACCESS),
+        )
+    }
+
+    @Test
+    fun `getPermissionString maps local network access`() {
+        assertEquals(
+            "local_network_access",
+            permissionDelegate.getPermissionString(GeckoSession.PermissionDelegate.PERMISSION_LOCAL_NETWORK_ACCESS),
+        )
+    }
+
+    @Test
+    fun `local network access permission reaches the host with its distinct permission string`() {
+        // End-to-end wiring check: the payload the host JS receives must carry
+        // "local_network_access", not "unknown". Before the mapping this test
+        // fails — the delegate always prompted, but with the generic string.
+        val perm = mockPermission(GeckoSession.PermissionDelegate.PERMISSION_LOCAL_NETWORK_ACCESS)
+
+        val result = permissionDelegate.onContentPermissionRequest(session, perm)
+
+        assertNotNull(result)
+        val params = io.mockk.slot<com.facebook.react.bridge.WritableMap>()
+        verify { module.sendViewEvent(testViewId, "onPermissionRequest", capture(params)) }
+        assertEquals("local_network_access", params.captured.getString("permission"))
+    }
+
+    @Test
+    fun `local device access permission reaches the host with its distinct permission string`() {
+        val perm = mockPermission(GeckoSession.PermissionDelegate.PERMISSION_LOCAL_DEVICE_ACCESS)
+
+        permissionDelegate.onContentPermissionRequest(session, perm)
+
+        val params = io.mockk.slot<com.facebook.react.bridge.WritableMap>()
+        verify { module.sendViewEvent(testViewId, "onPermissionRequest", capture(params)) }
+        assertEquals("local_device_access", params.captured.getString("permission"))
+    }
+
+    @Test
     fun `getPermissionString maps unknown constant to unknown`() {
         assertEquals("unknown", permissionDelegate.getPermissionString(Int.MAX_VALUE))
         assertEquals("unknown", permissionDelegate.getPermissionString(-999))
