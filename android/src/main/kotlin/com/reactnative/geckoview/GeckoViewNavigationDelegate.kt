@@ -291,6 +291,13 @@ class GeckoViewNavigationDelegate(
                     .setTitle(title)
                     .setMessage(message)
                     .setPositiveButton("Open") { _, _ ->
+                        // The dialog can outlive what spawned it: a UX
+                        // restriction or a closed session since the prompt
+                        // must not still launch the external app.
+                        if (!GeckoSessionManager.isPlaybackAllowed()) {
+                            GeckoLog.d(TAG, "Dropping external launch: playback restricted since prompt")
+                            return@setPositiveButton
+                        }
                         try {
                             activity.startActivity(intent)
                         } catch (e: Throwable) {

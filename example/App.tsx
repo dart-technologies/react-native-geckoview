@@ -433,12 +433,17 @@ export default function App(): React.JSX.Element {
         setIsSecure(e.nativeEvent.isSecure);
     }, []);
 
+    // Bound error-driven recovery: retrying the same failing URI forever
+    // loops reload → error → reload on any persistent failure (offline,
+    // TLS, blocked domain). One recovery attempt per URI, then surface it.
+    const errorRecoveryAttempts = useRef(new Set<string>());
+
     const handlePageError = useCallback((e: { nativeEvent: PageErrorNativeEvent }) => {
         const { errorMessage, errorCategory, uri } = e.nativeEvent;
         console.error('❌ Navigation error:', errorCategory, errorMessage);
 
-        // Try to recover by treating as search
-        if (uri) {
+        if (uri && !errorRecoveryAttempts.current.has(uri)) {
+            errorRecoveryAttempts.current.add(uri);
             loadUrlOrSearch(uri);
         } else {
             setError(`${errorCategory}: ${errorMessage}`);
@@ -449,6 +454,8 @@ export default function App(): React.JSX.Element {
     const handleLocationChange = useCallback((e: { nativeEvent: LocationChangeNativeEvent }) => {
         const url = e.nativeEvent.url;
         console.log('📍 Location changed:', url);
+        // A committed navigation clears its recovery budget.
+        if (url) errorRecoveryAttempts.current.delete(url);
         // Don't update input for about:blank or internal pages
         if (url && !url.startsWith('about:') && !url.startsWith('javascript:')) {
             try {

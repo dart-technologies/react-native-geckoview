@@ -289,7 +289,8 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
         override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
             GeckoLog.d(TAG, "Received message from extension")
             val extensionId = resolveExtensionId(sender.webExtension)
-            handleIncomingMessage(extensionId, message)
+            val sessionKey = sender.session?.let { GeckoSessionManager.getSessionKey(it) }
+            handleIncomingMessage(extensionId, message, sessionKey)
             return null
         }
 
@@ -329,7 +330,7 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
      * already-resolved [extensionId] so the gating/branching is identical
      * whether the message arrives via the GeckoView sender or a test hook.
      */
-    private fun handleIncomingMessage(extensionId: String, message: Any) {
+    private fun handleIncomingMessage(extensionId: String, message: Any, sessionKey: String? = null) {
         try {
             if (message is JSONObject) {
                 val type = message.optString("type")
@@ -403,6 +404,10 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
 
             val messageMap = Arguments.createMap().apply {
                 putString("extensionId", extensionId)
+                // Present only for content-script senders the pool can
+                // attribute; background-script messages are session-agnostic
+                // by design and carry none.
+                sessionKey?.let { putString("sessionKey", it) }
                 when (message) {
                     is JSONObject -> {
                         putString("type", message.optString("type"))
@@ -493,8 +498,8 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
      * is unchanged — `messageDelegate.onMessage` resolves the same `extensionId`
      * from the sender and then calls the identical [handleIncomingMessage] path.
      */
-    internal fun handleMessageForTest(extensionId: String, message: Any) {
-        handleIncomingMessage(extensionId, message)
+    internal fun handleMessageForTest(extensionId: String, message: Any, sessionKey: String? = null) {
+        handleIncomingMessage(extensionId, message, sessionKey)
     }
 
     internal fun isTrustedForInputForTest(extensionId: String): Boolean =

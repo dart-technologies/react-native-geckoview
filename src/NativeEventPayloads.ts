@@ -122,6 +122,13 @@ export interface WebExtensionMessage {
     type?: string;
     direction?: string;
     inTrap?: boolean;
+    modality?: string;
+    /**
+     * Present only when the sending content script's session is attributable
+     * to a pooled session; background-script messages are session-agnostic
+     * and omit it. Lets multi-view hosts scope the message to its view.
+     */
+    sessionKey?: string;
     raw?: string;
     [key: string]: unknown;
 }

@@ -618,6 +618,50 @@ class WebExtensionTest {
     }
 
     @Test
+    fun `fan-out payload carries the sender session key when attributable`() {
+        mockkObject(GeckoSessionManager)
+        mockkObject(GeckoViewPackage.Companion)
+        val module: GeckoViewModule = mockk(relaxed = true)
+        val view: GeckoView = mockk(relaxed = true)
+        every { view.id } returns 11
+        every { GeckoViewPackage.getModuleInstance() } returns module
+        every { GeckoSessionManager.getAllViews() } returns listOf(view)
+
+        val params = slot<com.facebook.react.bridge.WritableMap>()
+        every { module.sendViewEvent(11, "onWebExtensionMessage", capture(params)) } returns Unit
+
+        val controller = WebExtensionController(runtime)
+        val message = JSONObject().apply { put("type", "inputModalityChange") }
+
+        controller.handleMessageForTest("ext@geckoview.dev", message, sessionKey = "session-a")
+
+        val inner = params.captured.getMap("message")!!
+        org.junit.Assert.assertEquals("session-a", inner.getString("sessionKey"))
+    }
+
+    @Test
+    fun `fan-out payload omits the session key for session-agnostic senders`() {
+        mockkObject(GeckoSessionManager)
+        mockkObject(GeckoViewPackage.Companion)
+        val module: GeckoViewModule = mockk(relaxed = true)
+        val view: GeckoView = mockk(relaxed = true)
+        every { view.id } returns 11
+        every { GeckoViewPackage.getModuleInstance() } returns module
+        every { GeckoSessionManager.getAllViews() } returns listOf(view)
+
+        val params = slot<com.facebook.react.bridge.WritableMap>()
+        every { module.sendViewEvent(11, "onWebExtensionMessage", capture(params)) } returns Unit
+
+        val controller = WebExtensionController(runtime)
+        val message = JSONObject().apply { put("type", "inputModalityChange") }
+
+        controller.handleMessageForTest("ext@geckoview.dev", message)
+
+        val inner = params.captured.getMap("message")!!
+        org.junit.Assert.assertFalse(inner.hasKey("sessionKey"))
+    }
+
+    @Test
     fun `non-JSON message is forwarded with only extensionId and raw`() {
         mockkObject(GeckoSessionManager)
         mockkObject(GeckoViewPackage.Companion)
