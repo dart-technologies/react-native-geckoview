@@ -70,7 +70,7 @@ class GeckoViewPromptDelegateTest {
 
         assertNotNull(result)
         verify { module.sendViewEvent(testViewId, "onGeckoPopup", any()) }
-        verify { module.storePendingPrompt(any(), popupWrapper, any()) }
+        verify { module.storePendingPrompt(any(), popupWrapper, any(), any()) }
     }
 
     @Test
@@ -92,7 +92,7 @@ class GeckoViewPromptDelegateTest {
 
         assertNotNull(result)
         verify { module.sendViewEvent(testViewId, "onGeckoBeforeUnload", any()) }
-        verify { module.storePendingPrompt(any(), beforeUnloadWrapper, any()) }
+        verify { module.storePendingPrompt(any(), beforeUnloadWrapper, any(), any()) }
     }
 
     @Ignore(
@@ -109,7 +109,7 @@ class GeckoViewPromptDelegateTest {
 
         assertNotNull(result)
         verify { module.sendViewEvent(testViewId, "onGeckoAuth", any()) }
-        verify { module.storePendingPrompt(any(), authWrapper, any()) }
+        verify { module.storePendingPrompt(any(), authWrapper, any(), any()) }
     }
 
     @Test
@@ -129,7 +129,7 @@ class GeckoViewPromptDelegateTest {
         }
 
         verify(exactly = 0) { module.sendViewEvent(any(), "onGeckoPopup", any()) }
-        verify(exactly = 0) { module.storePendingPrompt(any(), any(), any()) }
+        verify(exactly = 0) { module.storePendingPrompt(any(), any(), any(), any()) }
         // Every denied popup is answered immediately — the page must not hang.
         verify(exactly = 3) { popupWrapper.respond(false) }
 
@@ -147,7 +147,7 @@ class GeckoViewPromptDelegateTest {
         promptDelegate.onPopupPrompt(session, popupPrompt)
 
         verify(exactly = 1) { module.sendViewEvent(testViewId, "onGeckoPopup", any()) }
-        verify(exactly = 1) { module.storePendingPrompt(any(), popupWrapper, any()) }
+        verify(exactly = 1) { module.storePendingPrompt(any(), popupWrapper, any(), any()) }
     }
 
     @Test
@@ -162,7 +162,7 @@ class GeckoViewPromptDelegateTest {
         promptDelegate.onPopupPrompt(session, second)
 
         verify(exactly = 2) { module.sendViewEvent(testViewId, "onGeckoPopup", any()) }
-        verify(exactly = 2) { module.storePendingPrompt(any(), any(), any()) }
+        verify(exactly = 2) { module.storePendingPrompt(any(), any(), any(), any()) }
     }
 
     @Test
@@ -173,7 +173,7 @@ class GeckoViewPromptDelegateTest {
         promptDelegate.onAlertPrompt(session, alert)
 
         verify { module.sendViewEvent(testViewId, "onGeckoAlert", any()) }
-        verify { module.storePendingPrompt(any(), alert, any()) }
+        verify { module.storePendingPrompt(any(), alert, any(), any()) }
     }
 
     @Test
@@ -184,6 +184,6 @@ class GeckoViewPromptDelegateTest {
         promptDelegate.onAlertPrompt(session, alert)
 
         verify { module.sendViewEvent(testViewId, "onGeckoAlert", any()) }
-        verify { module.storePendingPrompt(any(), alert, any()) }
+        verify { module.storePendingPrompt(any(), alert, any(), any()) }
     }
 }
