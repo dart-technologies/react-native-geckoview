@@ -770,7 +770,7 @@ class WebExtensionTest {
         every { GeckoSessionManager.getSessionKey(session!!) } returns null
         controller.connectPortForTest(port)
         // Eval-time: the session has since pooled under its key.
-        every { GeckoSessionManager.getSessionKey(session) } returns "session-a"
+        every { GeckoSessionManager.getSessionKey(session!!) } returns "session-a"
 
         val promise: Promise = mockk(relaxed = true)
         assert(controller.evaluateJavaScript("session-a", "1+1", promise)) {
@@ -790,7 +790,7 @@ class WebExtensionTest {
         every { port.postMessage(any()) } returns Unit
         every { GeckoSessionManager.getSessionKey(session!!) } returns null
         controller.connectPortForTest(port)
-        every { GeckoSessionManager.getSessionKey(session) } returns "session-b"
+        every { GeckoSessionManager.getSessionKey(session!!) } returns "session-b"
 
         val foreignPromise: Promise = mockk(relaxed = true)
         assert(!controller.evaluateJavaScript("session-a", "1+1", foreignPromise)) {
