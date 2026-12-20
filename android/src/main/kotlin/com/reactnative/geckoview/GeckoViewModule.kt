@@ -574,7 +574,12 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             if (it == null) GeckoLog.d(TAG, "No open session for ref method; ignoring")
         }
 
-    fun storePendingPrompt(promptId: String, prompt: Any, result: GeckoResult<Any>, session: GeckoSession? = null) {
+    /**
+     * Store a prompt awaiting the host's answer. Returns false when the prompt
+     * could not be attributed to a pooled session — it was already settled
+     * fail-closed, so the caller must not emit a host event for it.
+     */
+    fun storePendingPrompt(promptId: String, prompt: Any, result: GeckoResult<Any>, session: GeckoSession? = null): Boolean {
         val sessionKey = session?.let { GeckoSessionManager.getSessionKey(it) }
         if (sessionKey == null) {
             // A prompt whose session is not in the pool is either closing
@@ -589,13 +594,18 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             } catch (e: Throwable) {
                 GeckoLog.w(TAG, "Error dismissing unattributable prompt", e)
             }
-            return
+            return false
         }
         pendingPrompts[promptId] = PromptInfo(prompt, result, sessionKey)
         schedulePromptTimeout(promptId)
+        return true
     }
 
-    fun storePendingPermission(requestId: String, result: GeckoResult<Int>, session: GeckoSession? = null) {
+    /**
+     * Store a permission request awaiting the host's answer. Same contract as
+     * [storePendingPrompt]: false means already-denied, emit no event.
+     */
+    fun storePendingPermission(requestId: String, result: GeckoResult<Int>, session: GeckoSession? = null): Boolean {
         val sessionKey = session?.let { GeckoSessionManager.getSessionKey(it) }
         if (sessionKey == null) {
             // Same reasoning as storePendingPrompt: no close notification can
@@ -606,10 +616,11 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             } catch (e: Throwable) {
                 GeckoLog.w(TAG, "Error denying unattributable permission", e)
             }
-            return
+            return false
         }
         pendingPermissions[requestId] = PermissionInfo(result, sessionKey)
         schedulePermissionTimeout(requestId)
+        return true
     }
 
     private fun schedulePromptTimeout(promptId: String) {

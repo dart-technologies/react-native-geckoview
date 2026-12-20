@@ -34,6 +34,9 @@ class GeckoViewPermissionDelegateTest {
         GeckoViewPermissionDelegate.autoGrantDrm = false
         GeckoViewPermissionDelegate.autoGrantAutoplay = false
         permissionDelegate = GeckoViewPermissionDelegate(module, testViewId)
+        // The store reports whether the request was attributable to a pooled
+        // session; the default in tests is the ordinary stored-path.
+        every { module.storePendingPermission(any(), any(), any()) } returns true
     }
 
     @After
@@ -67,6 +70,20 @@ class GeckoViewPermissionDelegateTest {
         assertNotNull(result)
         verify(exactly = 1) { module.sendViewEvent(testViewId, "onPermissionRequest", any()) }
         verify(exactly = 1) { module.storePendingPermission(any(), any()) }
+    }
+
+    @Test
+    fun `onContentPermissionRequest emits no event when the request could not be attributed`() {
+        // Same contract as the prompt twin: an unattributable request is
+        // already denied inside the store, so no host event may invite an
+        // answer to it.
+        every { module.storePendingPermission(any(), any(), any()) } returns false
+        val perm = mockPermission(GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS)
+
+        val result = permissionDelegate.onContentPermissionRequest(session, perm)
+
+        assertNotNull(result)
+        verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
     }
 
     @Test
