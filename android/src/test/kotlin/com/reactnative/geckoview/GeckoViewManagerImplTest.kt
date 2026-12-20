@@ -112,6 +112,35 @@ class GeckoViewManagerImplTest {
     }
 
     @Test
+    fun `setSessionKey re-attaches delegates when the bound session is missing them`() {
+        // The attach give-up path leaves an attached session delegate-less —
+        // fail-open navigation. A later setSessionKey hits the already-bound
+        // early return, so nothing ever re-armed the gate. Now it must.
+        val key = "test-session"
+        every { geckoView.session } returns session // already bound
+        every { session.navigationDelegate } returns null
+
+        manager.setSessionKey(geckoView, key)
+
+        verify { session.navigationDelegate = any() }
+        verify { session.promptDelegate = any() }
+    }
+
+    @Test
+    fun `setSessionKey leaves a properly delegated bound session untouched`() {
+        val key = "test-session"
+        every { geckoView.session } returns session
+        // Any real GeckoViewNavigationDelegate instance proves the gate is armed.
+        val realDelegate = GeckoViewNavigationDelegate(context, module, 1)
+        every { session.navigationDelegate } returns realDelegate
+
+        manager.setSessionKey(geckoView, key)
+
+        verify(exactly = 0) { session.navigationDelegate = any() }
+        verify(exactly = 0) { geckoView.setSession(any()) }
+    }
+
+    @Test
     fun `setSource loads uri when session exists`() {
         val uri = "https://example.com"
         val source = JavaOnlyMap()
@@ -336,7 +365,10 @@ class GeckoViewManagerImplTest {
 
         manager.onDropViewInstance(geckoView)
 
+        // Neither null nor the detached gate may land on the survivor's
+        // session — any assignment at all is the regression.
         verify(exactly = 0) { session.navigationDelegate = null }
+        verify(exactly = 0) { session.navigationDelegate = any() }
         verify(exactly = 0) { session.promptDelegate = null }
         verify(exactly = 0) { session.permissionDelegate = null }
         verify(exactly = 0) { session.progressDelegate = null }

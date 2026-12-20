@@ -277,6 +277,19 @@ class GeckoSessionManagerTest {
     }
 
     @Test
+    fun `getOpenSession never returns a session GeckoView closed itself`() {
+        // Content-process death closes the session inside GeckoView without
+        // touching the pool index. Handing that zombie to ref methods throws
+        // or silently loses host navigations; null is the contract instead.
+        val session = GeckoSessionManager.getOrCreateSession("crashed")
+        assertSame(session, GeckoSessionManager.getOpenSession("crashed"))
+
+        session.close()
+        assertTrue(GeckoSessionManager.getAllSessions().containsKey("crashed"))
+        assertNull(GeckoSessionManager.getOpenSession("crashed"))
+    }
+
+    @Test
     fun `init never opens pooled sessions`() {
         // Leave a session in the pool unopened (the runtime failed to start).
         // init used to open every pooled session, which revived orphans with no

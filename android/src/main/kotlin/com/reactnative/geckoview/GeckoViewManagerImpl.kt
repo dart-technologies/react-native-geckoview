@@ -56,6 +56,20 @@ class GeckoViewManagerImpl {
                     GeckoLog.d(TAG, "Loading pending URI")
                     loadUriWithRetry(view, pendingUri)
                 }
+            } else if (session.navigationDelegate !is GeckoViewNavigationDelegate) {
+                // The session is already bound, yet its navigation gate is
+                // missing: attachDelegates gave up after its retries (module
+                // absent through ~300 ms of binding) or a detached gate from
+                // a previous drop survived the rebind. A null delegate is the
+                // engine-default load-everything posture, and without this
+                // branch it was permanent — every later setSessionKey returns
+                // early here. registerView/applyDesktopMode already ran in the
+                // original bind, so only the delegates need re-arming.
+                GeckoLog.w(TAG, "Session bound without delegates, re-attaching")
+                val themedContext = view.context as? ThemedReactContext
+                if (themedContext != null) {
+                    attachDelegates(themedContext, view, session)
+                }
             }
         } catch (e: Exception) {
             GeckoLog.e(TAG, "Error setting session key", e)

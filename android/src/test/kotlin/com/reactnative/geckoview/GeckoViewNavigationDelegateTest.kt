@@ -656,9 +656,21 @@ class GeckoViewNavigationDelegateTest {
     }
 
     @Test
-    fun `onNewSession emits event for https popup`() {
+    fun `onNewSession emits informational blocked event without an answerable promptId`() {
         navigationDelegate.onNewSession(session, "https://example.com/popup")
-        verify(exactly = 1) { module.sendViewEvent(testViewId, "onGeckoPopup", any()) }
+        // The denial is final — a promptId here would promise a resolution
+        // channel that does not exist (the Allow button that never lands).
+        verify(exactly = 1) {
+            module.sendViewEvent(
+                testViewId,
+                "onGeckoPopupBlocked",
+                withArg { params ->
+                    assertEquals("https://example.com/popup", params.getString("targetUri"))
+                    assertFalse(params.hasKey("promptId"))
+                }
+            )
+        }
+        verify(exactly = 0) { module.sendViewEvent(testViewId, "onGeckoPopup", any()) }
     }
 
     @Test

@@ -128,7 +128,8 @@ Actions: `'play'`, `'pause'`, `'stop'`, `'activated'`, `'deactivated'`, `'metada
 | `onGeckoAlert` | `{ promptId, message, defaultValue? }` | JavaScript alert() |
 | `onGeckoConfirm` | `{ promptId, message, defaultValue? }` | JavaScript confirm() |
 | `onGeckoPrompt` | `{ promptId, message, defaultValue? }` | JavaScript prompt() |
-| `onGeckoPopup` | `{ promptId, targetUri?, type }` | Popup blocked |
+| `onGeckoPopup` | `{ promptId, targetUri?, type }` | Popup window request — answer via `resolvePrompt` |
+| `onGeckoPopupBlocked` | `{ targetUri? }` | Popup-style navigation denied — informational, not answerable |
 | `onGeckoBeforeUnload` | `{ promptId, type }` | Before page unload |
 | `onGeckoAuth` | `{ promptId, title?, message?, authOptions, type }` | HTTP authentication required |
 

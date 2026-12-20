@@ -264,6 +264,43 @@ describe('App', () => {
             await fireError(geckoView, 'https://flaky.example/');
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
         });
+
+        it('a search-fallback submission also clears the spent budget', async () => {
+            const { getByTestId, getByPlaceholderText } = await render(<App />);
+            const geckoView = getByTestId('geckoview');
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireError(geckoView, 'https://flaky.example/');
+            await fireError(geckoView, 'https://flaky.example/');
+            // Budget spent.
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+
+            // The user submits something unparseable — a search, not a URL.
+            // It is still an explicit navigation and must clear the budget.
+            await fireEvent.changeText(input, 'flaky example search');
+            await fireEvent(input, 'submitEditing');
+
+            mockGeckoViewRef.loadUrl.mockClear();
+            await fireError(geckoView, 'https://flaky.example/');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
+        });
+
+        it('a hostless address-bar submission surfaces feedback instead of silently swallowing', async () => {
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            // file:///x parses (it carries ://) but has no hostname — pre-fix
+            // it was dropped with no load and no feedback. Inputs without
+            // :// (about:blank, javascript:) never reach this branch: the
+            // https:// prefixing turns them into invalid or search-bound URLs.
+            await fireEvent.changeText(input, 'file:///etc/passwd');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Cannot load/)).toBeTruthy();
+        });
     });
 
     describe('Navigation Controls', () => {

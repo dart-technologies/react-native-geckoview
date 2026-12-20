@@ -73,6 +73,7 @@ interface PageErrorNativeEvent { uri: string; errorCode: number; errorCategory: 
 interface MediaActionNativeEvent { action: 'play' | 'pause' | 'stop' | 'activated' | 'deactivated' | 'metadata'; title?: string; artist?: string; album?: string; }
 interface PromptNativeEvent { promptId: string; message: string; defaultValue?: string; }
 interface PopupNativeEvent { promptId: string; targetUri?: string; type: string; }
+interface PopupBlockedNativeEvent { targetUri?: string; }
 interface AuthNativeEvent { promptId: string; title?: string; message?: string; authOptions: unknown; type: string; }
 
 // ============================================================================
@@ -366,14 +367,23 @@ export default function App(): React.JSX.Element {
 
     const loadUrlOrSearch = useCallback((input: string, userInitiated = false) => {
         const trimmed = input.trim();
+        // A human deliberately submitting the bar — whatever it parses to,
+        // even a search fallback — is the presence signal that clears the
+        // recovery budget. Error-driven recovery passes userInitiated=false
+        // and must never reset it.
+        if (userInitiated) errorRecoveryAttempts.current.clear();
         try {
             const uri = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
             if (uri.hostname) {
-                // A human re-entering the address deliberately retries it;
-                // error-driven recovery must not reset any budget.
-                if (userInitiated) errorRecoveryAttempts.current.clear();
                 setCurrentUri(uri);
                 geckoRef.current?.loadUrl(uri.toString());
+            } else {
+                // Opaque or hostless URIs (about:blank, file:///x, and —
+                // critically — javascript:) parse but cannot be loaded from
+                // the address bar. Surface that instead of swallowing the
+                // submission.
+                setError(`Cannot load "${trimmed}" from the address bar`);
+                return;
             }
         } catch {
             // Treat as search query
@@ -420,9 +430,11 @@ export default function App(): React.JSX.Element {
         geckoRef.current?.setUserAgent(
             'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
         );
-        // Optional: Load a DRM demo
+        // Optional: Load a DRM demo. An explicit user navigation, so it
+        // clears the recovery budget like the others.
+        resetRecoveryBudget();
         geckoRef.current?.loadUrl('https://bitmovin.com/demos/drm');
-    }, []);
+    }, [resetRecoveryBudget]);
 
     const setMobileMode = useCallback(() => {
         setUserAgentMode('mobile');
@@ -565,6 +577,22 @@ export default function App(): React.JSX.Element {
             ]
         );
     }, []);
+
+    // target=_blank and bare window.open navigations arrive here, already
+    // denied: unlike onGeckoPopup they carry no promptId and cannot be
+    // answered. Offering "open here" is the meaningful host choice.
+    const handlePopupBlocked = useCallback((e: { nativeEvent: PopupBlockedNativeEvent }) => {
+        const { targetUri } = e.nativeEvent;
+        if (!targetUri) return;
+        Alert.alert(
+            'Popup Blocked',
+            `A new window was blocked:\n${targetUri}`,
+            [
+                { text: 'Dismiss', style: 'cancel' as const },
+                { text: 'Open Here', onPress: () => loadUrlOrSearch(targetUri, true) }
+            ]
+        );
+    }, [loadUrlOrSearch]);
 
     const handleAuth = useCallback((e: { nativeEvent: AuthNativeEvent }) => {
         const { promptId, message } = e.nativeEvent;
@@ -712,6 +740,7 @@ export default function App(): React.JSX.Element {
                 onGeckoConfirm={handleConfirm}
                 onGeckoPrompt={handlePrompt}
                 onGeckoPopup={handlePopup}
+                onGeckoPopupBlocked={handlePopupBlocked}
                 onGeckoAuth={handleAuth}
             />
 
