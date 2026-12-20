@@ -79,6 +79,9 @@ interface AuthNativeEvent { promptId: string; title?: string; message?: string; 
 // Theme Configuration
 // ============================================================================
 
+// Cap on the error-recovery budget — see errorRecoveryAttempts below.
+const ERROR_RECOVERY_BUDGET_CAP = 100;
+
 const lightTheme: Theme = {
     mode: 'light',
     colors: {
@@ -351,8 +354,14 @@ export default function App(): React.JSX.Element {
 
     // Bound error-driven recovery: retrying the same failing URI forever
     // loops reload → error → reload on any persistent failure (offline,
-    // TLS, blocked domain). One recovery attempt per URI — reset only when
-    // the user deliberately re-enters it — then surface the error.
+    // TLS, blocked domain). One recovery attempt per URI, bounded in total:
+    // a hostile page can mint unlimited distinct failing URIs, each earning a
+    // retry and a permanent Set entry, so the budget is a capped FIFO. Any
+    // explicit user navigation (re-entry, reload, back, forward) clears it
+    // wholesale — per-key resets cannot consistently identify the target
+    // (search fallbacks and history destinations diverge from the failing
+    // key), and user action is a presence signal the error path cannot
+    // automate, so wholesale clearing cannot re-open the loop.
     const errorRecoveryAttempts = useRef(new Set<string>());
 
     const loadUrlOrSearch = useCallback((input: string, userInitiated = false) => {
@@ -361,8 +370,8 @@ export default function App(): React.JSX.Element {
             const uri = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
             if (uri.hostname) {
                 // A human re-entering the address deliberately retries it;
-                // error-driven recovery must not reset its own budget.
-                if (userInitiated) errorRecoveryAttempts.current.delete(uri.toString());
+                // error-driven recovery must not reset any budget.
+                if (userInitiated) errorRecoveryAttempts.current.clear();
                 setCurrentUri(uri);
                 geckoRef.current?.loadUrl(uri.toString());
             }
@@ -377,13 +386,14 @@ export default function App(): React.JSX.Element {
     }, []);
 
     // Reload, back and forward are explicit user navigations too: like
-    // re-entering the address, they deliberately retry the page, so they
-    // reset its recovery budget. Resetting on load success instead is not
+    // re-entering the address, they deliberately take control, so they clear
+    // the recovery budget. Resetting on load success instead is not
     // loop-safe — an about:neterror commit can report success while
-    // currentUri still holds the failing page.
+    // currentUri still holds the failing page — and resetting per-key misses
+    // the history destination, whose key is the one that matters.
     const resetRecoveryBudget = useCallback(() => {
-        if (currentUri) errorRecoveryAttempts.current.delete(currentUri.toString());
-    }, [currentUri]);
+        errorRecoveryAttempts.current.clear();
+    }, []);
 
     const goBack = useCallback(() => {
         resetRecoveryBudget();
@@ -482,6 +492,11 @@ export default function App(): React.JSX.Element {
         }
 
         if (key && !errorRecoveryAttempts.current.has(key)) {
+            if (errorRecoveryAttempts.current.size >= ERROR_RECOVERY_BUDGET_CAP) {
+                // Sets iterate in insertion order: evict the oldest key.
+                const oldest = errorRecoveryAttempts.current.values().next().value;
+                if (oldest !== undefined) errorRecoveryAttempts.current.delete(oldest);
+            }
             errorRecoveryAttempts.current.add(key);
             loadUrlOrSearch(uri);
         } else {

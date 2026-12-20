@@ -240,7 +240,14 @@ class GeckoViewManagerImpl {
             val session = sessionAtDrop
             if (session != null && ownsSession) {
                 if (closeOnDrop) closingKey = GeckoSessionManager.getSessionKey(session)
-                session.navigationDelegate = null
+                // A pooled session that outlives its view keeps RUNNING while
+                // invisible, and a null navigation delegate hands every scheme
+                // to the engine default — which loads. The detached gate keeps
+                // the scheme boundary up with everything interactive stripped.
+                // A session closing with this view needs no gate at all.
+                val pooledAlive = session.isOpen && closingKey == null
+                session.navigationDelegate =
+                    if (pooledAlive) DetachedNavigationDelegate else null
                 session.promptDelegate = null
                 session.permissionDelegate = null
                 session.progressDelegate = null
@@ -251,7 +258,7 @@ class GeckoViewManagerImpl {
                 // loss. A session GeckoView already closed plays nothing, nor
                 // does one that closes with this view.
                 val media = session.mediaSessionDelegate
-                if (media is MediaDelegate && session.isOpen && closingKey == null) {
+                if (media is MediaDelegate && pooledAlive) {
                     media.detachFromView()
                     session.contentDelegate = DetachedContentDelegate
                 } else {

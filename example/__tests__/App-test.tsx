@@ -215,6 +215,33 @@ describe('App', () => {
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
         });
 
+        it('the budget is globally bounded — oldest keys are evicted past the cap', async () => {
+            const { getByTestId } = await render(<App />);
+            const geckoView = getByTestId('geckoview');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            // A hostile page minting distinct failing URIs: each earns exactly
+            // one retry, but the budget must not grow without bound.
+            for (let i = 0; i < 105; i++) {
+                await fireError(geckoView, `https://fail-${i}.invalid/`);
+            }
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(105);
+
+            // The first URI's key was evicted by the cap: failing again earns
+            // a fresh retry — proof the oldest entries leave the budget rather
+            // than accumulating for the component's lifetime.
+            mockGeckoViewRef.loadUrl.mockClear();
+            await fireError(geckoView, 'https://fail-0.invalid/');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+
+            // A still-resident key stays spent: a recent URI gets no retry at
+            // all on either re-fire — the budget remembers it.
+            mockGeckoViewRef.loadUrl.mockClear();
+            await fireError(geckoView, 'https://fail-104.invalid/');
+            await fireError(geckoView, 'https://fail-104.invalid/');
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+        });
+
         it('the reload button resets the current URI budget', async () => {
             const { getByTestId, getByText } = await render(<App />);
             const geckoView = getByTestId('geckoview');

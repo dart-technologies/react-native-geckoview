@@ -149,17 +149,17 @@ Honesty about what is *not* closed, with rationale:
    `docs/UPGRADE.md` for the loopback-fixture plan. The navigation scheme
    gates deny `file:` by design, so fixtures must serve over loopback or use
    a direct-navigation-scoped allowance.
-6. **Detached pooled sessions are ungated in their navigation delegates.**
+6. **Detached pooled sessions run with a stripped-down gate, not no gate.**
    When the last view bound to a host-keyed session unmounts, the session
-   stays alive (by design — hosts can remount it) but its navigation/prompt/
-   permission delegates are torn down with the view. In that window the
-   page's own navigation (timers, meta refresh, redirects) is constrained by
-   the engine's defaults rather than this library's scheme gates. Bounded
-   because the engine itself blocks top-frame `data:`/`file:`/`javascript:`
-   in modern Gecko, external launches need a gesture funnelled through a
-   dialog, and the window closes on remount or close — but it is a real
-   gap in defense-in-depth, tracked as follow-up work (a detached-state
-   fail-closed delegate).
+   stays alive (by design — hosts can remount it, or preload it viewless).
+   Its prompts/permissions/media events end with the view, but navigation
+   stays gated: `DetachedNavigationDelegate` re-applies the scheme policy
+   with everything interactive removed — external launches are denied
+   outright (no view exists to host the confirmation funnel), and only
+   http/https/about loads pass, which is what host-driven `loadUrl()` into a
+   pooled session needs. The residual: a hostile page already running in a
+   detached session can still navigate it within those schemes invisibly —
+   the same class of navigation it could perform while visible.
 7. **Extension-message fan-out is view-unscoped by design for background
    senders.** Content-script messages carry `sessionKey` when the pool can
    attribute them; background-script messages are session-agnostic and fan
