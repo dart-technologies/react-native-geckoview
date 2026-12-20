@@ -182,7 +182,17 @@ export interface GeckoViewProps extends ViewProps {
     onContentProcessGone?: GeckoEventHandler<ContentProcessGonePayload>;
 }
 
-/** Result returned from `evaluateJavaScript`. A JSON-parsed value or a string. */
+/**
+ * Result returned from `evaluateJavaScript`.
+ *
+ * **Wire contract:** always a string — the bridge `JSON.stringify`s the
+ * evaluated value and the library passes that encoding through verbatim.
+ * Numbers, objects and booleans arrive JSON-encoded (`"2"`, `"{\"a\":1}"`),
+ * strings arrive double-encoded (`"\"hello\""`), and `undefined` arrives as
+ * the literal `"undefined"`. Callers that want the value must `JSON.parse`
+ * the result themselves; the library never parses it, so a page-influenced
+ * payload is never interpreted inside the bridge contract.
+ */
 export type EvaluateJavaScriptResult = unknown;
 
 /** Imperative methods exposed via `ref` on a `GeckoView`. */

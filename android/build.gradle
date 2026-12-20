@@ -135,7 +135,6 @@ tasks.withType(Javadoc).all {
 }
 
 repositories {
-    mavenLocal()
     maven {
         url "$rootDir/../node_modules/react-native/android"
     }
@@ -147,6 +146,10 @@ repositories {
     }
     google()
     mavenCentral()
+    // mavenLocal is last on purpose: first-hit wins in Gradle resolution, and
+    // a poisoned ~/.m2 artifact must never shadow the pinned GeckoView or
+    // support-library artifacts from the authoritative repositories.
+    mavenLocal()
 }
 
 dependencies {

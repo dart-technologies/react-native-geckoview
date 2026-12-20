@@ -19,21 +19,21 @@ class GeckoViewPromptDelegate(
         session: GeckoSession,
         prompt: GeckoSession.PromptDelegate.AlertPrompt
     ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
-        return handlePrompt(prompt, "onGeckoAlert", prompt.message ?: "", null)
+        return handlePrompt(prompt, "onGeckoAlert", prompt.message ?: "", null, session)
     }
 
     override fun onButtonPrompt(
         session: GeckoSession,
         prompt: GeckoSession.PromptDelegate.ButtonPrompt
     ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
-        return handlePrompt(prompt, "onGeckoConfirm", prompt.message, null)
+        return handlePrompt(prompt, "onGeckoConfirm", prompt.message, null, session)
     }
 
     override fun onTextPrompt(
         session: GeckoSession,
         prompt: GeckoSession.PromptDelegate.TextPrompt
     ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
-        return handlePrompt(prompt, "onGeckoPrompt", prompt.message, prompt.defaultValue)
+        return handlePrompt(prompt, "onGeckoPrompt", prompt.message, prompt.defaultValue, session)
     }
 
     override fun onPopupPrompt(
@@ -57,7 +57,7 @@ class GeckoViewPromptDelegate(
         val promptId = UUID.randomUUID().toString()
         
         @Suppress("UNCHECKED_CAST")
-        module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>)
+        module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>, session)
 
         val params = Arguments.createMap().apply {
             putString("promptId", promptId)
@@ -78,7 +78,7 @@ class GeckoViewPromptDelegate(
         val promptId = UUID.randomUUID().toString()
         
         @Suppress("UNCHECKED_CAST")
-        module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>)
+        module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>, session)
 
         val params = Arguments.createMap().apply {
             putString("promptId", promptId)
@@ -98,7 +98,7 @@ class GeckoViewPromptDelegate(
         val promptId = UUID.randomUUID().toString()
         
         @Suppress("UNCHECKED_CAST")
-        module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>)
+        module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>, session)
 
         val params = Arguments.createMap().apply {
             putString("promptId", promptId)
@@ -116,14 +116,15 @@ class GeckoViewPromptDelegate(
         prompt: Any,
         eventName: String,
         message: String?,
-        defaultValue: String?
+        defaultValue: String?,
+        session: GeckoSession,
     ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
         val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
         val promptId = UUID.randomUUID().toString()
-        
+
         // Cast result to Any for storage in module
         @Suppress("UNCHECKED_CAST")
-        module.storePendingPrompt(promptId, prompt, result as GeckoResult<Any>)
+        module.storePendingPrompt(promptId, prompt, result as GeckoResult<Any>, session)
 
         val params = Arguments.createMap().apply {
             putString("promptId", promptId)
