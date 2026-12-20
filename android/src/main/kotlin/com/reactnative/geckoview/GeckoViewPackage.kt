@@ -23,6 +23,12 @@ class GeckoViewPackage : BaseReactPackage() {
         @Volatile
         private var moduleContext: ReactApplicationContext? = null
 
+        // Process-global like the state it guards: locking on the package
+        // instance would be void in exactly the reload scenario the keying
+        // exists for, since the new React instance may construct a new
+        // package object holding a different monitor.
+        private val MODULE_LOCK = Any()
+
         fun getModuleInstance(): GeckoViewModule? = moduleInstance
 
         private val MODULE_INFOS: Map<String, ReactModuleInfo> = mapOf(
@@ -72,7 +78,7 @@ class GeckoViewPackage : BaseReactPackage() {
                 // the registry — React Native registering the instance its own
                 // call returned while the singleton ends up the loser's —
                 // leaving prompts stored on a module nobody can answer.
-                synchronized(this) {
+                synchronized(MODULE_LOCK) {
                     if (moduleInstance == null || moduleContext !== reactContext) {
                         moduleInstance = GeckoViewModule(reactContext)
                         moduleContext = reactContext

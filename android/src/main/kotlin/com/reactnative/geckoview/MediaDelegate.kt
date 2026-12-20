@@ -37,10 +37,13 @@ class MediaDelegate(
     private var viewId: Int = viewId
     private var handleAudioFocus: Boolean = handleAudioFocus
 
-    private var activeMediaSession: MediaSession? = null
+    // Every MediaSession currently playing, not just the latest: one page can
+    // surface several media elements, and keying state to only the most recent
+    // abandons audio focus when any one of them pauses — leaving the rest
+    // audible with no duck/loss handling while the OS hands focus elsewhere.
+    private val playingMediaSessions = mutableSetOf<MediaSession>()
     // Muted for a duck, until focus comes back or the request is given up.
-    // Kept apart from activeMediaSession, which a pause clears first.
-    private var duckedMediaSession: MediaSession? = null
+    private val duckedMediaSessions = mutableSetOf<MediaSession>()
     // Between onActivated and onDeactivated, so a view that binds the session
     // later can be told ([attachToView]).
     private var activated = false
@@ -56,13 +59,14 @@ class MediaDelegate(
             AudioManager.AUDIOFOCUS_LOSS,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 GeckoLog.d(TAG, "Audio focus lost")
-                activeMediaSession?.pause()
+                // Copy: a pause can re-enter this delegate through onPause.
+                playingMediaSessions.toList().forEach { it.pause() }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 GeckoLog.d(TAG, "Audio focus ducked")
-                activeMediaSession?.let {
+                playingMediaSessions.forEach {
                     it.muteAudio(true)
-                    duckedMediaSession = it
+                    duckedMediaSessions.add(it)
                 }
             }
         }
@@ -76,9 +80,13 @@ class MediaDelegate(
         // after the close. Focus taken then would never be given back:
         // [release] has already run, and no pause or stop follows.
         if (!session.isOpen) return
-        activeMediaSession = mediaSession
-        
-        if (handleAudioFocus) {
+        // Focus is requested on the transition into playing: the request is
+        // held for as long as anything plays, and re-requesting for every
+        // additional media element would interrupt other audio for nothing.
+        val wasEmpty = playingMediaSessions.isEmpty()
+        playingMediaSessions.add(mediaSession)
+
+        if (handleAudioFocus && wasEmpty) {
             requestAudioFocus()
         }
 
@@ -90,9 +98,9 @@ class MediaDelegate(
 
     override fun onPause(session: GeckoSession, mediaSession: MediaSession) {
         GeckoLog.d(TAG, "onPause called for MediaSession")
-        activeMediaSession = null
-        
-        if (handleAudioFocus) {
+        unplay(mediaSession)
+
+        if (handleAudioFocus && playingMediaSessions.isEmpty()) {
             abandonAudioFocus()
         }
 
@@ -104,9 +112,9 @@ class MediaDelegate(
 
     override fun onStop(session: GeckoSession, mediaSession: MediaSession) {
         GeckoLog.d(TAG, "onStop called for MediaSession")
-        activeMediaSession = null
-        
-        if (handleAudioFocus) {
+        unplay(mediaSession)
+
+        if (handleAudioFocus && playingMediaSessions.isEmpty()) {
             abandonAudioFocus()
         }
 
@@ -131,10 +139,10 @@ class MediaDelegate(
 
     override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) {
         GeckoLog.d(TAG, "onDeactivated called for MediaSession")
-        activeMediaSession = null
+        unplay(mediaSession)
         activated = false
 
-        if (handleAudioFocus) {
+        if (handleAudioFocus && playingMediaSessions.isEmpty()) {
             abandonAudioFocus()
         }
 
@@ -167,12 +175,26 @@ class MediaDelegate(
      * process dies. A play or activation delivered after the close is ignored.
      */
     fun release() {
-        activeMediaSession = null
+        playingMediaSessions.clear()
+        duckedMediaSessions.clear()
         activated = false
         if (handleAudioFocus) {
             abandonAudioFocus()
         }
         focusRequest = null
+    }
+
+    /**
+     * Stop tracking [mediaSession] as playing. A session muted for a duck is
+     * unmuted first: the mute is a property of the media session itself and
+     * would otherwise survive into its next playback, long after the duck it
+     * belonged to.
+     */
+    private fun unplay(mediaSession: MediaSession) {
+        playingMediaSessions.remove(mediaSession)
+        if (duckedMediaSessions.remove(mediaSession)) {
+            mediaSession.muteAudio(false)
+        }
     }
 
     /**
@@ -196,7 +218,7 @@ class MediaDelegate(
         this.module = module
         this.viewId = viewId
         if (activated) sendAction("activated")
-        if (activeMediaSession != null) sendAction("play")
+        if (playingMediaSessions.isNotEmpty()) sendAction("play")
     }
 
     /**
@@ -209,7 +231,7 @@ class MediaDelegate(
         if (!enabled) {
             abandonAudioFocus()
             focusRequest = null
-        } else if (activeMediaSession != null) {
+        } else if (playingMediaSessions.isNotEmpty()) {
             requestAudioFocus()
         }
     }
@@ -270,8 +292,8 @@ class MediaDelegate(
      * the AUDIOFOCUS_GAIN that would, so the page would stay silent.
      */
     private fun endDuck() {
-        duckedMediaSession?.muteAudio(false)
-        duckedMediaSession = null
+        duckedMediaSessions.forEach { it.muteAudio(false) }
+        duckedMediaSessions.clear()
     }
 
     private fun abandonAudioFocus() {
