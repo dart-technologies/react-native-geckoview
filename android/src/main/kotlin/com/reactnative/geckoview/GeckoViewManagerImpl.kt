@@ -41,8 +41,20 @@ class GeckoViewManagerImpl {
         try {
             val session = GeckoSessionManager.getOrCreateSession(sessionKey)
             if (view.session != session) {
+                val displaced = view.session
                 view.setSession(session)
                 view.post { view.requestFocus() }
+                // A rebind leaves the displaced session viewless exactly like
+                // a drop does: pooled, open, and — without this — still armed
+                // with the full interactive delegate set attributed to a view
+                // that no longer displays it. Only strip when this view was
+                // its registered owner: in multi-view sharing the surviving
+                // owner keeps its own delegates untouched.
+                if (displaced != null && displaced != session &&
+                    GeckoSessionManager.getView(displaced) === view) {
+                    GeckoSessionManager.unregisterViewIfOwner(displaced, view)
+                    stripInteractiveDelegates(displaced, displaced.isOpen)
+                }
                 GeckoSessionManager.registerView(session, view)
                 applyDesktopMode(session, desktopModeMap[view] ?: true)
                 val themedContext = view.context as? ThemedReactContext
@@ -55,6 +67,29 @@ class GeckoViewManagerImpl {
                 if (pendingUri != null) {
                     GeckoLog.d(TAG, "Loading pending URI")
                     loadUriWithRetry(view, pendingUri)
+                }
+            } else if (session.navigationDelegate !is GeckoViewNavigationDelegate &&
+                session.isOpen && GeckoSessionManager.getView(session) === view) {
+                // The session is already bound, yet its navigation gate is
+                // missing: attachDelegates gave up after its retries (module
+                // absent through ~300 ms of binding) or a detached gate from
+                // a previous drop survived the rebind. A null delegate is the
+                // engine-default load-everything posture, and without this
+                // branch it was permanent — every later setSessionKey returns
+                // early here. registerView/applyDesktopMode already ran in the
+                // original bind, so only the delegates need re-arming.
+                //
+                // The ownership guard matches the attach-retry guard: a view
+                // that still holds the session reference but is NOT the
+                // registered owner must not re-arm — its delegates would be
+                // attributed to the wrong viewId, and it would strip the
+                // detached gate the owner's drop intentionally installed on a
+                // pooled viewless session. The liveness check skips closed
+                // pooled sessions, which need nothing re-attached.
+                GeckoLog.w(TAG, "Session bound without delegates, re-attaching")
+                val themedContext = view.context as? ThemedReactContext
+                if (themedContext != null) {
+                    attachDelegates(themedContext, view, session)
                 }
             }
         } catch (e: Exception) {
@@ -97,6 +132,31 @@ class GeckoViewManagerImpl {
                 ?.setHandleAudioFocus(audioFocusMap[view] ?: false)
         } catch (e: Exception) {
             GeckoLog.w(TAG, "Failed to apply handleAudioFocus", e)
+        }
+        // Recovery for the attach give-up: React Native never re-invokes
+        // setSessionKey for an unchanged prop, but every prop batch passes
+        // through here. If the bound session's navigation gate is missing —
+        // or still the detached floor — re-attach. A foreign view's real
+        // delegate satisfies the instanceof check, so this cannot steal
+        // ownership in multi-view sharing.
+        try {
+            val session = view.session
+            if (session != null && session.navigationDelegate !is GeckoViewNavigationDelegate &&
+                session.isOpen && GeckoSessionManager.getView(session) === view) {
+                // Same ownership discipline as the attach-retry guard: only the
+                // registered owner may re-arm. Without it a stale-bound view —
+                // one whose session was stolen by a second binding that has
+                // since dropped — would strip the detached gate intentionally
+                // installed on the pooled, viewless session and restore every
+                // interactive funnel attributed to the wrong viewId.
+                val themedContext = view.context as? ThemedReactContext
+                if (themedContext != null) {
+                    GeckoLog.w(TAG, "Bound session missing delegates, re-attaching after update")
+                    attachDelegates(themedContext, view, session)
+                }
+            }
+        } catch (e: Exception) {
+            GeckoLog.w(TAG, "Failed to re-attach delegates after update", e)
         }
     }
 
@@ -164,42 +224,105 @@ class GeckoViewManagerImpl {
             if (module != null) {
                 val viewId = view.id
                 GeckoLog.d(TAG, "Attaching delegates to session")
-                session.navigationDelegate = GeckoViewNavigationDelegate(context, module, viewId)
-                session.promptDelegate = GeckoViewPromptDelegate(module, viewId)
-                session.permissionDelegate = GeckoViewPermissionDelegate(module, viewId)
-                session.progressDelegate = GeckoViewProgressDelegate(module, viewId)
-                session.contentDelegate = GeckoViewContentDelegate(module, viewId)
-
+                // Construct everything before assigning anything: a constructor
+                // that throws — the media path's audio-service lookup is the
+                // realistic one — must not strand the session half-armed. The
+                // re-arm recovery reads only the navigation delegate, so a
+                // partially attached session would read as healthy forever.
+                val navigation = GeckoViewNavigationDelegate(context, module, viewId)
+                val prompt = GeckoViewPromptDelegate(module, viewId)
+                val permission = GeckoViewPermissionDelegate(module, viewId)
+                val progress = GeckoViewProgressDelegate(module, viewId)
+                val content = GeckoViewContentDelegate(module, viewId)
                 // A dropped view leaves its MediaDelegate handling the pooled
                 // session's audio focus (see onDropViewInstance). Point it at
                 // this view rather than replace it: a fresh delegate would have
                 // to request focus again, interrupting other audio. This view's
                 // handleAudioFocus reaches it in onAfterUpdateTransaction.
                 val media = session.mediaSessionDelegate as? MediaDelegate
-                if (media != null && session.isOpen) {
-                    media.attachToView(module, viewId)
+                val reuseMedia = media != null && session.isOpen
+                val constructedMedia = if (reuseMedia) null else
+                    MediaDelegate(context, module, audioFocusMap[view] ?: false, viewId)
+                session.navigationDelegate = navigation
+                session.promptDelegate = prompt
+                session.permissionDelegate = permission
+                session.progressDelegate = progress
+                session.contentDelegate = content
+                if (reuseMedia) {
+                    media!!.attachToView(module, viewId)
                 } else {
                     // A session that isn't open plays nothing: GeckoView closed it
                     // after its content process died and the pool couldn't reopen
                     // it, or a restriction closed it since.
                     media?.release()
-                    session.mediaSessionDelegate =
-                        MediaDelegate(context, module, audioFocusMap[view] ?: false, viewId)
+                    session.mediaSessionDelegate = constructedMedia
                 }
                 GeckoLog.d(TAG, "Delegates attached successfully")
             } else if (retryCount < 3) {
                 // Retry after a short delay - module might not be initialized yet
                 GeckoLog.d(TAG, "GeckoViewModule not available, retrying")
                 mainHandler.postDelayed({
-                    if (view.isAttachedToWindow) {
+                    // The bind may have lost the session meanwhile: a second
+                    // view bound to the same key steals it, and this retry must
+                    // not overwrite the new owner's delegates with this view's
+                    // id — the mirror image of the teardown ownership guard in
+                    // onDropViewInstance. Window attachment is deliberately NOT
+                    // a condition: delegates are session-level, not window-level,
+                    // and aborting a not-yet-attached owner's chain here stranded
+                    // the session gateless without even reaching the give-up
+                    // floor — only genuine ownership loss should abandon.
+                    if (view.session === session &&
+                        GeckoSessionManager.getView(session) === view) {
                         attachDelegates(context, view, session, retryCount + 1)
                     }
                 }, 100)
             } else {
-                GeckoLog.w(TAG, "GeckoViewModule not available after retries, delegates not attached")
+                // Never leave null as the terminal state: a bound session with
+                // no navigation delegate is the engine-default load-everything
+                // posture, permanently — React Native does not re-invoke
+                // setSessionKey for an unchanged prop. The full detached floor
+                // is the fail-closed posture (host-driven loads still work;
+                // the gesture funnels are denied) until a later prop batch
+                // re-arms the real delegates through onAfterUpdateTransaction
+                // or a rebind through setSessionKey. The SHARED strip matters
+                // here beyond the navigation slice: when this give-up follows
+                // a steal, the session still carries the previous owner's
+                // armed prompt/permission/content delegates attributed to
+                // that view's id — leaving them in place would keep funneling
+                // the stolen session's interactive surface to the wrong view.
+                GeckoLog.w(TAG, "GeckoViewModule not available after retries, installing detached floor")
+                stripInteractiveDelegates(session, session.isOpen)
             }
         } catch (e: Exception) {
             GeckoLog.e(TAG, "Error attaching delegates", e)
+        }
+    }
+
+    /**
+     * Strip a session that is becoming viewless down to the detached floor:
+     * the scheme gate stays up with everything interactive removed. Shared by
+     * the drop path and the sessionKey-rebind path — a session left behind by
+     * a rebind is viewless exactly like a dropped one and must not keep armed
+     * delegates attributed to a view that no longer displays it. When
+     * [pooledAlive] is false the session is closing or closed and needs no
+     * gate at all. The media handling mirrors the drop rationale: a live
+     * pooled session keeps its MediaDelegate (without events) so audio focus
+     * still pauses playback; anything else is released.
+     */
+    private fun stripInteractiveDelegates(session: GeckoSession, pooledAlive: Boolean) {
+        session.navigationDelegate =
+            if (pooledAlive) DetachedNavigationDelegate else null
+        session.promptDelegate = null
+        session.permissionDelegate = null
+        session.progressDelegate = null
+        val media = session.mediaSessionDelegate
+        if (media is MediaDelegate && pooledAlive) {
+            media.detachFromView()
+            session.contentDelegate = DetachedContentDelegate
+        } else {
+            (media as? MediaDelegate)?.release()
+            session.mediaSessionDelegate = null
+            session.contentDelegate = null
         }
     }
 
@@ -212,6 +335,15 @@ class GeckoViewManagerImpl {
      * pooled.
      */
     fun onDropViewInstance(view: GeckoView) {
+        // Ownership must be captured before unregistering. A second view bound
+        // to the same sessionKey steals the session — and stripping delegates
+        // here anyway would silently disable the navigation scheme gate, the
+        // prompt funnel, and permission mediation on the SURVIVING view. Only
+        // the session's registered owner performs teardown; a session with no
+        // registered owner has no surviving view to protect.
+        val sessionAtDrop = view.session
+        val ownsSession = sessionAtDrop != null &&
+            GeckoSessionManager.getView(sessionAtDrop).let { it == null || it === view }
         GeckoSessionManager.unregisterView(view)
         val closeOnDrop = closeSessionOnDropMap.remove(view) == true
         // The key of the session to close with this view, if it's still pooled:
@@ -222,28 +354,15 @@ class GeckoViewManagerImpl {
             audioFocusMap.remove(view)
             pendingUris.remove(view)
             desktopModeMap.remove(view)
-            val session = view.session
-            if (session != null) {
+            val session = sessionAtDrop
+            if (session != null && ownsSession) {
                 if (closeOnDrop) closingKey = GeckoSessionManager.getSessionKey(session)
-                session.navigationDelegate = null
-                session.promptDelegate = null
-                session.permissionDelegate = null
-                session.progressDelegate = null
-                // A pooled session outlives this view and may keep playing.
-                // Its MediaDelegate stays, without events, to handle audio focus
-                // until the session closes or another view binds it; releasing it
-                // here left the page playing with nothing to pause it on a focus
-                // loss. A session GeckoView already closed plays nothing, nor
-                // does one that closes with this view.
-                val media = session.mediaSessionDelegate
-                if (media is MediaDelegate && session.isOpen && closingKey == null) {
-                    media.detachFromView()
-                    session.contentDelegate = DetachedContentDelegate
-                } else {
-                    (media as? MediaDelegate)?.release()
-                    session.mediaSessionDelegate = null
-                    session.contentDelegate = null
-                }
+                // A pooled session that outlives its view keeps RUNNING while
+                // invisible, and a null navigation delegate hands every scheme
+                // to the engine default — which loads. The detached gate keeps
+                // the scheme boundary up with everything interactive stripped.
+                // A session closing with this view needs no gate at all.
+                stripInteractiveDelegates(session, session.isOpen && closingKey == null)
             }
             view.releaseSession()
         } catch (e: Throwable) {
@@ -262,7 +381,11 @@ class GeckoViewManagerImpl {
     }
 
     private fun loadUriWithRetry(view: GeckoView, uri: String, retryCount: Int = 0) {
-        // Like setSessionKey: a source set while restricted is dropped until remount.
+        // Nothing loads while restricted. Unlike setSessionKey — which drops
+        // outright — a URI already queued for a not-yet-ready session survives
+        // the restriction and loads when the remounted view's session binds:
+        // the navigation gate re-validates it at load time, so deferring the
+        // user's intent is safe and dropping it would just lose navigation.
         if (!GeckoSessionManager.isPlaybackAllowed()) return
         val session = view.session
 

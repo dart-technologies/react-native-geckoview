@@ -7,7 +7,7 @@
     "ios": "react-native run-ios",
     "start": "react-native start",
     "test": "jest",
-    "test:coverage": "cd .. && example/node_modules/.bin/jest --config example/package.json --rootDir example --coverage",
+    "test:coverage": "jest --coverage",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "detox:build:android": "detox build --configuration android.emu.debug",
@@ -47,10 +47,9 @@
     "typescript": "~6.0.3"
   },
   "jest": {
-    "preset": "@react-native/jest-preset",
+    "preset": "<rootDir>/example/node_modules/@react-native/jest-preset",
     "roots": [
-      "<rootDir>",
-      "<rootDir>/.."
+      "<rootDir>/example"
     ],
     "moduleFileExtensions": [
       "ts",
@@ -61,45 +60,43 @@
       "node"
     ],
     "setupFiles": [
-      "<rootDir>/setup.ts"
+      "<rootDir>/example/setup.ts"
     ],
     "testPathIgnorePatterns": [
       "/node_modules/",
       "testUtils.ts",
-      "<rootDir>/e2e/"
+      "<rootDir>/example/e2e/"
     ],
     "transformIgnorePatterns": [
       "node_modules/(?!((jest-)?react-native|@react-native(-community)?|react-native-geckoview)/)"
     ],
     "moduleNameMapper": {
-      "^react-native$": "<rootDir>/node_modules/react-native",
-      "^react$": "<rootDir>/node_modules/react",
-      "^react/(.*)$": "<rootDir>/node_modules/react/$1",
-      "^react-test-renderer$": "<rootDir>/node_modules/react-test-renderer",
-      "^@babel/runtime/(.*)$": "<rootDir>/node_modules/@babel/runtime/$1",
-      "^react-native-geckoview$": "<rootDir>/../index.tsx",
-      "^react-native-geckoview/(.*)$": "<rootDir>/../$1"
+      "^react-native$": "<rootDir>/example/node_modules/react-native",
+      "^react$": "<rootDir>/example/node_modules/react",
+      "^react/(.*)$": "<rootDir>/example/node_modules/react/$1",
+      "^react-test-renderer$": "<rootDir>/example/node_modules/react-test-renderer",
+      "^@babel/runtime/(.*)$": "<rootDir>/example/node_modules/@babel/runtime/$1",
+      "^react-native-geckoview$": "<rootDir>/index.tsx",
+      "^react-native-geckoview/(.*)$": "<rootDir>/$1"
     },
     "collectCoverageFrom": [
-      "<rootDir>/../src/**/*.{js,jsx,ts,tsx}",
-      "<rootDir>/../index.tsx",
-      "!<rootDir>/../src/**/*.d.ts"
+      "<rootDir>/src/**/*.{js,jsx,ts,tsx}",
+      "<rootDir>/index.tsx",
+      "!<rootDir>/src/**/*.d.ts"
     ],
     "coveragePathIgnorePatterns": [
-      "<rootDir>/node_modules/(?!react-native-geckoview)",
-      "<rootDir>/../lib/",
-      "<rootDir>/../node_modules/",
-      "<rootDir>/../example/"
+      "/node_modules/",
+      "<rootDir>/lib/"
     ],
     "moduleDirectories": [
       "node_modules"
     ],
     "coverageThreshold": {
       "global": {
-        "branches": 0,
-        "functions": 0,
-        "lines": 0,
-        "statements": 0
+        "branches": 94,
+        "functions": 99,
+        "lines": 97,
+        "statements": 97
       }
     },
     "coverageReporters": [
@@ -108,7 +105,9 @@
       "lcov",
       "json-summary"
     ],
-    "coverageDirectory": "<rootDir>/coverage"
+    "coverageDirectory": "<rootDir>/example/coverage",
+    "rootDir": "..",
+    "coverageProvider": "v8"
   },
   "engines": {
     "node": "^22.13.0 || ^24.3.0 || >=26.0.0"

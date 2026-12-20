@@ -77,12 +77,15 @@ class MediaDelegateTest {
     }
 
     @Test
-    fun `onPlay handles multiple consecutive play calls with audio focus`() {
+    fun `a duplicate play for the same session does not re-request or churn focus`() {
+        // Focus is held for as long as anything plays: re-requesting for a
+        // media session already tracked would abandon and retake focus,
+        // interrupting other audio for nothing.
         mediaDelegate = MediaDelegate(context, module, true, testViewId)
         repeat(3) { mediaDelegate.onPlay(session, mediaSession) }
 
-        verify(exactly = 3) { audioManager.requestAudioFocus(any<AudioFocusRequest>()) }
-        verify(exactly = 2) { audioManager.abandonAudioFocusRequest(any<AudioFocusRequest>()) }
+        verify(exactly = 1) { audioManager.requestAudioFocus(any<AudioFocusRequest>()) }
+        verify(exactly = 0) { audioManager.abandonAudioFocusRequest(any<AudioFocusRequest>()) }
         verify(exactly = 3) { module.sendViewEvent(testViewId, "onMediaSessionAction", any()) }
     }
 
@@ -368,14 +371,19 @@ class MediaDelegateTest {
     }
 
     @Test
-    fun `a fresh focus request ends a duck under the old one`() {
+    fun `a duplicate play does not end a duck that is still in effect`() {
+        // The focus is never re-requested while anything plays, so no fresh
+        // request exists to outlive the duck: the media stays muted until the
+        // gain arrives — unmuting here would blast audio over whatever the
+        // user is ducking for.
         mediaDelegate = MediaDelegate(context, module, true, testViewId)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
 
         mediaDelegate.onPlay(session, mediaSession)
 
-        verify(exactly = 1) { mediaSession.muteAudio(false) }
+        verify(exactly = 0) { mediaSession.muteAudio(false) }
+        verify(exactly = 1) { audioManager.requestAudioFocus(any<AudioFocusRequest>()) }
     }
 
     @Test
@@ -595,6 +603,9 @@ class MediaDelegateTest {
 
     @Test
     fun `handle multiple different media sessions`() {
+        // Two media elements playing at once: focus is requested once and —
+        // the round-16 defect — must NOT be abandoned when only one of them
+        // stops, or the survivor plays on with no duck/loss handling.
         val mediaSession2: MediaSession = mockk(relaxed = true)
         mediaDelegate = MediaDelegate(context, module, true, testViewId)
 
@@ -602,8 +613,71 @@ class MediaDelegateTest {
         mediaDelegate.onPlay(session, mediaSession2)
         mediaDelegate.onStop(session, mediaSession2)
 
-        verify(exactly = 2) { audioManager.requestAudioFocus(any<AudioFocusRequest>()) }
+        verify(exactly = 1) { audioManager.requestAudioFocus(any<AudioFocusRequest>()) }
+        verify(exactly = 0) { audioManager.abandonAudioFocusRequest(any<AudioFocusRequest>()) }
         verify(exactly = 3) { module.sendViewEvent(testViewId, "onMediaSessionAction", any()) }
+
+        // A focus loss still reaches the survivor, and the focus is only
+        // given up when the last playing session stops.
+        mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+        verify(exactly = 1) { mediaSession.pause() }
+        verify(exactly = 0) { mediaSession2.pause() }
+        mediaDelegate.onStop(session, mediaSession)
+        verify(exactly = 1) { audioManager.abandonAudioFocusRequest(any<AudioFocusRequest>()) }
+    }
+
+    @Test
+    fun `media starting during a duck is muted with everything else`() {
+        // A duck covers playback, not a moment in time: a media element the
+        // page starts mid-duck must not blast over whatever the user is
+        // being ducked for.
+        val mediaSession2: MediaSession = mockk(relaxed = true)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        verify(exactly = 1) { mediaSession.muteAudio(true) }
+
+        mediaDelegate.onPlay(session, mediaSession2)
+
+        verify(exactly = 1) { mediaSession2.muteAudio(true) }
+        // The gain then unmutes both.
+        mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        verify(exactly = 1) { mediaSession.muteAudio(false) }
+        verify(exactly = 1) { mediaSession2.muteAudio(false) }
+    }
+
+    @Test
+    fun `media resuming during a duck is muted again`() {
+        // Pause-and-resume inside one duck window while other media keeps
+        // playing (the focus is never given up, so the duck persists): the
+        // unmute on pause is for the silence, not for the playback that
+        // follows.
+        val mediaSession2: MediaSession = mockk(relaxed = true)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession2)
+        mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        mediaDelegate.onPause(session, mediaSession)
+        verify(exactly = 1) { mediaSession.muteAudio(false) }
+
+        mediaDelegate.onPlay(session, mediaSession)
+
+        verify(exactly = 2) { mediaSession.muteAudio(true) }
+    }
+
+    @Test
+    fun `deactivating one of two active media sessions still replays activated`() {
+        val mediaSession2: MediaSession = mockk(relaxed = true)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onActivated(session, mediaSession2)
+        mediaDelegate.onDeactivated(session, mediaSession)
+
+        mediaDelegate.attachToView(module, testViewId)
+
+        verify { module.sendViewEvent(testViewId, "onMediaSessionAction", match<WritableMap> {
+            it.getString("action") == "activated"
+        }) }
     }
 
     @Test

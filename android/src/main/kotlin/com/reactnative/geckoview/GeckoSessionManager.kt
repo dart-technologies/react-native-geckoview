@@ -19,6 +19,15 @@ import org.mozilla.geckoview.GeckoSessionSettings
  * reverse. [GeckoRuntimeManager.shutdown] relies on that.
  */
 object GeckoSessionManager {
+    //
+    // Lock order, wherever these meet module prompt state: pendingPrompts /
+    // pendingPermissions monitor FIRST, then this object's monitor (the
+    // store paths recheck attribution inside their insert critical section).
+    // Nothing holding this monitor may acquire a prompt-map monitor — the
+    // closing settlement is notified strictly outside synchronized(this) —
+    // and session.close() must never move inside it: a close-time callback
+    // reaching a prompt map under that ordering deadlocks.
+
     private val sessions = java.util.concurrent.ConcurrentHashMap<String, GeckoSession>()
     private val openedSessionKeys = java.util.Collections.newSetFromMap(
         java.util.concurrent.ConcurrentHashMap<String, Boolean>()
@@ -100,23 +109,41 @@ object GeckoSessionManager {
      * The pooled session for [key] if a view has opened it, else null. Never
      * creates or opens a session, so it is safe on any thread; ref methods
      * treat null as "session unavailable".
+     *
+     * A session whose content process died is closed by GeckoView itself, so
+     * it must not be handed out either: ref methods on a closed GeckoSession
+     * throw or silently lose the navigation, and the designed recovery is the
+     * host remounting the view after onContentProcessGone. Reopening is a
+     * UI-thread operation and cannot happen here — this is safe on any thread.
      */
     fun getOpenSession(key: String): GeckoSession? =
-        if (openedSessionKeys.contains(key)) sessions[key] else null
+        if (openedSessionKeys.contains(key)) sessions[key]?.takeIf { it.isOpen } else null
 
     /**
      * UI thread only (GeckoSession.close asserts it). Registered modules drop
      * [key]'s snapshots first, whether or not a session was pooled for it.
      */
     fun releaseSession(key: String) {
-        notifySessionsClosing(listOf(key))
-        synchronized(this) {
+        // Remove the session from the index BEFORE notifying: attribution
+        // (getSessionKey) must fail for any prompt/eval/snapshot arriving
+        // after this point, and the store paths recheck attribution inside
+        // their insert critical section — so an insert either lands before
+        // the removal (and the closing settlement below collects it) or
+        // after it (and is denied unattributable). The reverse order left a
+        // window where an entry inserted after the settlement snapshot sat
+        // for the full timeout, answerable for a dead page.
+        val removed = synchronized(this) {
             openedSessionKeys.remove(key)
-            sessions.remove(key)?.let { session ->
-                views.remove(session)
-                releaseAudioFocus(session)
-                session.close()
-            }
+            sessions.remove(key)
+        }
+        notifySessionsClosing(listOf(key))
+        removed?.let { session ->
+            // views is internally synchronized per-op and close is confined to
+            // the UI thread — neither needs this object's monitor, and close
+            // must not run inside it (see the lock-order note above).
+            views.remove(session)
+            releaseAudioFocus(session)
+            session.close()
         }
     }
 
@@ -126,21 +153,32 @@ object GeckoSessionManager {
      * registered modules drop every session's snapshots first, the same way.
      */
     fun closeAllSessions() {
-        // Only the UI thread adds sessions, so none appears before the close.
-        notifySessionsClosing(sessions.keys.toList())
-        synchronized(this) {
-            sessions.values.forEach { session ->
-                try {
-                    releaseAudioFocus(session)
-                    session.close()
-                } catch (e: Throwable) {
-                    GeckoLog.w(TAG, "Failed to close session", e)
-                }
-            }
+        // Same ordering discipline as releaseSession: empty the index first
+        // so late-arriving attributions fail closed, then settle, then close.
+        val snapshot = synchronized(this) {
+            val keys = sessions.keys.toList()
+            val list = sessions.values.toList()
             sessions.clear()
             openedSessionKeys.clear()
-            views.clear()
+            keys to list
         }
+        notifySessionsClosing(snapshot.first)
+        // Same monitor discipline as releaseSession: per-op view removal and
+        // UI-thread-confined close need no additional locking, and close must
+        // stay outside this object's monitor.
+        snapshot.second.forEach { session ->
+            try {
+                views.remove(session)
+                releaseAudioFocus(session)
+                session.close()
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Failed to close session", e)
+            }
+        }
+        // Mass-close is terminal for every pooled session, so no view
+        // association may survive it — including any orphaned entry whose
+        // session left the index before its view was unregistered.
+        views.clear()
     }
 
     // Modules that keep per-session state (snapshots) to drop when a session
@@ -223,6 +261,16 @@ object GeckoSessionManager {
     /** A pooled session must not retain a dropped view or its Activity. */
     fun unregisterView(view: org.mozilla.geckoview.GeckoView) {
         synchronized(views) { views.entries.removeAll { it.value.get() == null || it.value.get() === view } }
+    }
+
+    /**
+     * Drop [session]'s ownership registration if [view] is its registered
+     * owner — the rebind path's mirror of unregisterView: a session left
+     * behind when its owner view rebinds to another key is viewless and must
+     * not stay owned by a view that no longer displays it.
+     */
+    fun unregisterViewIfOwner(session: GeckoSession, view: org.mozilla.geckoview.GeckoView) {
+        synchronized(views) { if (views[session]?.get() === view) views.remove(session) }
     }
 
     fun getView(session: GeckoSession): org.mozilla.geckoview.GeckoView? {

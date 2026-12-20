@@ -1,5 +1,6 @@
 package com.reactnative.geckoview
 
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.After
@@ -34,6 +35,9 @@ class GeckoViewPermissionDelegateTest {
         GeckoViewPermissionDelegate.autoGrantDrm = false
         GeckoViewPermissionDelegate.autoGrantAutoplay = false
         permissionDelegate = GeckoViewPermissionDelegate(module, testViewId)
+        // The store reports whether the request was attributable to a pooled
+        // session; the default in tests is the ordinary stored-path.
+        every { module.storePendingPermission(any(), any(), any()) } returns true
     }
 
     @After
@@ -66,7 +70,21 @@ class GeckoViewPermissionDelegateTest {
 
         assertNotNull(result)
         verify(exactly = 1) { module.sendViewEvent(testViewId, "onPermissionRequest", any()) }
-        verify(exactly = 1) { module.storePendingPermission(any(), any()) }
+        verify(exactly = 1) { module.storePendingPermission(any(), any(), any()) }
+    }
+
+    @Test
+    fun `onContentPermissionRequest emits no event when the request could not be attributed`() {
+        // Same contract as the prompt twin: an unattributable request is
+        // already denied inside the store, so no host event may invite an
+        // answer to it.
+        every { module.storePendingPermission(any(), any(), any()) } returns false
+        val perm = mockPermission(GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS)
+
+        val result = permissionDelegate.onContentPermissionRequest(session, perm)
+
+        assertNotNull(result)
+        verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
     }
 
     @Test
@@ -97,7 +115,7 @@ class GeckoViewPermissionDelegateTest {
 
         assertNotNull(result)
         verify { module.sendViewEvent(testViewId, "onPermissionRequest", any()) }
-        verify { module.storePendingPermission(any(), any()) }
+        verify { module.storePendingPermission(any(), any(), any()) }
     }
 
     @Test
@@ -141,7 +159,7 @@ class GeckoViewPermissionDelegateTest {
         assertNotNull(first)
         assertNotNull(second)
         verify(exactly = 2) { module.sendViewEvent(testViewId, "onPermissionRequest", any()) }
-        verify(exactly = 2) { module.storePendingPermission(any(), any()) }
+        verify(exactly = 2) { module.storePendingPermission(any(), any(), any()) }
     }
 
     // ========== explicit DRM/autoplay opt-in ==========
@@ -153,7 +171,7 @@ class GeckoViewPermissionDelegateTest {
             val perm = mockPermission(GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS)
             permissionDelegate.onContentPermissionRequest(session, perm)
             verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
-            verify(exactly = 0) { module.storePendingPermission(any(), any()) }
+            verify(exactly = 0) { module.storePendingPermission(any(), any(), any()) }
         } finally {
             GeckoViewPermissionDelegate.autoGrantDrm = false
         }
@@ -230,6 +248,87 @@ class GeckoViewPermissionDelegateTest {
             "autoplay_inaudible",
             permissionDelegate.getPermissionString(GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE),
         )
+    }
+
+    @Test
+    fun `getPermissionString maps xr`() {
+        assertEquals(
+            "xr",
+            permissionDelegate.getPermissionString(GeckoSession.PermissionDelegate.PERMISSION_XR),
+        )
+    }
+
+    @Test
+    fun `getPermissionString maps tracking`() {
+        assertEquals(
+            "tracking",
+            permissionDelegate.getPermissionString(GeckoSession.PermissionDelegate.PERMISSION_TRACKING),
+        )
+    }
+
+    @Test
+    fun `getPermissionString maps storage access`() {
+        assertEquals(
+            "storage_access",
+            permissionDelegate.getPermissionString(GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS),
+        )
+    }
+
+    @Test
+    fun `getPermissionString maps local device access`() {
+        assertEquals(
+            "local_device_access",
+            permissionDelegate.getPermissionString(GeckoSession.PermissionDelegate.PERMISSION_LOCAL_DEVICE_ACCESS),
+        )
+    }
+
+    @Test
+    fun `getPermissionString maps local network access`() {
+        assertEquals(
+            "local_network_access",
+            permissionDelegate.getPermissionString(GeckoSession.PermissionDelegate.PERMISSION_LOCAL_NETWORK_ACCESS),
+        )
+    }
+
+    @Test
+    fun `every mapped permission type reaches the host with its distinct permission string`() {
+        // End-to-end wiring check across ALL mapped types, not just a sample
+        // (Class G4 — asymmetric twins): the payload the host receives must
+        // carry each distinct string, never "unknown". Before the mappings
+        // this test fails — the delegate prompted, but with the generic string.
+        val cases = listOf(
+            GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION to "geolocation",
+            GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION to "notification",
+            GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE to "persistent_storage",
+            GeckoSession.PermissionDelegate.PERMISSION_XR to "xr",
+            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE to "autoplay_audible",
+            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE to "autoplay_inaudible",
+            GeckoSession.PermissionDelegate.PERMISSION_TRACKING to "tracking",
+            GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS to "storage_access",
+            GeckoSession.PermissionDelegate.PERMISSION_LOCAL_DEVICE_ACCESS to "local_device_access",
+            GeckoSession.PermissionDelegate.PERMISSION_LOCAL_NETWORK_ACCESS to "local_network_access",
+        )
+        // Autoplay/DRM types auto-grant only when the host opts in; force the
+        // secure defaults so the case never depends on test-class ordering.
+        GeckoViewPermissionDelegate.autoGrantDrm = false
+        GeckoViewPermissionDelegate.autoGrantAutoplay = false
+        val capturedParams = mutableListOf<com.facebook.react.bridge.WritableMap>()
+
+        for ((constant, _) in cases) {
+            val perm = mockPermission(constant)
+            assertNotNull(permissionDelegate.onContentPermissionRequest(session, perm))
+        }
+
+        verify(exactly = cases.size) {
+            module.sendViewEvent(testViewId, "onPermissionRequest", capture(capturedParams))
+        }
+        for ((index, entry) in cases.withIndex()) {
+            assertEquals(
+                "permission string mismatch for constant ${entry.first}",
+                entry.second,
+                capturedParams[index].getString("permission"),
+            )
+        }
     }
 
     @Test

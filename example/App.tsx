@@ -73,11 +73,15 @@ interface PageErrorNativeEvent { uri: string; errorCode: number; errorCategory: 
 interface MediaActionNativeEvent { action: 'play' | 'pause' | 'stop' | 'activated' | 'deactivated' | 'metadata'; title?: string; artist?: string; album?: string; }
 interface PromptNativeEvent { promptId: string; message: string; defaultValue?: string; }
 interface PopupNativeEvent { promptId: string; targetUri?: string; type: string; }
+interface PopupBlockedNativeEvent { targetUri?: string; }
 interface AuthNativeEvent { promptId: string; title?: string; message?: string; authOptions: unknown; type: string; }
 
 // ============================================================================
 // Theme Configuration
 // ============================================================================
+
+// Cap on the error-recovery budget — see errorRecoveryAttempts below.
+const ERROR_RECOVERY_BUDGET_CAP = 100;
 
 const lightTheme: Theme = {
     mode: 'light',
@@ -349,13 +353,37 @@ export default function App(): React.JSX.Element {
     // Navigation Handlers
     // ========================================================================
 
-    const loadUrlOrSearch = useCallback((input: string) => {
+    // Bound error-driven recovery: retrying the same failing URI forever
+    // loops reload → error → reload on any persistent failure (offline,
+    // TLS, blocked domain). One recovery attempt per URI, bounded in total:
+    // a hostile page can mint unlimited distinct failing URIs, each earning a
+    // retry and a permanent Set entry, so the budget is a capped FIFO. Any
+    // explicit user navigation (re-entry, reload, back, forward) clears it
+    // wholesale — per-key resets cannot consistently identify the target
+    // (search fallbacks and history destinations diverge from the failing
+    // key), and user action is a presence signal the error path cannot
+    // automate, so wholesale clearing cannot re-open the loop.
+    const errorRecoveryAttempts = useRef(new Set<string>());
+
+    const loadUrlOrSearch = useCallback((input: string, userInitiated = false) => {
         const trimmed = input.trim();
+        // A human deliberately submitting the bar — whatever it parses to,
+        // even a search fallback — is the presence signal that clears the
+        // recovery budget. Error-driven recovery passes userInitiated=false
+        // and must never reset it.
+        if (userInitiated) errorRecoveryAttempts.current.clear();
         try {
             const uri = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
             if (uri.hostname) {
                 setCurrentUri(uri);
                 geckoRef.current?.loadUrl(uri.toString());
+            } else {
+                // Opaque or hostless URIs (about:blank, file:///x, and —
+                // critically — javascript:) parse but cannot be loaded from
+                // the address bar. Surface that instead of swallowing the
+                // submission.
+                setError(`Cannot load "${trimmed}" from the address bar`);
+                return;
             }
         } catch {
             // Treat as search query
@@ -367,9 +395,28 @@ export default function App(): React.JSX.Element {
         setError(null);
     }, []);
 
-    const goBack = useCallback(() => geckoRef.current?.goBack(), []);
-    const goForward = useCallback(() => geckoRef.current?.goForward(), []);
-    const reload = useCallback(() => geckoRef.current?.reload(), []);
+    // Reload, back and forward are explicit user navigations too: like
+    // re-entering the address, they deliberately take control, so they clear
+    // the recovery budget. Resetting on load success instead is not
+    // loop-safe — an about:neterror commit can report success while
+    // currentUri still holds the failing page — and resetting per-key misses
+    // the history destination, whose key is the one that matters.
+    const resetRecoveryBudget = useCallback(() => {
+        errorRecoveryAttempts.current.clear();
+    }, []);
+
+    const goBack = useCallback(() => {
+        resetRecoveryBudget();
+        geckoRef.current?.goBack();
+    }, [resetRecoveryBudget]);
+    const goForward = useCallback(() => {
+        resetRecoveryBudget();
+        geckoRef.current?.goForward();
+    }, [resetRecoveryBudget]);
+    const reload = useCallback(() => {
+        resetRecoveryBudget();
+        geckoRef.current?.reload();
+    }, [resetRecoveryBudget]);
 
     const toggleTheme = useCallback(() => {
         const newMode = themeMode === 'light' ? 'dark' : 'light';
@@ -383,9 +430,11 @@ export default function App(): React.JSX.Element {
         geckoRef.current?.setUserAgent(
             'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
         );
-        // Optional: Load a DRM demo
+        // Optional: Load a DRM demo. An explicit user navigation, so it
+        // clears the recovery budget like the others.
+        resetRecoveryBudget();
         geckoRef.current?.loadUrl('https://bitmovin.com/demos/drm');
-    }, []);
+    }, [resetRecoveryBudget]);
 
     const setMobileMode = useCallback(() => {
         setUserAgentMode('mobile');
@@ -437,8 +486,30 @@ export default function App(): React.JSX.Element {
         const { errorMessage, errorCategory, uri } = e.nativeEvent;
         console.error('❌ Navigation error:', errorCategory, errorMessage);
 
-        // Try to recover by treating as search
-        if (uri) {
+        // The budget key must be the normalized form the user-initiated reset
+        // deletes (new URL(...).toString()): the raw native uri and the
+        // normalized re-entry string diverge on trailing slashes, casing and
+        // default ports, and a divergent key makes deliberate retries hit an
+        // already-spent budget. Retrying is gated to http(s): anything else
+        // (about:neterror, file:, unparsable) has no meaningful reload, and
+        // loadUrlOrSearch's catch-all would turn the failure into a Google
+        // search for the failed URI — leaking it off-device.
+        let key: string | null = null;
+        if (uri && /^https?:\/\//i.test(uri)) {
+            try {
+                key = new URL(uri).toString();
+            } catch {
+                key = null;
+            }
+        }
+
+        if (key && !errorRecoveryAttempts.current.has(key)) {
+            if (errorRecoveryAttempts.current.size >= ERROR_RECOVERY_BUDGET_CAP) {
+                // Sets iterate in insertion order: evict the oldest key.
+                const oldest = errorRecoveryAttempts.current.values().next().value;
+                if (oldest !== undefined) errorRecoveryAttempts.current.delete(oldest);
+            }
+            errorRecoveryAttempts.current.add(key);
             loadUrlOrSearch(uri);
         } else {
             setError(`${errorCategory}: ${errorMessage}`);
@@ -507,6 +578,22 @@ export default function App(): React.JSX.Element {
         );
     }, []);
 
+    // target=_blank and bare window.open navigations arrive here, already
+    // denied: unlike onGeckoPopup they carry no promptId and cannot be
+    // answered. Offering "open here" is the meaningful host choice.
+    const handlePopupBlocked = useCallback((e: { nativeEvent: PopupBlockedNativeEvent }) => {
+        const { targetUri } = e.nativeEvent;
+        if (!targetUri) return;
+        Alert.alert(
+            'Popup Blocked',
+            `A new window was blocked:\n${targetUri}`,
+            [
+                { text: 'Dismiss', style: 'cancel' as const },
+                { text: 'Open Here', onPress: () => loadUrlOrSearch(targetUri, true) }
+            ]
+        );
+    }, [loadUrlOrSearch]);
+
     const handleAuth = useCallback((e: { nativeEvent: AuthNativeEvent }) => {
         const { promptId, message } = e.nativeEvent;
         setAuthData({ promptId, message: message || 'Authentication required' });
@@ -572,7 +659,7 @@ export default function App(): React.JSX.Element {
                             style={[styles.urlInput, { color: theme.colors.onSurface }]}
                             value={inputUrl}
                             onChangeText={setInputUrl}
-                            onSubmitEditing={() => loadUrlOrSearch(inputUrl)}
+                            onSubmitEditing={() => loadUrlOrSearch(inputUrl, true)}
                             onFocus={() => setIsInputFocused(true)}
                             onBlur={() => setIsInputFocused(false)}
                             placeholder="Enter URL or search"
@@ -653,6 +740,7 @@ export default function App(): React.JSX.Element {
                 onGeckoConfirm={handleConfirm}
                 onGeckoPrompt={handlePrompt}
                 onGeckoPopup={handlePopup}
+                onGeckoPopupBlocked={handlePopupBlocked}
                 onGeckoAuth={handleAuth}
             />
 

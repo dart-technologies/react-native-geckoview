@@ -13,6 +13,7 @@ import type {
     PageStartPayload,
     PageStopPayload,
     PermissionRequestPayload,
+    PopupBlockedPayload,
     PopupPromptPayload,
     ProgressChangePayload,
     SecurityChangePayload,
@@ -35,6 +36,7 @@ export type {
     PageStartPayload,
     PageStopPayload,
     PermissionRequestPayload,
+    PopupBlockedPayload,
     PopupPromptPayload,
     ProgressChangePayload,
     SecurityChangePayload,
@@ -86,6 +88,17 @@ export interface GeckoSecurityOptions {
      * panels or lower on memory-constrained devices.
      */
     maxSnapshotPixels?: number;
+    /**
+     * Honor the legacy `__FOCUS_EXIT__:<direction>` document.title prefix as a
+     * focus-exit signal. Defaults to false.
+     *
+     * **Security:** the title is fully controlled by the page — enabling this
+     * lets any web content forge the trusted spatial-navigation signal and
+     * steer host focus at will. Enable only if you are pinned to a
+     * spatial-navigation extension older than 3.x; 3.x and later signal over
+     * the trusted native-messaging channel and are unaffected.
+     */
+    allowLegacyTitleFocusExit?: boolean;
 }
 
 /** Props accepted by the {@link GeckoView} component. */
@@ -97,6 +110,10 @@ export interface GeckoViewProps extends ViewProps {
      * a `sessionKey` reuse the same underlying session (history, cookies), which
      * stays open after they unmount, until `closeSession()`. Without one, the
      * view gets a session of its own, closed when the view unmounts.
+     *
+     * Read once at mount: changing the prop afterwards is ignored (a dev-mode
+     * warning is logged). To rebind a view to another session, remount it —
+     * e.g. by changing its React `key`.
      */
     sessionKey?: string;
     /** When true, requests system audio focus while media plays. */
@@ -122,8 +139,15 @@ export interface GeckoViewProps extends ViewProps {
     /** Fired when a page calls `window.prompt()`. Resolve via `resolvePrompt`. */
     onGeckoPrompt?: GeckoEventHandler<TextPromptPayload>;
 
-    /** Fired when a page attempts to open a popup window. */
+    /** Fired when a page attempts to open a popup window. Resolve via `resolvePrompt`. */
     onGeckoPopup?: GeckoEventHandler<PopupPromptPayload>;
+    /**
+     * Fired when a popup-style navigation (`target=_blank`, `window.open`
+     * without popup features) is denied. Informational only — carries no
+     * `promptId` and cannot be answered via `resolvePrompt`; `targetUri` is
+     * included so the host may offer to open it in the current view.
+     */
+    onGeckoPopupBlocked?: GeckoEventHandler<PopupBlockedPayload>;
     /** Fired on `beforeunload` navigation confirmation. */
     onGeckoBeforeUnload?: GeckoEventHandler<BeforeUnloadPromptPayload>;
     /** Fired on HTTP basic/digest auth challenges. */
@@ -171,7 +195,17 @@ export interface GeckoViewProps extends ViewProps {
     onContentProcessGone?: GeckoEventHandler<ContentProcessGonePayload>;
 }
 
-/** Result returned from `evaluateJavaScript`. A JSON-parsed value or a string. */
+/**
+ * Result returned from `evaluateJavaScript`.
+ *
+ * **Wire contract:** always a string — the bridge `JSON.stringify`s the
+ * evaluated value and the library passes that encoding through verbatim.
+ * Numbers, objects and booleans arrive JSON-encoded (`"2"`, `"{\"a\":1}"`),
+ * strings arrive double-encoded (`"\"hello\""`), and `undefined` arrives as
+ * the literal `"undefined"`. Callers that want the value must `JSON.parse`
+ * the result themselves; the library never parses it, so a page-influenced
+ * payload is never interpreted inside the bridge contract.
+ */
 export type EvaluateJavaScriptResult = unknown;
 
 /** Imperative methods exposed via `ref` on a `GeckoView`. */

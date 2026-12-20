@@ -1,3 +1,32 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!--
+      Package visibility for the external-launch resolutions the navigation
+      delegate performs. On API 30+ queryIntentActivities returns empty without
+      these, which silently disabled every Play Store / maps / intent prompt.
+      The library never queries specific package names (the intent rebuild
+      strips package pinning), so intent-filter queries cover the need.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="market" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <!-- intent:// URIs can rebuild to plain http VIEW intents; without
+             this entry they resolve to zero handlers on API 30+ and the
+             launch prompt silently never appears. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" />
+        </intent>
+    </queries>
+
 </manifest>
