@@ -155,6 +155,90 @@ describe('App', () => {
         });
     });
 
+    describe('Error Recovery Budget', () => {
+        const fireError = async (geckoView: any, uri: string) => {
+            await fireEvent(geckoView, 'onPageError', {
+                nativeEvent: { uri, errorCode: -2, errorCategory: 'Network', errorMessage: 'boom' }
+            });
+        };
+
+        it('retries a failing https URI once, then surfaces the error', async () => {
+            const { getByTestId, queryByText } = await render(<App />);
+            const geckoView = getByTestId('geckoview');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireError(geckoView, 'https://flaky.example/');
+            // First failure: one automatic recovery attempt reloads the URI.
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+
+            await fireError(geckoView, 'https://flaky.example/');
+            // Second failure: the budget is spent — no further reload, error surfaces.
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+        });
+
+        it('does not retry non-http(s) error URIs at all', async () => {
+            const { getByTestId } = await render(<App />);
+            const geckoView = getByTestId('geckoview');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireError(geckoView, 'about:neterror?e=netReset');
+            await fireError(geckoView, 'file:///etc/passwd');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+        });
+
+        it('an explicit user re-entry resets the spent budget despite normalization', async () => {
+            const { getByTestId, getByPlaceholderText } = await render(<App />);
+            const geckoView = getByTestId('geckoview');
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            // Native reports the failing URI in NON-normalized form — no
+            // trailing slash. Pre-fix, the raw key and the normalized re-entry
+            // key diverged and the reset silently missed.
+            await fireError(geckoView, 'https://flaky.example');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+            await fireError(geckoView, 'https://flaky.example');
+            // Budget spent.
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+
+            // The user deliberately re-enters the address — without the scheme,
+            // so normalization must line up for the reset to land.
+            await fireEvent.changeText(input, 'flaky.example');
+            await fireEvent(input, 'submitEditing');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            // A fresh failure after the explicit re-entry gets a recovery attempt
+            // (loadUrlOrSearch normalizes before loading).
+            await fireError(geckoView, 'https://flaky.example');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
+        });
+
+        it('the reload button resets the current URI budget', async () => {
+            const { getByTestId, getByText } = await render(<App />);
+            const geckoView = getByTestId('geckoview');
+
+            // Navigate somewhere, then spend its budget.
+            await fireEvent(geckoView, 'onGeckoLocationChange', {
+                nativeEvent: { url: 'https://flaky.example/' }
+            });
+            mockGeckoViewRef.loadUrl.mockClear();
+            await fireError(geckoView, 'https://flaky.example/');
+            await fireError(geckoView, 'https://flaky.example/');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+
+            // The user reloads explicitly — an intentional retry.
+            const reloadButton = getByText('↻');
+            await fireEvent.press(reloadButton);
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            // The next failure gets a recovery attempt again.
+            await fireError(geckoView, 'https://flaky.example/');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
+        });
+    });
+
     describe('Navigation Controls', () => {
         it('calls goBack when back button pressed', async () => {
             const { getByText } = await render(<App />);

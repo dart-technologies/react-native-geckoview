@@ -960,4 +960,66 @@ class GeckoViewManagerImplTest {
         // No delegate could be attached because no module resolved.
         verify(exactly = 0) { session.navigationDelegate = any() }
     }
+
+    @Test
+    fun `a delegate-attach retry does not overwrite a stolen session's delegates`() {
+        // The retry is queued in a module-null window; before it fires, a
+        // second view binds the same key and steals the session. Re-attaching
+        // here would overwrite the survivor's delegates with this view's id —
+        // the mirror image of the teardown ownership guard.
+        mockkObject(GeckoViewPackage.Companion)
+        val reactAppContext = mockk<com.facebook.react.bridge.ReactApplicationContext>(relaxed = true)
+        every { reactAppContext.getNativeModule(GeckoViewModule::class.java) } returns null
+        every { context.getNativeModule(GeckoViewModule::class.java) } returns null
+        every { context.reactApplicationContext } returns reactAppContext
+        every { GeckoViewPackage.getModuleInstance() } returns null
+        var held: GeckoSession? = null
+        every { geckoView.session } answers { held }
+        every { geckoView.setSession(any()) } answers { held = firstArg() }
+        every { geckoView.isAttachedToWindow } returns true
+        val settings = mockk<GeckoSessionSettings>(relaxed = true)
+        every { session.settings } returns settings
+
+        manager.setSessionKey(geckoView, "stolen-during-retry")
+
+        // The steal: ownership moves to the survivor and the module appears.
+        val survivor: GeckoView = mockk(relaxed = true)
+        every { GeckoSessionManager.getView(session) } returns survivor
+        every { context.getNativeModule(GeckoViewModule::class.java) } returns module
+
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(500))
+
+        verify(exactly = 0) { session.navigationDelegate = any() }
+        verify(exactly = 0) { session.promptDelegate = any() }
+    }
+
+    @Test
+    fun `a delegate-attach retry fires when the binding still owns the session`() {
+        // Positive control: same module-null window, no steal — once the
+        // module resolves, the retry must attach normally.
+        mockkObject(GeckoViewPackage.Companion)
+        val reactAppContext = mockk<com.facebook.react.bridge.ReactApplicationContext>(relaxed = true)
+        every { reactAppContext.getNativeModule(GeckoViewModule::class.java) } returns null
+        every { context.getNativeModule(GeckoViewModule::class.java) } returns null
+        every { context.reactApplicationContext } returns reactAppContext
+        every { GeckoViewPackage.getModuleInstance() } returns null
+        var held: GeckoSession? = null
+        every { geckoView.session } answers { held }
+        every { geckoView.setSession(any()) } answers { held = firstArg() }
+        every { geckoView.isAttachedToWindow } returns true
+        val settings = mockk<GeckoSessionSettings>(relaxed = true)
+        every { session.settings } returns settings
+
+        manager.setSessionKey(geckoView, "owned-during-retry")
+
+        // No steal: the binding still owns the session, the module appears.
+        every { GeckoSessionManager.getView(session) } returns geckoView
+        every { context.getNativeModule(GeckoViewModule::class.java) } returns module
+
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(500))
+
+        verify { session.navigationDelegate = any() }
+    }
 }

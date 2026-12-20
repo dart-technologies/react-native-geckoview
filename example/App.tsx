@@ -376,9 +376,27 @@ export default function App(): React.JSX.Element {
         setError(null);
     }, []);
 
-    const goBack = useCallback(() => geckoRef.current?.goBack(), []);
-    const goForward = useCallback(() => geckoRef.current?.goForward(), []);
-    const reload = useCallback(() => geckoRef.current?.reload(), []);
+    // Reload, back and forward are explicit user navigations too: like
+    // re-entering the address, they deliberately retry the page, so they
+    // reset its recovery budget. Resetting on load success instead is not
+    // loop-safe — an about:neterror commit can report success while
+    // currentUri still holds the failing page.
+    const resetRecoveryBudget = useCallback(() => {
+        if (currentUri) errorRecoveryAttempts.current.delete(currentUri.toString());
+    }, [currentUri]);
+
+    const goBack = useCallback(() => {
+        resetRecoveryBudget();
+        geckoRef.current?.goBack();
+    }, [resetRecoveryBudget]);
+    const goForward = useCallback(() => {
+        resetRecoveryBudget();
+        geckoRef.current?.goForward();
+    }, [resetRecoveryBudget]);
+    const reload = useCallback(() => {
+        resetRecoveryBudget();
+        geckoRef.current?.reload();
+    }, [resetRecoveryBudget]);
 
     const toggleTheme = useCallback(() => {
         const newMode = themeMode === 'light' ? 'dark' : 'light';
@@ -446,8 +464,25 @@ export default function App(): React.JSX.Element {
         const { errorMessage, errorCategory, uri } = e.nativeEvent;
         console.error('❌ Navigation error:', errorCategory, errorMessage);
 
-        if (uri && !errorRecoveryAttempts.current.has(uri)) {
-            errorRecoveryAttempts.current.add(uri);
+        // The budget key must be the normalized form the user-initiated reset
+        // deletes (new URL(...).toString()): the raw native uri and the
+        // normalized re-entry string diverge on trailing slashes, casing and
+        // default ports, and a divergent key makes deliberate retries hit an
+        // already-spent budget. Retrying is gated to http(s): anything else
+        // (about:neterror, file:, unparsable) has no meaningful reload, and
+        // loadUrlOrSearch's catch-all would turn the failure into a Google
+        // search for the failed URI — leaking it off-device.
+        let key: string | null = null;
+        if (uri && /^https?:\/\//i.test(uri)) {
+            try {
+                key = new URL(uri).toString();
+            } catch {
+                key = null;
+            }
+        }
+
+        if (key && !errorRecoveryAttempts.current.has(key)) {
+            errorRecoveryAttempts.current.add(key);
             loadUrlOrSearch(uri);
         } else {
             setError(`${errorCategory}: ${errorMessage}`);

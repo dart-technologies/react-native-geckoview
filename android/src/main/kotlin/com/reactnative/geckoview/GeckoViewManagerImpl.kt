@@ -191,7 +191,13 @@ class GeckoViewManagerImpl {
                 // Retry after a short delay - module might not be initialized yet
                 GeckoLog.d(TAG, "GeckoViewModule not available, retrying")
                 mainHandler.postDelayed({
-                    if (view.isAttachedToWindow) {
+                    // The bind may have lost the session meanwhile: a second
+                    // view bound to the same key steals it, and this retry must
+                    // not overwrite the new owner's delegates with this view's
+                    // id — the mirror image of the teardown ownership guard in
+                    // onDropViewInstance.
+                    if (view.isAttachedToWindow && view.session === session &&
+                        GeckoSessionManager.getView(session) === view) {
                         attachDelegates(context, view, session, retryCount + 1)
                     }
                 }, 100)
