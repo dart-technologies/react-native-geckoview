@@ -137,10 +137,11 @@ Honesty about what is *not* closed, with rationale:
    requests deny by default rather than reaching host JS. Closing this is a
    feature addition, not a security gap (fail-closed today), tracked as
    follow-up work.
-3. **Multi-view focus attribution**: `focusExit`/`simulateClick` target the
-   focused/attached/first view rather than the sender session's view. The
-   events reach the trusted host either way; single-view hosts (the primary
-   deployment) are unaffected.
+3. **Session-agnostic input injection**: `focusExit`/`simulateClick` from a
+   sender attributable to a session target that session's view or nothing —
+   never another session's view. Background-script senders, which carry no
+   session, fall back to the focused/attached/first view heuristic; the host
+   owns all views, so nothing crosses a trust boundary there either.
 4. **`captureFullPage`**, `ContentPermission.notifyShown` and other post-160
    engine capabilities are not yet surfaced — capability gaps, not
    vulnerabilities.

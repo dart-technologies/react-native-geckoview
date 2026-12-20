@@ -423,6 +423,53 @@ class WebExtensionTest {
         verify { attached.post(any()) }
     }
 
+    @Test
+    fun `simulateClick attributed to a session targets that session's view over the focused one`() {
+        // The sender's content script lives in one specific document; its input
+        // must land in that document's view even when another view has focus.
+        mockkObject(GeckoSessionManager)
+        val senderSession: GeckoSession = mockk(relaxed = true)
+        val senderView: GeckoView = mockk(relaxed = true)
+        val focusedOther: GeckoView = mockk(relaxed = true)
+        every { focusedOther.hasFocus() } returns true
+        every { GeckoSessionManager.getOpenSession("sender-key") } returns senderSession
+        every { GeckoSessionManager.getView(senderSession) } returns senderView
+        every { GeckoSessionManager.getAllViews() } returns listOf(focusedOther, senderView)
+
+        val controller = WebExtensionController(runtime)
+        controller.handleMessageForTest(
+            SPATIAL_NAV_EXTENSION_ID,
+            JSONObject().apply { put("type", "simulateClick"); put("x", 5.0); put("y", 6.0) },
+            "sender-key",
+        )
+
+        verify { senderView.post(any()) }
+        verify(exactly = 0) { focusedOther.post(any()) }
+    }
+
+    @Test
+    fun `simulateClick attributed to a session with no view dispatches nowhere`() {
+        // Strict attribution: falling back to another session's view would be
+        // cross-session input injection. No fallback for attributed senders.
+        mockkObject(GeckoSessionManager)
+        val senderSession: GeckoSession = mockk(relaxed = true)
+        val otherView: GeckoView = mockk(relaxed = true)
+        every { otherView.hasFocus() } returns true
+        every { GeckoSessionManager.getOpenSession("sender-key") } returns senderSession
+        every { GeckoSessionManager.getView(senderSession) } returns null
+        every { GeckoSessionManager.getAllViews() } returns listOf(otherView)
+
+        val controller = WebExtensionController(runtime)
+        controller.handleMessageForTest(
+            SPATIAL_NAV_EXTENSION_ID,
+            JSONObject().apply { put("type", "simulateClick"); put("x", 5.0); put("y", 6.0) },
+            "sender-key",
+        )
+
+        verify(exactly = 0) { otherView.post(any()) }
+        verify(exactly = 0) { GeckoSessionManager.getAllViews() }
+    }
+
     // ========== focusExit (incoming message dispatch) ==========
 
     @Test
@@ -444,6 +491,33 @@ class WebExtensionTest {
         controller.handleMessageForTest(SPATIAL_NAV_EXTENSION_ID, message)
 
         verify(exactly = 1) { module.sendViewEvent(77, "onFocusExit", any()) }
+    }
+
+    @Test
+    fun `focusExit attributed to a session targets that session's view over the focused one`() {
+        mockkObject(GeckoSessionManager)
+        mockkObject(GeckoViewPackage.Companion)
+        val module: GeckoViewModule = mockk(relaxed = true)
+        val senderSession: GeckoSession = mockk(relaxed = true)
+        val senderView: GeckoView = mockk(relaxed = true)
+        val focusedOther: GeckoView = mockk(relaxed = true)
+        every { senderView.id } returns 88
+        every { focusedOther.id } returns 99
+        every { focusedOther.hasFocus() } returns true
+        every { GeckoViewPackage.getModuleInstance() } returns module
+        every { GeckoSessionManager.getOpenSession("sender-key") } returns senderSession
+        every { GeckoSessionManager.getView(senderSession) } returns senderView
+        every { GeckoSessionManager.getAllViews() } returns listOf(focusedOther, senderView)
+
+        val controller = WebExtensionController(runtime)
+        controller.handleMessageForTest(
+            SPATIAL_NAV_EXTENSION_ID,
+            JSONObject().apply { put("type", "focusExit"); put("direction", "LEFT") },
+            "sender-key",
+        )
+
+        verify(exactly = 1) { module.sendViewEvent(88, "onFocusExit", any()) }
+        verify(exactly = 0) { module.sendViewEvent(99, "onFocusExit", any()) }
     }
 
     @Test
