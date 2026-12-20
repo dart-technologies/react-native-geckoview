@@ -224,27 +224,38 @@ class GeckoViewManagerImpl {
             if (module != null) {
                 val viewId = view.id
                 GeckoLog.d(TAG, "Attaching delegates to session")
-                session.navigationDelegate = GeckoViewNavigationDelegate(context, module, viewId)
-                session.promptDelegate = GeckoViewPromptDelegate(module, viewId)
-                session.permissionDelegate = GeckoViewPermissionDelegate(module, viewId)
-                session.progressDelegate = GeckoViewProgressDelegate(module, viewId)
-                session.contentDelegate = GeckoViewContentDelegate(module, viewId)
-
+                // Construct everything before assigning anything: a constructor
+                // that throws — the media path's audio-service lookup is the
+                // realistic one — must not strand the session half-armed. The
+                // re-arm recovery reads only the navigation delegate, so a
+                // partially attached session would read as healthy forever.
+                val navigation = GeckoViewNavigationDelegate(context, module, viewId)
+                val prompt = GeckoViewPromptDelegate(module, viewId)
+                val permission = GeckoViewPermissionDelegate(module, viewId)
+                val progress = GeckoViewProgressDelegate(module, viewId)
+                val content = GeckoViewContentDelegate(module, viewId)
                 // A dropped view leaves its MediaDelegate handling the pooled
                 // session's audio focus (see onDropViewInstance). Point it at
                 // this view rather than replace it: a fresh delegate would have
                 // to request focus again, interrupting other audio. This view's
                 // handleAudioFocus reaches it in onAfterUpdateTransaction.
                 val media = session.mediaSessionDelegate as? MediaDelegate
-                if (media != null && session.isOpen) {
-                    media.attachToView(module, viewId)
+                val reuseMedia = media != null && session.isOpen
+                val constructedMedia = if (reuseMedia) null else
+                    MediaDelegate(context, module, audioFocusMap[view] ?: false, viewId)
+                session.navigationDelegate = navigation
+                session.promptDelegate = prompt
+                session.permissionDelegate = permission
+                session.progressDelegate = progress
+                session.contentDelegate = content
+                if (reuseMedia) {
+                    media!!.attachToView(module, viewId)
                 } else {
                     // A session that isn't open plays nothing: GeckoView closed it
                     // after its content process died and the pool couldn't reopen
                     // it, or a restriction closed it since.
                     media?.release()
-                    session.mediaSessionDelegate =
-                        MediaDelegate(context, module, audioFocusMap[view] ?: false, viewId)
+                    session.mediaSessionDelegate = constructedMedia
                 }
                 GeckoLog.d(TAG, "Delegates attached successfully")
             } else if (retryCount < 3) {
