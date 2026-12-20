@@ -77,6 +77,12 @@ jobs:
         working-directory: example/android
         run: ./gradlew :react-native-geckoview:testDebugUnitTest :react-native-geckoview:testReleaseUnitTest --stacktrace
 
+      # The ratchet is a floor, not the goal: it fails the build on coverage
+      # regressions while the measured baseline (docs/TESTING.md) only moves up.
+      - name: Verify Kotlin coverage ratchet
+        working-directory: example/android
+        run: ./gradlew :react-native-geckoview:jacocoTestReport :react-native-geckoview:jacocoTestCoverageVerification --stacktrace
+
       - name: Upload Kotlin test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -85,6 +91,7 @@ jobs:
           path: |
             example/android/**/build/reports/tests/
             example/android/**/build/test-results/
+            example/android/**/build/reports/jacoco/
           if-no-files-found: ignore
 
   android-build:

@@ -44,10 +44,9 @@ buildscript {
 apply plugin: 'com.android.library'
 apply plugin: 'maven-publish'
 apply plugin: 'kotlin-android'
-// Report-only code coverage. Applying the `jacoco` plugin makes AGP's
-// `test<Variant>UnitTest` tasks emit a `.exec` file; the `jacocoTestReport`
-// task below turns that into HTML/XML. Intentionally NO coverage *verification*
-// rule — this is measurement only and never fails the build or CI.
+// JaCoCo coverage: `test<Variant>UnitTest` emits a `.exec` file, the
+// `jacocoTestReport` task turns that into HTML/XML, and
+// `jacocoTestCoverageVerification` fails the build below the ratchet.
 apply plugin: 'jacoco'
 
 // Codegen always runs — New Architecture is the only supported mode.
@@ -207,9 +206,7 @@ afterEvaluate { project ->
 // ---------------------------------------------------------------------------
 // Report-only JaCoCo coverage for the debug unit-test variant.
 //
-// Measurement only: there is deliberately no `jacocoTestCoverageVerification`
-// task and no `violationRules` — coverage is never gated and CI never fails on
-// a coverage threshold. Run with:
+// Run with:
 //
 //   ./gradlew :react-native-geckoview:jacocoTestReport
 //
@@ -228,6 +225,48 @@ tasks.register('jacocoTestReport', JacocoReport) {
 
     // Exclude generated/framework noise so the percentage reflects hand-written
     // Kotlin only: codegen view-manager glue, BuildConfig, and R classes.
+    def excludes = [
+        '**/R.class',
+        '**/R$*.class',
+        '**/BuildConfig.*',
+        '**/*Manifest*.*',
+        '**/com/facebook/react/viewmanagers/**',
+    ]
+
+    def kotlinDebugClasses = fileTree(dir: "$buildDir/tmp/kotlin-classes/debug", excludes: excludes)
+    def javacDebugClasses = fileTree(dir: "$buildDir/intermediates/javac/debug", excludes: excludes)
+    classDirectories.setFrom(files([kotlinDebugClasses, javacDebugClasses]))
+
+    sourceDirectories.setFrom(files(['src/main/kotlin', 'src/newarch/kotlin']))
+    executionData.setFrom(fileTree(dir: buildDir, includes: ['jacoco/testDebugUnitTest.exec']))
+}
+
+// ---------------------------------------------------------------------------
+// Coverage ratchet. The documented baseline (docs/TESTING.md) is 87% line /
+// 80% branch; the ratchet starts 7-10 points lower so it catches regressions
+// without false-failing on measurement drift, and only moves up. Raise it
+// deliberately, in the same commit that raises the measured baseline.
+// ---------------------------------------------------------------------------
+tasks.register('jacocoTestCoverageVerification', JacocoCoverageVerification) {
+    dependsOn 'testDebugUnitTest'
+    group = 'verification'
+    description = 'Fails the build when debug unit-test coverage regresses below the ratchet.'
+
+    violationRules {
+        rule {
+            limit {
+                counter = 'LINE'
+                value = 'COVEREDRATIO'
+                minimum = 0.80
+            }
+            limit {
+                counter = 'BRANCH'
+                value = 'COVEREDRATIO'
+                minimum = 0.70
+            }
+        }
+    }
+
     def excludes = [
         '**/R.class',
         '**/R$*.class',
