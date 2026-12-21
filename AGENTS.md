@@ -98,13 +98,25 @@ you override them, preserve the promise-returning contract or
 
 | Platform | Tests | Est. Coverage |
 |----------|-------|---------------|
-| JavaScript | 253 | ~85% |
-| Kotlin | 425 per variant (2 skipped) | ~80% |
-| E2E | 13 | Integration |
+| JavaScript | 285 | ~85% |
+| Kotlin | 425+ per variant (2 skipped) | ~80% |
+| E2E | 27 across 10 suites | Integration |
 
 Kotlin suite runs under both `testDebugUnitTest` and `testReleaseUnitTest`;
 the release-variant assertion pass is where the runtime-config regression
 guards live (sandbox flags, signature verification, autoplay default).
+
+E2E notes: suites run serially (`maxWorkers: 1`) against an attached
+emulator via `yarn detox test --configuration android.att.release` from
+`example/`. Navigation assertions use a hermetic origin — a jest
+globalSetup-managed child process serving two pages on `10.0.2.2:8799`
+(cleartext permitted by the example's network security config) — because
+external origins fast-fail intermittently under espresso on
+software-rendered emulators, and the app's error recovery then rewrites
+the address bar mid-assertion. Emulator lifecycle: software rendering
+(`-gpu swiftshader_indirect`), one at a time; long runs decay the
+emulator's virtual network stack, so a cold boot before a full sweep is
+the reliable procedure.
 
 ## Documentation
 
