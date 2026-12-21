@@ -12,18 +12,14 @@ import {
     TextInput,
     TouchableOpacity,
     Pressable,
-    Alert,
     Modal,
-    NativeSyntheticEvent,
-    TextInputSubmitEditingEventData,
-    ViewStyle,
-    TextStyle,
     StatusBar,
-    Animated,
-    Dimensions,
     Platform,
+    ScrollView,
+    useWindowDimensions,
 } from 'react-native';
 import GeckoView, { GeckoViewRef } from 'react-native-geckoview';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // ============================================================================
 // Types
@@ -75,11 +71,38 @@ interface PageErrorNativeEvent { uri: string; errorCode: number; errorCategory: 
 interface MediaActionNativeEvent { action: 'play' | 'pause' | 'stop' | 'activated' | 'deactivated' | 'metadata'; title?: string; artist?: string; album?: string; }
 interface PromptNativeEvent { promptId: string; message: string; defaultValue?: string; }
 interface PopupNativeEvent { promptId: string; targetUri?: string; type: string; }
+interface PopupBlockedNativeEvent { targetUri?: string; }
 interface AuthNativeEvent { promptId: string; title?: string; message?: string; authOptions: unknown; type: string; }
 
 // ============================================================================
 // Theme Configuration
 // ============================================================================
+
+// Cap on the error-recovery budget — see errorRecoveryAttempts below.
+const ERROR_RECOVERY_BUDGET_CAP = 100;
+
+// RFC 3986 scheme production, used to classify address-bar input.
+const SCHEME_PRODUCTION = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
+
+// Schemes the address bar can pass to loadUrl — the same set the native
+// navigation gate allowlists. Anything else the user qualifies explicitly
+// is unsupported input, surfaced in the error branch.
+const LOADABLE_SCHEMES = new Set(['http', 'https', 'about']);
+
+// Schemes that are always treated as schemes — never as host:port labels —
+// when input matches the scheme production. These resolve the ambiguity of
+// single-label "name:digits" input: "localhost:8080" is host:port, but
+// "tel:12345" is an opaque telephone URI, and a digits-only remainder
+// cannot tell the two apart.
+const WELL_KNOWN_NON_NETWORK_SCHEMES = new Set([
+    'about', 'tel', 'mailto', 'sms', 'smsto', 'callto', 'geo', 'market',
+    'intent', 'javascript', 'data', 'file', 'content', 'blob', 'ftp',
+]);
+
+// Benign initial origin: dart.art requests autoplay permission on load,
+// which blocks the UI behind the permission modal before any e2e test or
+// demo interaction can start.
+const INITIAL_URL = 'https://example.com';
 
 const lightTheme: Theme = {
     mode: 'light',
@@ -227,18 +250,26 @@ interface BrowserAppBarProps {
     theme: Theme;
 }
 
-const BrowserAppBar: React.FC<BrowserAppBarProps> = ({ children, theme }) => (
-    <View style={[
-        styles.appBar,
-        {
-            backgroundColor: theme.colors.surface,
-            shadowColor: theme.colors.shadow,
-            borderBottomColor: theme.colors.border,
-        },
-    ]}>
-        {children}
-    </View>
-);
+const BrowserAppBar: React.FC<BrowserAppBarProps> = ({ children, theme }) => {
+    // Live window inset, not StatusBar.currentHeight: that constant is
+    // captured once at module load and intermittently resolves to zero
+    // when the read races the insets attachment — leaving the bar under
+    // the system status bar until the process dies.
+    const insets = useSafeAreaInsets();
+    return (
+        <View style={[
+            styles.appBar,
+            {
+                paddingTop: insets.top,
+                backgroundColor: theme.colors.surface,
+                shadowColor: theme.colors.shadow,
+                borderBottomColor: theme.colors.border,
+            },
+        ]}>
+            {children}
+        </View>
+    );
+};
 
 // ============================================================================
 // Progress Bar Component
@@ -252,7 +283,10 @@ interface ProgressBarProps {
 }
 
 const ProgressBar: React.FC<ProgressBarProps> = ({ progress, theme, visible, testID }) => {
-    if (!visible && progress === 0) return null;
+    // Gate visibility on `loading` only. The old `&& progress === 0` guard left
+    // the bar rendered at 100% width after load (handlePageStop sets progress=1
+    // while clearing loading), so the green bar never disappeared.
+    if (!visible) return null;
 
     return (
         <View testID={testID} style={[styles.progressContainer, { backgroundColor: theme.colors.progressBackground }]}>
@@ -273,7 +307,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({ progress, theme, visible, tes
 // Main App Component
 // ============================================================================
 
-export default function App(): React.JSX.Element {
+function BrowserApp(): React.JSX.Element {
     const geckoRef = useRef<GeckoViewRef>(null);
 
     // Theme state
@@ -281,7 +315,7 @@ export default function App(): React.JSX.Element {
     const theme = useMemo(() => themeMode === 'light' ? lightTheme : darkTheme, [themeMode]);
 
     // Navigation state
-    const [inputUrl, setInputUrl] = useState<string>('https://dart.art');
+    const [inputUrl, setInputUrl] = useState<string>(INITIAL_URL);
     const [currentUri, setCurrentUri] = useState<URL | null>(null);
     const [isInputFocused, setIsInputFocused] = useState<boolean>(false);
 
@@ -310,14 +344,30 @@ export default function App(): React.JSX.Element {
     // Error state
     const [error, setError] = useState<string | null>(null);
 
-    // Initial load effect
-    useEffect(() => {
-        // Load the default homepage after a short delay to ensure GeckoView is ready
-        const timer = setTimeout(() => {
-            geckoRef.current?.loadUrl('https://dart.art');
-        }, 500);
-        return () => clearTimeout(timer);
-    }, []);
+    // Dev-tools surface: event log, eval console, snapshot, engine knobs.
+    // The event log is the e2e assertion surface — every native event the
+    // library emits lands here as a line the tests can read.
+    const [devtoolsVisible, setDevtoolsVisible] = useState<boolean>(false);
+    // Eight toolbar buttons at 40dp plus gaps and padding exceed a narrow
+    // phone's width before the address field gets any — on screens under
+    // 500dp the action buttons move to a second row so the field stays
+    // usable. 500dp is the breakpoint: buttons+gaps+padding measure ~376dp
+    // and a usable field needs at least ~120dp.
+    const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+    const narrowLayout = windowWidth < 500;
+    const [eventLog, setEventLog] = useState<string[]>([]);
+    const [evalInput, setEvalInput] = useState<string>('1+1');
+    const [evalResult, setEvalResult] = useState<string>('');
+    const [snapshotResult, setSnapshotResult] = useState<string>('');
+    const [etpLevel, setEtpLevel] = useState<number>(-1);
+    const [cookieMode, setCookieMode] = useState<number>(-1);
+    const [jsAlertData, setJsAlertData] = useState<PromptData | null>(null);
+    const [confirmData, setConfirmData] = useState<PromptData | null>(null);
+    const [popupData, setPopupData] = useState<{ promptId: string; targetUri: string } | null>(null);
+    const [popupBlockedData, setPopupBlockedData] = useState<{ targetUri: string } | null>(null);
+    const [permissionData, setPermissionData] = useState<{ requestId: string; permission: string; uri: string } | null>(null);
+
+    // (Initial load handled by the single useEffect below that calls loadUrlOrSearch(inputUrl).)
 
     // ========================================================================
     // Theme Hook Application
@@ -355,27 +405,148 @@ export default function App(): React.JSX.Element {
     // Navigation Handlers
     // ========================================================================
 
-    const loadUrlOrSearch = useCallback((input: string) => {
+    // Bound error-driven recovery: retrying the same failing URI forever
+    // loops reload → error → reload on any persistent failure (offline,
+    // TLS, blocked domain). One recovery attempt per URI, bounded in total:
+    // a hostile page can mint unlimited distinct failing URIs, each earning a
+    // retry and a permanent Set entry, so the budget is a capped FIFO. Any
+    // explicit user navigation (re-entry, reload, back, forward) clears it
+    // wholesale — per-key resets cannot consistently identify the target
+    // (search fallbacks and history destinations diverge from the failing
+    // key), and user action is a presence signal the error path cannot
+    // automate, so wholesale clearing cannot re-open the loop.
+    const errorRecoveryAttempts = useRef(new Set<string>());
+
+    const logEvent = useCallback((entry: string) => {
+        // Newest first: entries under test are always at the top of the log,
+        // so visibility assertions never depend on scroll position.
+        setEventLog(prev => [entry, ...prev.slice(0, 29)]);
+    }, []);
+
+    const loadUrlOrSearch = useCallback((input: string, userInitiated = false) => {
         const trimmed = input.trim();
-        try {
-            const uri = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
-            if (uri.hostname) {
-                setCurrentUri(uri);
-                geckoRef.current?.loadUrl(uri.toString());
+        // A human deliberately submitting the bar — whatever it parses to,
+        // even a search fallback — is the presence signal that clears the
+        // recovery budget. Error-driven recovery passes userInitiated=false
+        // and must never reset it.
+        if (userInitiated) errorRecoveryAttempts.current.clear();
+        // Whether input is scheme-qualified cannot be decided by the scheme
+        // production alone: "example.com:8443" and "localhost:8080" both
+        // satisfy it (dots and digits are legal scheme characters). The
+        // classification:
+        //
+        //   * Input with an explicit "://" separator is scheme-qualified,
+        //     ALWAYS — even a dotted scheme (custom.scheme://x). It is never
+        //     re-prefixed: https-prefixing it would produce the meaningless
+        //     "https://custom.scheme://x".
+        //   * A single label followed by digits ("localhost:8080",
+        //     "mylaptop:3000") is a bare host:port — UNLESS the label is a
+        //     well-known non-network scheme: "tel:12345" is an opaque
+        //     telephone URI, not a host named "tel", and belongs in the
+        //     unsupported-input branch rather than loading https://tel:12345/.
+        //   * A dotted label with a colon but no slashes
+        //     ("example.com:8443") is a bare host:port — the dotted-scheme
+        //     case is already captured by the "://" rule, so host:port is
+        //     the only reading left.
+        //
+        // Everything else matching the scheme production ("about:blank",
+        // "mailto:x@y.z") is scheme-qualified opaque input.
+        const schemeMatch = trimmed.match(SCHEME_PRODUCTION);
+        const remainder = schemeMatch ? trimmed.slice(schemeMatch[0].length) : '';
+        const hostAndPort = schemeMatch !== null
+            && !remainder.startsWith('//')
+            && !WELL_KNOWN_NON_NETWORK_SCHEMES.has(schemeMatch[1].toLowerCase())
+            && (schemeMatch[1].includes('.') || /^\d+([/?#]|$)/.test(remainder));
+
+        if (schemeMatch !== null && !hostAndPort) {
+            // Scheme-qualified input is never re-prefixed. Only the schemes
+            // the native navigation gate accepts can load from the address
+            // bar; anything else (tel:, file:, custom schemes, javascript:)
+            // is unsupported input — surfaced explicitly rather than silently
+            // dropped by the native gate or mangled by an https rewrite.
+            const scheme = schemeMatch[1].toLowerCase();
+            if (!LOADABLE_SCHEMES.has(scheme)) {
+                setError(`Cannot load "${trimmed}" from the address bar`);
+                return;
             }
-        } catch {
-            // Treat as search query
-            const searchQuery = encodeURIComponent(trimmed);
-            const fallback = new URL(`https://www.google.com/search?q=${searchQuery}`);
-            setCurrentUri(fallback);
-            geckoRef.current?.loadUrl(fallback.toString());
+            // Schemes are case-insensitive: normalize the prefix by hand
+            // rather than trusting the URL polyfill, whose opaque-URL
+            // behavior varies on-device. Normalize the remainder through the
+            // constructor when it parses (lowercasing, trailing slashes) —
+            // verbatim when it doesn't: opaque shapes like about:blank#x load
+            // fine even where the polyfill rejects them.
+            const schemeLowercased = `${scheme}:${remainder}`;
+            let normalized = schemeLowercased;
+            let parsed: URL | null = null;
+            try {
+                // Parse the scheme-normalized form rather than the verbatim
+                // input: the RN polyfill only recognizes lowercase http/https
+                // as special schemes, so hostname extraction — which the
+                // hostless validation below depends on — silently yields
+                // nothing for uppercase input like HTTPS://EXAMPLE.COM.
+                parsed = new URL(schemeLowercased);
+                normalized = parsed.toString();
+            } catch {
+                // Opaque shapes the polyfill rejects — load the verbatim form.
+            }
+            // http/https are hierarchical schemes: one that parses hostless
+            // ("https://") or not at all cannot navigate anywhere, and belongs
+            // in the unsupported-input branch rather than being handed to
+            // Gecko. The hostless exemption is about:'s alone — about:blank
+            // is legitimately hostless.
+            if (scheme !== 'about' && (parsed === null || !parsed.hostname)) {
+                setError(`Cannot load "${trimmed}" from the address bar`);
+                return;
+            }
+            setCurrentUri(parsed);
+            geckoRef.current?.loadUrl(normalized);
+        } else {
+            try {
+                // Bare hosts and host:port pairs earn the https prefix.
+                const uri = new URL(`https://${trimmed}`);
+                if (uri.hostname) {
+                    setCurrentUri(uri);
+                    geckoRef.current?.loadUrl(uri.toString());
+                } else {
+                    // Input that parses hostless even after prefixing cannot
+                    // be loaded from the address bar. Surface that instead of
+                    // swallowing the submission.
+                    setError(`Cannot load "${trimmed}" from the address bar`);
+                    return;
+                }
+            } catch {
+                // Not a host at all — treat as search query.
+                const searchQuery = encodeURIComponent(trimmed);
+                const fallback = new URL(`https://www.google.com/search?q=${searchQuery}`);
+                setCurrentUri(fallback);
+                geckoRef.current?.loadUrl(fallback.toString());
+            }
         }
         setError(null);
     }, []);
 
-    const goBack = useCallback(() => geckoRef.current?.goBack(), []);
-    const goForward = useCallback(() => geckoRef.current?.goForward(), []);
-    const reload = useCallback(() => geckoRef.current?.reload(), []);
+    // Reload, back and forward are explicit user navigations too: like
+    // re-entering the address, they deliberately take control, so they clear
+    // the recovery budget. Resetting on load success instead is not
+    // loop-safe — an about:neterror commit can report success while
+    // currentUri still holds the failing page — and resetting per-key misses
+    // the history destination, whose key is the one that matters.
+    const resetRecoveryBudget = useCallback(() => {
+        errorRecoveryAttempts.current.clear();
+    }, []);
+
+    const goBack = useCallback(() => {
+        resetRecoveryBudget();
+        geckoRef.current?.goBack();
+    }, [resetRecoveryBudget]);
+    const goForward = useCallback(() => {
+        resetRecoveryBudget();
+        geckoRef.current?.goForward();
+    }, [resetRecoveryBudget]);
+    const reload = useCallback(() => {
+        resetRecoveryBudget();
+        geckoRef.current?.reload();
+    }, [resetRecoveryBudget]);
 
     const toggleTheme = useCallback(() => {
         const newMode = themeMode === 'light' ? 'dark' : 'light';
@@ -389,9 +560,11 @@ export default function App(): React.JSX.Element {
         geckoRef.current?.setUserAgent(
             'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
         );
-        // Optional: Load a DRM demo
+        // Optional: Load a DRM demo. An explicit user navigation, so it
+        // clears the recovery budget like the others.
+        resetRecoveryBudget();
         geckoRef.current?.loadUrl('https://bitmovin.com/demos/drm');
-    }, []);
+    }, [resetRecoveryBudget]);
 
     const setMobileMode = useCallback(() => {
         setUserAgentMode('mobile');
@@ -405,6 +578,7 @@ export default function App(): React.JSX.Element {
     const handlePageStart = useCallback((e: { nativeEvent: PageStartNativeEvent }) => {
         const url = e.nativeEvent.url;
         console.log('📄 Page loading:', url);
+        logEvent(`pageStart ${url}`);
         // Don't update input for about:blank or internal pages
         if (url && !url.startsWith('about:') && !url.startsWith('javascript:')) {
             try {
@@ -421,40 +595,67 @@ export default function App(): React.JSX.Element {
         setLoading(true);
         setProgress(0);
         setError(null);
-    }, [isInputFocused]);
+    }, [isInputFocused, logEvent]);
 
     const handlePageStop = useCallback((e: { nativeEvent: PageStopNativeEvent }) => {
         console.log('✅ Page loaded:', e.nativeEvent.success);
+        logEvent(`pageStop success=${e.nativeEvent.success}`);
         setLoading(false);
         setProgress(1);
         // Apply theme hooks after page load
         setTimeout(() => applyPerDomainThemeHook(), 500);
-    }, [applyPerDomainThemeHook]);
+    }, [applyPerDomainThemeHook, logEvent]);
 
     const handleProgressChange = useCallback((e: { nativeEvent: ProgressChangeNativeEvent }) => {
         setProgress(e.nativeEvent.progress / 100);
     }, []);
+    // Progress is too chatty for the event log — pageStart/pageStop bracket it.
 
     const handleSecurityChange = useCallback((e: { nativeEvent: SecurityChangeNativeEvent }) => {
         setIsSecure(e.nativeEvent.isSecure);
-    }, []);
+        logEvent(`securityChange secure=${e.nativeEvent.isSecure}`);
+    }, [logEvent]);
 
     const handlePageError = useCallback((e: { nativeEvent: PageErrorNativeEvent }) => {
         const { errorMessage, errorCategory, uri } = e.nativeEvent;
         console.error('❌ Navigation error:', errorCategory, errorMessage);
+        logEvent(`error ${errorCategory} ${uri}`);
 
-        // Try to recover by treating as search
-        if (uri) {
+        // The budget key must be the normalized form the user-initiated reset
+        // deletes (new URL(...).toString()): the raw native uri and the
+        // normalized re-entry string diverge on trailing slashes, casing and
+        // default ports, and a divergent key makes deliberate retries hit an
+        // already-spent budget. Retrying is gated to http(s): anything else
+        // (about:neterror, file:, unparsable) has no meaningful reload, and
+        // loadUrlOrSearch's catch-all would turn the failure into a Google
+        // search for the failed URI — leaking it off-device.
+        let key: string | null = null;
+        if (uri && /^https?:\/\//i.test(uri)) {
+            try {
+                key = new URL(uri).toString();
+            } catch {
+                key = null;
+            }
+        }
+
+        if (key && !errorRecoveryAttempts.current.has(key)) {
+            if (errorRecoveryAttempts.current.size >= ERROR_RECOVERY_BUDGET_CAP) {
+                // Sets iterate in insertion order: evict the oldest key.
+                const oldest = errorRecoveryAttempts.current.values().next().value;
+                if (oldest !== undefined) errorRecoveryAttempts.current.delete(oldest);
+            }
+            errorRecoveryAttempts.current.add(key);
             loadUrlOrSearch(uri);
         } else {
             setError(`${errorCategory}: ${errorMessage}`);
         }
         setLoading(false);
-    }, [loadUrlOrSearch]);
+    }, [loadUrlOrSearch, logEvent]);
 
     const handleLocationChange = useCallback((e: { nativeEvent: LocationChangeNativeEvent }) => {
         const url = e.nativeEvent.url;
         console.log('📍 Location changed:', url);
+        logEvent(`locationChange ${url}`);
         // Don't update input for about:blank or internal pages
         if (url && !url.startsWith('about:') && !url.startsWith('javascript:')) {
             try {
@@ -468,55 +669,144 @@ export default function App(): React.JSX.Element {
                 // Invalid URL, ignore
             }
         }
-    }, [isInputFocused]);
+    }, [isInputFocused, logEvent]);
 
     const handleMediaAction = useCallback((e: { nativeEvent: MediaActionNativeEvent }) => {
         const { action, title, artist } = e.nativeEvent;
         console.log('🎵 Media action:', action);
+        logEvent(`mediaAction ${action}`);
         setMediaAction(action);
         if (title || artist) {
             setMediaInfo({ title: title || '', artist: artist || '' });
         }
-    }, []);
+    }, [logEvent]);
 
     // Prompt handlers
     const handleAlert = useCallback((e: { nativeEvent: PromptNativeEvent }) => {
         const { promptId, message } = e.nativeEvent;
-        Alert.alert('Alert', message, [
-            { text: 'OK', onPress: () => geckoRef.current?.resolvePrompt(promptId, true) }
-        ]);
-    }, []);
+        logEvent(`alert ${message}`);
+        // In-app modal rather than Alert.alert: native dialogs are outside
+        // the RN tree, so e2e drivers cannot reach their buttons.
+        setJsAlertData({ promptId, message, defaultValue: '' });
+    }, [logEvent]);
 
     const handleConfirm = useCallback((e: { nativeEvent: PromptNativeEvent }) => {
         const { promptId, message } = e.nativeEvent;
-        Alert.alert('Confirm', message, [
-            { text: 'Cancel', onPress: () => geckoRef.current?.resolvePrompt(promptId, false) },
-            { text: 'OK', onPress: () => geckoRef.current?.resolvePrompt(promptId, true) }
-        ]);
-    }, []);
+        logEvent(`confirm ${message}`);
+        setConfirmData({ promptId, message, defaultValue: '' });
+    }, [logEvent]);
 
     const handlePrompt = useCallback((e: { nativeEvent: PromptNativeEvent }) => {
         const { promptId, message, defaultValue } = e.nativeEvent;
+        logEvent(`prompt ${message}`);
         setPromptData({ promptId, message, defaultValue: defaultValue || '' });
         setPromptInput(defaultValue || '');
-    }, []);
+    }, [logEvent]);
 
     const handlePopup = useCallback((e: { nativeEvent: PopupNativeEvent }) => {
         const { promptId, targetUri } = e.nativeEvent;
-        Alert.alert(
-            'Popup Request',
-            `A new window wants to open:\n${targetUri}`,
-            [
-                { text: 'Deny', onPress: () => geckoRef.current?.resolvePrompt(promptId, false) },
-                { text: 'Allow', onPress: () => geckoRef.current?.resolvePrompt(promptId, true) }
-            ]
-        );
-    }, []);
+        logEvent(`popup ${targetUri}`);
+        setPopupData({ promptId, targetUri: targetUri || '' });
+    }, [logEvent]);
+
+    // target=_blank and bare window.open navigations arrive here, already
+    // denied: unlike onGeckoPopup they carry no promptId and cannot be
+    // answered. Offering "open here" is the meaningful host choice.
+    const handlePopupBlocked = useCallback((e: { nativeEvent: PopupBlockedNativeEvent }) => {
+        const { targetUri } = e.nativeEvent;
+        logEvent(`popupBlocked ${targetUri}`);
+        if (!targetUri) return;
+        setPopupBlockedData({ targetUri });
+    }, [logEvent]);
 
     const handleAuth = useCallback((e: { nativeEvent: AuthNativeEvent }) => {
         const { promptId, message } = e.nativeEvent;
+        logEvent(`auth ${message}`);
         setAuthData({ promptId, message: message || 'Authentication required' });
+    }, [logEvent]);
+
+    const runEvalWith = useCallback(async (code: string) => {
+        if (!geckoRef.current) return;
+        setEvalInput(code);
+        setEvalResult('…');
+        try {
+            // The bridge contract hands back the evaluated value already
+            // JSON-encoded as a string — display it verbatim rather than
+            // double-encoding with another stringify pass.
+            const result = await geckoRef.current.evaluateJavaScript(code);
+            setEvalResult(`ok: ${result}`);
+        } catch (e) {
+            setEvalResult(`err: ${(e as Error).message}`);
+        }
     }, []);
+
+    const runEval = useCallback(() => {
+        runEvalWith(evalInput);
+    }, [runEvalWith, evalInput]);
+
+    const runSnapshot = useCallback(async () => {
+        if (!geckoRef.current) return;
+        setSnapshotResult('…');
+        try {
+            const path = await geckoRef.current.captureSnapshot();
+            setSnapshotResult(`ok: ${path}`);
+        } catch (e) {
+            setSnapshotResult(`err: ${(e as Error).message}`);
+        }
+    }, []);
+
+    const cycleEtp = useCallback(async () => {
+        const next = (etpLevel + 1) % 3;
+        try {
+            await geckoRef.current?.setEnhancedTrackingProtectionLevel(next as 0 | 1 | 2);
+            setEtpLevel(next);
+        } catch (e) {
+            setEvalResult(`etp err: ${(e as Error).message}`);
+        }
+    }, [etpLevel]);
+
+    const cycleCookieMode = useCallback(async () => {
+        const next = (cookieMode + 1) % 3;
+        try {
+            await geckoRef.current?.setCookieBannerMode(next as 0 | 1 | 2);
+            setCookieMode(next);
+        } catch (e) {
+            setEvalResult(`cookie err: ${(e as Error).message}`);
+        }
+    }, [cookieMode]);
+
+    const handleTitleChange = useCallback((e: { nativeEvent: { title: string } }) => {
+        logEvent(`titleChange ${e.nativeEvent.title}`);
+    }, [logEvent]);
+
+    const handleFocusExit = useCallback((e: { nativeEvent: { direction: string } }) => {
+        logEvent(`focusExit ${e.nativeEvent.direction}`);
+    }, [logEvent]);
+
+    const handleContentProcessGone = useCallback((e: { nativeEvent: { reason: string } }) => {
+        logEvent(`processGone ${e.nativeEvent.reason}`);
+    }, [logEvent]);
+
+    const handleBeforeUnload = useCallback((e: { nativeEvent: { promptId: string } }) => {
+        logEvent(`beforeUnload ${e.nativeEvent.promptId}`);
+        // A beforeunload dialog unanswered stalls navigation forever; the
+        // example has no UX for it, so stay-navigating is the honest default.
+        geckoRef.current?.resolvePrompt(e.nativeEvent.promptId, false);
+    }, [logEvent]);
+
+    const handleContextMenu = useCallback((e: { nativeEvent: { type: string; linkUri?: string } }) => {
+        logEvent(`contextMenu ${e.nativeEvent.type} ${e.nativeEvent.linkUri || ''}`);
+    }, [logEvent]);
+
+    const handlePermissionRequest = useCallback((e: { nativeEvent: { requestId: string; permission: string; uri: string } }) => {
+        const { requestId, permission, uri } = e.nativeEvent;
+        logEvent(`permissionRequest ${permission} ${uri}`);
+        setPermissionData({ requestId, permission, uri });
+    }, [logEvent]);
+
+    const handleWebExtensionMessage = useCallback((e: { nativeEvent: { message: { type?: string } } }) => {
+        logEvent(`webExtMessage ${e.nativeEvent.message?.type || 'unknown'}`);
+    }, [logEvent]);
 
     const submitPrompt = useCallback((text: string) => {
         if (promptData) {
@@ -528,34 +818,75 @@ export default function App(): React.JSX.Element {
 
     const submitAuth = useCallback(() => {
         if (authData) {
-            geckoRef.current?.resolvePrompt(authData.promptId, true, undefined, username);
+            geckoRef.current?.resolvePrompt(authData.promptId, true, undefined, username, password);
             setAuthData(null);
             setUsername('');
             setPassword('');
         }
-    }, [authData, username]);
+    }, [authData, username, password]);
 
     // ========================================================================
     // Initial Load
     // ========================================================================
 
     useEffect(() => {
-        // Load initial URL after component mounts
+        // Load initial URL after component mounts. This must not depend on
+        // inputUrl — every address-bar keystroke would re-arm the load — so
+        // the effect reads the module constant rather than the state it
+        // seeds, and the dependency list stays honest.
         const timer = setTimeout(() => {
-            loadUrlOrSearch(inputUrl);
+            loadUrlOrSearch(INITIAL_URL);
         }, 500);
         return () => clearTimeout(timer);
-    }, []);
+    }, [loadUrlOrSearch]);
 
     // ========================================================================
     // Render
     // ========================================================================
 
+    // The four action buttons render inline on wide screens and on a
+    // second toolbar row when narrow — see narrowLayout above.
+    const actionButtons = (
+        <>
+            {/* User Agent Mode Buttons */}
+            <IconButton
+                testID="desktop-button"
+                icon="🖥️"
+                onPress={setDesktopMode}
+                theme={theme}
+                active={userAgentMode === 'desktop'}
+            />
+            <IconButton
+                testID="mobile-button"
+                icon="📱"
+                onPress={setMobileMode}
+                theme={theme}
+                active={userAgentMode === 'mobile'}
+            />
+
+            {/* Theme Toggle */}
+            <IconButton
+                testID="theme-button"
+                icon={theme.mode === 'light' ? '🌙' : '☀️'}
+                onPress={toggleTheme}
+                theme={theme}
+            />
+
+            {/* Dev Tools Toggle */}
+            <IconButton
+                testID="devtools-button"
+                icon="🔧"
+                onPress={() => setDevtoolsVisible(v => !v)}
+                theme={theme}
+                active={devtoolsVisible}
+            />
+        </>
+    );
+
     return (
         <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
             <StatusBar
                 barStyle={theme.mode === 'dark' ? 'light-content' : 'dark-content'}
-                backgroundColor={theme.colors.surface}
             />
 
             {/* Browser App Bar */}
@@ -565,6 +896,7 @@ export default function App(): React.JSX.Element {
                     <IconButton testID="back-button" icon="◀" onPress={goBack} theme={theme} />
                     <IconButton testID="forward-button" icon="▶" onPress={goForward} theme={theme} />
                     <IconButton testID="reload-button" icon="↻" onPress={reload} theme={theme} />
+                    <IconButton testID="stop-button" icon="✕" onPress={() => geckoRef.current?.stop()} theme={theme} />
 
                     {/* URL Input Field */}
                     <View style={[
@@ -579,7 +911,7 @@ export default function App(): React.JSX.Element {
                             style={[styles.urlInput, { color: theme.colors.onSurface }]}
                             value={inputUrl}
                             onChangeText={setInputUrl}
-                            onSubmitEditing={() => loadUrlOrSearch(inputUrl)}
+                            onSubmitEditing={() => loadUrlOrSearch(inputUrl, true)}
                             onFocus={() => setIsInputFocused(true)}
                             onBlur={() => setIsInputFocused(false)}
                             placeholder="Enter URL or search"
@@ -592,30 +924,13 @@ export default function App(): React.JSX.Element {
                         />
                     </View>
 
-                    {/* User Agent Mode Buttons */}
-                    <IconButton
-                        testID="desktop-button"
-                        icon="🖥️"
-                        onPress={setDesktopMode}
-                        theme={theme}
-                        active={userAgentMode === 'desktop'}
-                    />
-                    <IconButton
-                        testID="mobile-button"
-                        icon="📱"
-                        onPress={setMobileMode}
-                        theme={theme}
-                        active={userAgentMode === 'mobile'}
-                    />
-
-                    {/* Theme Toggle */}
-                    <IconButton
-                        testID="theme-button"
-                        icon={theme.mode === 'light' ? '🌙' : '☀️'}
-                        onPress={toggleTheme}
-                        theme={theme}
-                    />
+                    {!narrowLayout && actionButtons}
                 </View>
+                {narrowLayout && (
+                    <View style={styles.appBarContent}>
+                        {actionButtons}
+                    </View>
+                )}
             </BrowserAppBar>
 
             {/* Progress Bar */}
@@ -624,7 +939,7 @@ export default function App(): React.JSX.Element {
             {/* Error Banner */}
             {error && (
                 <View style={[styles.errorBanner, { backgroundColor: theme.colors.error }]}>
-                    <Text style={styles.errorText}>❌ {error}</Text>
+                    <Text testID="error-banner" style={styles.errorText}>❌ {error}</Text>
                     <TouchableOpacity onPress={() => setError(null)}>
                         <Text style={styles.errorDismiss}>✕</Text>
                     </TouchableOpacity>
@@ -642,6 +957,11 @@ export default function App(): React.JSX.Element {
                 </View>
             )}
 
+            {/* Content region — everything below the app bar. The devtools
+                panel anchors to this container, so it can never cover the
+                bar however tall the bar becomes (narrow two-row layout,
+                larger insets). */}
+            <View style={styles.contentArea}>
             {/* GeckoView */}
             <GeckoView
                 testID="geckoview"
@@ -660,16 +980,95 @@ export default function App(): React.JSX.Element {
                 onGeckoConfirm={handleConfirm}
                 onGeckoPrompt={handlePrompt}
                 onGeckoPopup={handlePopup}
+                onGeckoPopupBlocked={handlePopupBlocked}
                 onGeckoAuth={handleAuth}
+                onGeckoBeforeUnload={handleBeforeUnload}
+                onTitleChange={handleTitleChange}
+                onFocusExit={handleFocusExit}
+                onContentProcessGone={handleContentProcessGone}
+                onContextMenu={handleContextMenu}
+                onPermissionRequest={handlePermissionRequest}
+                onWebExtensionMessage={handleWebExtensionMessage}
             />
+
+            {/* Dev Tools Panel — the e2e assertion surface */}
+            {devtoolsVisible && (
+                <View testID="devtools-panel" style={[styles.devPanel, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+                    <ScrollView style={styles.devPanelScroll}>
+                        <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>Event Log</Text>
+                        <View testID="event-log">
+                            {eventLog.map((entry, i) => (
+                                <Text key={i} testID="event-log-entry" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>
+                                    {entry}
+                                </Text>
+                            ))}
+                        </View>
+
+                        <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>evaluateJavaScript</Text>
+                        <View style={styles.devRow}>
+                            <TextInput
+                                testID="eval-input"
+                                style={[styles.devInput, { color: theme.colors.onSurface, borderColor: theme.colors.border }]}
+                                value={evalInput}
+                                onChangeText={setEvalInput}
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                            />
+                            <TouchableOpacity testID="eval-run-button" onPress={runEval} style={[styles.devButton, { backgroundColor: theme.colors.primary }]}>
+                                <Text style={{ color: theme.colors.onPrimary }}>Run</Text>
+                            </TouchableOpacity>
+                        </View>
+                        <Text testID="eval-result" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>{evalResult}</Text>
+
+                        <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>captureSnapshot</Text>
+                        <View style={styles.devRow}>
+                            <TouchableOpacity testID="snapshot-button" onPress={runSnapshot} style={[styles.devButton, { backgroundColor: theme.colors.primary }]}>
+                                <Text style={{ color: theme.colors.onPrimary }}>Capture</Text>
+                            </TouchableOpacity>
+                            <Text testID="snapshot-result" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>{snapshotResult}</Text>
+                        </View>
+
+                        <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>Engine Knobs</Text>
+                        <View style={styles.devRow}>
+                            <TouchableOpacity testID="etp-button" onPress={cycleEtp} style={[styles.devButton, { backgroundColor: theme.colors.surfaceVariant }]}>
+                                <Text style={{ color: theme.colors.onSurface }}>ETP</Text>
+                            </TouchableOpacity>
+                            <Text testID="etp-status" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>etp={etpLevel}</Text>
+                            <TouchableOpacity testID="cookie-banner-button" onPress={cycleCookieMode} style={[styles.devButton, { backgroundColor: theme.colors.surfaceVariant }]}>
+                                <Text style={{ color: theme.colors.onSurface }}>Cookies</Text>
+                            </TouchableOpacity>
+                            <Text testID="cookie-banner-status" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>mode={cookieMode}</Text>
+                        </View>
+
+                        <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>Test Actions</Text>
+                        <View style={styles.devRow}>
+                            <TouchableOpacity testID="test-alert-button" onPress={() => runEvalWith('alert("hello-alert")')} style={[styles.devButton, { backgroundColor: theme.colors.surfaceVariant }]}>
+                                <Text style={{ color: theme.colors.onSurface }}>alert</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity testID="test-confirm-button" onPress={() => runEvalWith('confirm("hello-confirm")')} style={[styles.devButton, { backgroundColor: theme.colors.surfaceVariant }]}>
+                                <Text style={{ color: theme.colors.onSurface }}>confirm</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity testID="test-popup-button" onPress={() => runEvalWith('window.open("about:blank")')} style={[styles.devButton, { backgroundColor: theme.colors.surfaceVariant }]}>
+                                <Text style={{ color: theme.colors.onSurface }}>popup</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity testID="test-error-button" onPress={() => loadUrlOrSearch('https://nonexistent.invalid', true)} style={[styles.devButton, { backgroundColor: theme.colors.surfaceVariant }]}>
+                                <Text style={{ color: theme.colors.onSurface }}>error</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </ScrollView>
+                </View>
+            )}
+            </View>
 
             {/* Prompt Modal */}
             <Modal visible={!!promptData} transparent animationType="fade">
                 <View style={styles.modalOverlay}>
                     <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
-                        <Text style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
-                            {promptData?.message}
-                        </Text>
+                        <ScrollView style={{ maxHeight: windowHeight * 0.5 }}>
+                            <Text style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
+                                {promptData?.message}
+                            </Text>
+                        </ScrollView>
                         <TextInput
                             style={[
                                 styles.modalInput,
@@ -679,6 +1078,7 @@ export default function App(): React.JSX.Element {
                                     borderColor: theme.colors.border,
                                 }
                             ]}
+                            testID="prompt-input"
                             value={promptInput}
                             onChangeText={setPromptInput}
                             onSubmitEditing={() => submitPrompt(promptInput)}
@@ -688,6 +1088,7 @@ export default function App(): React.JSX.Element {
                         />
                         <View style={styles.modalButtons}>
                             <TouchableOpacity
+                                testID="prompt-cancel"
                                 onPress={() => {
                                     geckoRef.current?.resolvePrompt(promptData?.promptId || '', false);
                                     setPromptData(null);
@@ -700,6 +1101,7 @@ export default function App(): React.JSX.Element {
                                 </Text>
                             </TouchableOpacity>
                             <TouchableOpacity
+                                testID="prompt-ok"
                                 onPress={() => submitPrompt(promptInput)}
                                 style={[styles.modalButton, { backgroundColor: theme.colors.primary }]}
                             >
@@ -716,9 +1118,11 @@ export default function App(): React.JSX.Element {
             <Modal visible={!!authData} transparent animationType="fade">
                 <View style={styles.modalOverlay}>
                     <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
-                        <Text style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
-                            {authData?.message}
-                        </Text>
+                        <ScrollView style={{ maxHeight: windowHeight * 0.5 }}>
+                            <Text style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
+                                {authData?.message}
+                            </Text>
+                        </ScrollView>
                         <TextInput
                             style={[
                                 styles.modalInput,
@@ -728,6 +1132,7 @@ export default function App(): React.JSX.Element {
                                     borderColor: theme.colors.border,
                                 }
                             ]}
+                            testID="auth-username"
                             value={username}
                             onChangeText={setUsername}
                             placeholder="Username"
@@ -744,6 +1149,7 @@ export default function App(): React.JSX.Element {
                                     borderColor: theme.colors.border,
                                 }
                             ]}
+                            testID="auth-password"
                             value={password}
                             onChangeText={setPassword}
                             placeholder="Password"
@@ -752,6 +1158,7 @@ export default function App(): React.JSX.Element {
                         />
                         <View style={styles.modalButtons}>
                             <TouchableOpacity
+                                testID="auth-cancel"
                                 onPress={() => {
                                     geckoRef.current?.resolvePrompt(authData?.promptId || '', false);
                                     setAuthData(null);
@@ -765,12 +1172,170 @@ export default function App(): React.JSX.Element {
                                 </Text>
                             </TouchableOpacity>
                             <TouchableOpacity
+                                testID="auth-submit"
                                 onPress={submitAuth}
                                 style={[styles.modalButton, { backgroundColor: theme.colors.primary }]}
                             >
                                 <Text style={[styles.modalButtonText, { color: theme.colors.onPrimary }]}>
                                     Login
                                 </Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+            {/* JS Alert Modal */}
+            <Modal visible={!!jsAlertData} transparent animationType="fade">
+                <View style={styles.modalOverlay}>
+                    <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
+                        <ScrollView style={{ maxHeight: windowHeight * 0.5 }}>
+                            <Text testID="jsalert-message" style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
+                                {jsAlertData?.message}
+                            </Text>
+                        </ScrollView>
+                        <View style={styles.modalButtons}>
+                            <TouchableOpacity
+                                testID="jsalert-ok"
+                                onPress={() => {
+                                    geckoRef.current?.resolvePrompt(jsAlertData?.promptId || '', true);
+                                    setJsAlertData(null);
+                                }}
+                                style={[styles.modalButton, { backgroundColor: theme.colors.primary }]}
+                            >
+                                <Text style={[styles.modalButtonText, { color: theme.colors.onPrimary }]}>OK</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+
+            {/* JS Confirm Modal */}
+            <Modal visible={!!confirmData} transparent animationType="fade">
+                <View style={styles.modalOverlay}>
+                    <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
+                        <ScrollView style={{ maxHeight: windowHeight * 0.5 }}>
+                            <Text testID="confirm-message" style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
+                                {confirmData?.message}
+                            </Text>
+                        </ScrollView>
+                        <View style={styles.modalButtons}>
+                            <TouchableOpacity
+                                testID="confirm-cancel"
+                                onPress={() => {
+                                    geckoRef.current?.resolvePrompt(confirmData?.promptId || '', false);
+                                    setConfirmData(null);
+                                }}
+                                style={[styles.modalButton, { backgroundColor: theme.colors.surfaceVariant }]}
+                            >
+                                <Text style={[styles.modalButtonText, { color: theme.colors.onSurface }]}>Cancel</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                testID="confirm-ok"
+                                onPress={() => {
+                                    geckoRef.current?.resolvePrompt(confirmData?.promptId || '', true);
+                                    setConfirmData(null);
+                                }}
+                                style={[styles.modalButton, { backgroundColor: theme.colors.primary }]}
+                            >
+                                <Text style={[styles.modalButtonText, { color: theme.colors.onPrimary }]}>OK</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+
+            {/* Popup Request Modal — answerable, carries a promptId */}
+            <Modal visible={!!popupData} transparent animationType="fade">
+                <View style={styles.modalOverlay}>
+                    <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
+                        <Text style={[styles.modalTitle, { color: theme.colors.onSurface }]}>Popup Request</Text>
+                        <Text testID="popup-target" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>
+                            {popupData?.targetUri}
+                        </Text>
+                        <View style={styles.modalButtons}>
+                            <TouchableOpacity
+                                testID="popup-deny"
+                                onPress={() => {
+                                    geckoRef.current?.resolvePrompt(popupData?.promptId || '', false);
+                                    setPopupData(null);
+                                }}
+                                style={[styles.modalButton, { backgroundColor: theme.colors.surfaceVariant }]}
+                            >
+                                <Text style={[styles.modalButtonText, { color: theme.colors.onSurface }]}>Deny</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                testID="popup-allow"
+                                onPress={() => {
+                                    geckoRef.current?.resolvePrompt(popupData?.promptId || '', true);
+                                    setPopupData(null);
+                                }}
+                                style={[styles.modalButton, { backgroundColor: theme.colors.primary }]}
+                            >
+                                <Text style={[styles.modalButtonText, { color: theme.colors.onPrimary }]}>Allow</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+
+            {/* Popup Blocked Modal — informational, no promptId */}
+            <Modal visible={!!popupBlockedData} transparent animationType="fade">
+                <View style={styles.modalOverlay}>
+                    <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
+                        <Text style={[styles.modalTitle, { color: theme.colors.onSurface }]}>Popup Blocked</Text>
+                        <Text testID="popupblocked-target" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>
+                            {popupBlockedData?.targetUri}
+                        </Text>
+                        <View style={styles.modalButtons}>
+                            <TouchableOpacity
+                                testID="popupblocked-dismiss"
+                                onPress={() => setPopupBlockedData(null)}
+                                style={[styles.modalButton, { backgroundColor: theme.colors.surfaceVariant }]}
+                            >
+                                <Text style={[styles.modalButtonText, { color: theme.colors.onSurface }]}>Dismiss</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                testID="popupblocked-openhere"
+                                onPress={() => {
+                                    if (popupBlockedData) loadUrlOrSearch(popupBlockedData.targetUri, true);
+                                    setPopupBlockedData(null);
+                                }}
+                                style={[styles.modalButton, { backgroundColor: theme.colors.primary }]}
+                            >
+                                <Text style={[styles.modalButtonText, { color: theme.colors.onPrimary }]}>Open Here</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+
+            {/* Permission Request Modal */}
+            <Modal visible={!!permissionData} transparent animationType="fade">
+                <View style={styles.modalOverlay}>
+                    <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
+                        <Text testID="permission-message" style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
+                            {`Allow ${permissionData?.permission} for ${permissionData?.uri}?`}
+                        </Text>
+                        <View style={styles.modalButtons}>
+                            <TouchableOpacity
+                                testID="permission-deny"
+                                onPress={() => {
+                                    geckoRef.current?.resolvePermission(permissionData?.requestId || '', false);
+                                    setPermissionData(null);
+                                }}
+                                style={[styles.modalButton, { backgroundColor: theme.colors.surfaceVariant }]}
+                            >
+                                <Text style={[styles.modalButtonText, { color: theme.colors.onSurface }]}>Deny</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                testID="permission-allow"
+                                onPress={() => {
+                                    geckoRef.current?.resolvePermission(permissionData?.requestId || '', true);
+                                    setPermissionData(null);
+                                }}
+                                style={[styles.modalButton, { backgroundColor: theme.colors.primary }]}
+                            >
+                                <Text style={[styles.modalButtonText, { color: theme.colors.onPrimary }]}>Allow</Text>
                             </TouchableOpacity>
                         </View>
                     </View>
@@ -788,8 +1353,52 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
     },
+    devPanel: {
+        position: 'absolute',
+        right: 8,
+        top: 8,
+        bottom: 8,
+        width: 380,
+        maxWidth: '92%',
+        borderRadius: 8,
+        borderWidth: StyleSheet.hairlineWidth,
+        padding: 8,
+        opacity: 0.97,
+    },
+    devPanelScroll: {
+        flex: 1,
+    },
+    devHeading: {
+        fontWeight: '700',
+        marginTop: 10,
+        marginBottom: 4,
+        fontSize: 13,
+    },
+    devMono: {
+        fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+        fontSize: 11,
+    },
+    devRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        flexWrap: 'wrap',
+    },
+    devInput: {
+        flex: 1,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderRadius: 4,
+        paddingHorizontal: 6,
+        paddingVertical: 4,
+        fontSize: 12,
+        minWidth: 120,
+    },
+    devButton: {
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 4,
+    },
     appBar: {
-        paddingTop: Platform.OS === 'ios' ? 50 : 8,
         paddingBottom: 8,
         paddingHorizontal: 8,
         shadowOffset: { width: 0, height: 2 },
@@ -864,6 +1473,9 @@ const styles = StyleSheet.create({
         fontSize: 13,
         textAlign: 'center',
     },
+    contentArea: {
+        flex: 1,
+    },
     geckoview: {
         flex: 1,
     },
@@ -914,3 +1526,21 @@ const styles = StyleSheet.create({
         fontSize: 15,
     },
 });
+
+/**
+ * The example app targets SDK 36, where Android enforces edge-to-edge:
+ * the window always draws behind the system status bar. The toolbar pads
+ * itself by the live top inset via useSafeAreaInsets — the deprecated
+ * StatusBar.currentHeight constant is captured once at module init and
+ * races the window-insets attachment, intermittently yielding zero and
+ * leaving the address bar underneath the status bar for the process's
+ * whole lifetime (the state in which taps on the toolbar die in system
+ * UI). The provider must wrap the component that reads the insets.
+ */
+export default function App(): React.JSX.Element {
+    return (
+        <SafeAreaProvider>
+            <BrowserApp />
+        </SafeAreaProvider>
+    );
+}

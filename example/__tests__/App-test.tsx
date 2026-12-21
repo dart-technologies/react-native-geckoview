@@ -5,8 +5,13 @@
 
 import React from 'react';
 // Import from 'pure' which doesn't auto-register afterEach cleanup hooks
-import { render, fireEvent, waitFor, act, RenderResult, cleanup } from '@testing-library/react-native/pure';
+import { render, fireEvent, RenderResult, cleanup } from '@testing-library/react-native/pure';
 import App from '../App';
+
+// The example app reads live window insets through safe-area-context; the
+// library ships its own jest mock (insets default to zero, overridable
+// per-test via mockUseSafeAreaInsets).
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 
 // Mock GeckoView with event handler support
 const mockGeckoViewRef = {
@@ -42,21 +47,21 @@ describe('App', () => {
         mockGeckoViewRef.setUserAgent.mockClear();
     });
 
-    afterEach(() => {
+    afterEach(async () => {
         // Clear all pending timers before doing cleanup
         jest.clearAllTimers();
         // Manual cleanup since we're using pure import
-        cleanup();
+        await cleanup();
         jest.useRealTimers();
         jest.restoreAllMocks();
     });
 
-    it('renders without crashing', () => {
-        render(<App />);
+    it('renders without crashing', async () => {
+        await render(<App />);
     });
 
-    it('renders GeckoView component', () => {
-        const { getByTestId }: RenderResult = render(<App />);
+    it('renders GeckoView component', async () => {
+        const { getByTestId }: RenderResult = await render(<App />);
         expect(getByTestId('geckoview')).toBeTruthy();
     });
 
@@ -65,41 +70,41 @@ describe('App', () => {
         // A dedicated "starts with default URL" test was causing timeout issues
         // due to testing-library cleanup interactions with fake timers.
 
-        it('allows editing URL when focused', () => {
-            const { getByPlaceholderText } = render(<App />);
+        it('allows editing URL when focused', async () => {
+            const { getByPlaceholderText } = await render(<App />);
             const input = getByPlaceholderText('Enter URL or search');
 
-            fireEvent.changeText(input, 'https://example.com');
+            await fireEvent.changeText(input, 'https://example.com');
             expect(input.props.value).toBe('https://example.com');
         });
 
-        it('loads URL on submit', () => {
-            const { getByPlaceholderText } = render(<App />);
+        it('loads URL on submit', async () => {
+            const { getByPlaceholderText } = await render(<App />);
             const input = getByPlaceholderText('Enter URL or search');
 
-            fireEvent.changeText(input, 'https://google.com');
-            fireEvent(input, 'submitEditing');
+            await fireEvent.changeText(input, 'https://google.com');
+            await fireEvent(input, 'submitEditing');
 
             // URL constructor adds trailing slash
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://google.com/');
         });
 
-        it('adds https:// prefix when missing', () => {
-            const { getByPlaceholderText } = render(<App />);
+        it('adds https:// prefix when missing', async () => {
+            const { getByPlaceholderText } = await render(<App />);
             const input = getByPlaceholderText('Enter URL or search');
 
-            fireEvent.changeText(input, 'example.com');
-            fireEvent(input, 'submitEditing');
+            await fireEvent.changeText(input, 'example.com');
+            await fireEvent(input, 'submitEditing');
 
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com/');
         });
 
-        it('performs Google search for invalid URLs', () => {
-            const { getByPlaceholderText } = render(<App />);
+        it('performs Google search for invalid URLs', async () => {
+            const { getByPlaceholderText } = await render(<App />);
             const input = getByPlaceholderText('Enter URL or search');
 
-            fireEvent.changeText(input, 'how to make coffee');
-            fireEvent(input, 'submitEditing');
+            await fireEvent.changeText(input, 'how to make coffee');
+            await fireEvent(input, 'submitEditing');
 
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith(
                 expect.stringContaining('google.com/search?q=how')
@@ -108,121 +113,518 @@ describe('App', () => {
     });
 
     describe('Location Change Events', () => {
-        it('updates URL bar on location change', () => {
-            const { getByTestId, getByPlaceholderText } = render(<App />);
+        it('updates URL bar on location change', async () => {
+            const { getByTestId, getByPlaceholderText } = await render(<App />);
             const geckoView = getByTestId('geckoview');
             const input = getByPlaceholderText('Enter URL or search');
 
             // Simulate location change event
-            fireEvent(geckoView, 'onGeckoLocationChange', {
+            await fireEvent(geckoView, 'onGeckoLocationChange', {
                 nativeEvent: { url: 'https://newsite.com/page' }
             });
 
             expect(input.props.value).toBe('https://newsite.com/page');
         });
 
-        it('ignores about:blank in URL updates', () => {
-            const { getByTestId, getByPlaceholderText } = render(<App />);
+        it('ignores about:blank in URL updates', async () => {
+            const { getByTestId, getByPlaceholderText } = await render(<App />);
             const geckoView = getByTestId('geckoview');
             const input = getByPlaceholderText('Enter URL or search');
 
             // First, set a real URL
-            fireEvent(geckoView, 'onGeckoLocationChange', {
+            await fireEvent(geckoView, 'onGeckoLocationChange', {
                 nativeEvent: { url: 'https://example.com' }
             });
             expect(input.props.value).toBe('https://example.com');
 
             // about:blank should be ignored
-            fireEvent(geckoView, 'onGeckoLocationChange', {
+            await fireEvent(geckoView, 'onGeckoLocationChange', {
                 nativeEvent: { url: 'about:blank' }
             });
             expect(input.props.value).toBe('https://example.com');
         });
 
-        it('ignores javascript: URLs in URL updates', () => {
-            const { getByTestId, getByPlaceholderText } = render(<App />);
+        it('ignores javascript: URLs in URL updates', async () => {
+            const { getByTestId, getByPlaceholderText } = await render(<App />);
             const geckoView = getByTestId('geckoview');
             const input = getByPlaceholderText('Enter URL or search');
 
-            fireEvent(geckoView, 'onGeckoLocationChange', {
+            await fireEvent(geckoView, 'onGeckoLocationChange', {
                 nativeEvent: { url: 'https://example.com' }
             });
 
-            fireEvent(geckoView, 'onGeckoLocationChange', {
+            await fireEvent(geckoView, 'onGeckoLocationChange', {
                 nativeEvent: { url: 'javascript:void(0)' }
             });
             expect(input.props.value).toBe('https://example.com');
         });
     });
 
-    describe('Navigation Controls', () => {
-        it('calls goBack when back button pressed', () => {
-            const { getByText } = render(<App />);
+    describe('Error Recovery Budget', () => {
+        const fireError = async (geckoView: any, uri: string) => {
+            await fireEvent(geckoView, 'onPageError', {
+                nativeEvent: { uri, errorCode: -2, errorCategory: 'Network', errorMessage: 'boom' }
+            });
+        };
 
-            fireEvent.press(getByText('◀'));
+        it('retries a failing https URI once, then surfaces the error', async () => {
+            const { getByTestId, queryByText } = await render(<App />);
+            const geckoView = getByTestId('geckoview');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireError(geckoView, 'https://flaky.example/');
+            // First failure: one automatic recovery attempt reloads the URI.
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+
+            await fireError(geckoView, 'https://flaky.example/');
+            // Second failure: the budget is spent — no further reload, error surfaces.
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+            expect(queryByText(/Network: boom/)).toBeTruthy();
+        });
+
+        it('does not retry non-http(s) error URIs at all', async () => {
+            const { getByTestId } = await render(<App />);
+            const geckoView = getByTestId('geckoview');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireError(geckoView, 'about:neterror?e=netReset');
+            await fireError(geckoView, 'file:///etc/passwd');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+        });
+
+        it('an explicit user re-entry resets the spent budget despite normalization', async () => {
+            const { getByTestId, getByPlaceholderText } = await render(<App />);
+            const geckoView = getByTestId('geckoview');
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            // Native reports the failing URI in NON-normalized form — no
+            // trailing slash. Pre-fix, the raw key and the normalized re-entry
+            // key diverged and the reset silently missed.
+            await fireError(geckoView, 'https://flaky.example');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+            await fireError(geckoView, 'https://flaky.example');
+            // Budget spent.
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+
+            // The user deliberately re-enters the address — without the scheme,
+            // so normalization must line up for the reset to land.
+            await fireEvent.changeText(input, 'flaky.example');
+            await fireEvent(input, 'submitEditing');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            // A fresh failure after the explicit re-entry gets a recovery attempt
+            // (loadUrlOrSearch normalizes before loading).
+            await fireError(geckoView, 'https://flaky.example');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
+        });
+
+        it('the budget is globally bounded — oldest keys are evicted past the cap', async () => {
+            const { getByTestId } = await render(<App />);
+            const geckoView = getByTestId('geckoview');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            // A hostile page minting distinct failing URIs: each earns exactly
+            // one retry, but the budget must not grow without bound.
+            for (let i = 0; i < 105; i++) {
+                await fireError(geckoView, `https://fail-${i}.invalid/`);
+            }
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(105);
+
+            // The first URI's key was evicted by the cap: failing again earns
+            // a fresh retry — proof the oldest entries leave the budget rather
+            // than accumulating for the component's lifetime.
+            mockGeckoViewRef.loadUrl.mockClear();
+            await fireError(geckoView, 'https://fail-0.invalid/');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+
+            // A still-resident key stays spent: a recent URI gets no retry at
+            // all on either re-fire — the budget remembers it.
+            mockGeckoViewRef.loadUrl.mockClear();
+            await fireError(geckoView, 'https://fail-104.invalid/');
+            await fireError(geckoView, 'https://fail-104.invalid/');
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+        });
+
+        it('the reload button resets the current URI budget', async () => {
+            const { getByTestId, getByText } = await render(<App />);
+            const geckoView = getByTestId('geckoview');
+
+            // Navigate somewhere, then spend its budget.
+            await fireEvent(geckoView, 'onGeckoLocationChange', {
+                nativeEvent: { url: 'https://flaky.example/' }
+            });
+            mockGeckoViewRef.loadUrl.mockClear();
+            await fireError(geckoView, 'https://flaky.example/');
+            await fireError(geckoView, 'https://flaky.example/');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+
+            // The user reloads explicitly — an intentional retry.
+            const reloadButton = getByText('↻');
+            await fireEvent.press(reloadButton);
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            // The next failure gets a recovery attempt again.
+            await fireError(geckoView, 'https://flaky.example/');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
+        });
+
+        it('a search-fallback submission also clears the spent budget', async () => {
+            const { getByTestId, getByPlaceholderText } = await render(<App />);
+            const geckoView = getByTestId('geckoview');
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireError(geckoView, 'https://flaky.example/');
+            await fireError(geckoView, 'https://flaky.example/');
+            // Budget spent.
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+
+            // The user submits something unparseable — a search, not a URL.
+            // It is still an explicit navigation and must clear the budget.
+            await fireEvent.changeText(input, 'flaky example search');
+            await fireEvent(input, 'submitEditing');
+
+            mockGeckoViewRef.loadUrl.mockClear();
+            await fireError(geckoView, 'https://flaky.example/');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
+        });
+
+        it('an about:blank submission loads verbatim — the Open Here popup path', async () => {
+            // Blocked-popup targets arrive through this same funnel: the
+            // parser must not https-prefix opaque schemes — "about:blank"
+            // became the meaningless https://about:blank and never loaded.
+            const { getByPlaceholderText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'about:blank');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('about:blank');
+        });
+
+        it('a bare domain still earns the https prefix', async () => {
+            const { getByPlaceholderText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'example.com');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com/');
+        });
+
+        it('a bare host with a port still earns the https prefix', async () => {
+            // "example.com:8443" satisfies the scheme production (dots are
+            // legal scheme characters), so a naive scheme test treats the
+            // host as a scheme and rejects the input. The numeric-port
+            // remainder is the giveaway of a bare host.
+            const { getByPlaceholderText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'example.com:8443');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com:8443/');
+        });
+
+        it('localhost with a port earns the https prefix', async () => {
+            const { getByPlaceholderText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'localhost:8080');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://localhost:8080/');
+        });
+
+        it('an about: URL with a fragment loads verbatim', async () => {
+            const { getByPlaceholderText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'about:blank#section');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('about:blank#section');
+        });
+
+        it('an uppercase ABOUT: submission still loads rather than erroring', async () => {
+            // The raw-input scheme comparison is lowercased by hand because
+            // the on-device URL polyfill may preserve case in protocol.
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'ABOUT:blank');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('about:blank');
+            expect(queryByText(/Cannot load/)).toBeNull();
+        });
+
+        it('a hostless address-bar submission surfaces feedback instead of silently swallowing', async () => {
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            // file:///x parses with no hostname — pre-fix it was dropped with
+            // no load and no feedback. Opaque about: URIs no longer reach this
+            // branch: they are genuinely loadable and go through.
+            await fireEvent.changeText(input, 'file:///etc/passwd');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Cannot load/)).toBeTruthy();
+        });
+
+        it('an opaque telephone URI is unsupported input, not a host:port pair', async () => {
+            // "tel:12345" satisfies the scheme production with a digits-only
+            // remainder — indistinguishable from "localhost:8080" by shape
+            // alone. The well-known scheme pins the reading: this is a
+            // telephone URI with no hostname, and rewriting it to
+            // https://tel:12345/ would silently navigate to a nonsense host
+            // instead of telling the user the input cannot load.
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'tel:12345');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Cannot load/)).toBeTruthy();
+        });
+
+        it('an opaque mailto URI surfaces the unsupported-input error', async () => {
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'mailto:someone@example.com');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Cannot load/)).toBeTruthy();
+        });
+
+        it('an explicitly qualified dotted scheme is never https-prefixed', async () => {
+            // "custom.scheme://host/path" already carries an explicit scheme
+            // separator. Because the scheme contains dots, the host:port
+            // heuristic would otherwise classify it as a bare host and load
+            // the meaningless "https://custom.scheme://host/path".
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'custom.scheme://host/path');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalledWith(
+                expect.stringContaining('https://custom.scheme')
+            );
+            // Custom schemes are not in the native gate's allowlist either,
+            // so the address bar surfaces the unsupported-input error rather
+            // than handing the load off to be silently dropped.
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Cannot load/)).toBeTruthy();
+        });
+
+        it('an explicitly qualified https URL with a port loads verbatim', async () => {
+            // The "://" rule must not break ordinary qualified input: the
+            // URL loads under its own scheme, never re-prefixed.
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'https://example.com:8443/path');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com:8443/path');
+            expect(queryByText(/Cannot load/)).toBeNull();
+        });
+
+        it('an uppercase explicit HTTPS scheme loads normalized', async () => {
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'HTTPS://EXAMPLE.COM');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com/');
+            expect(queryByText(/Cannot load/)).toBeNull();
+        });
+
+        it('a single-label host with a port still earns the https prefix', async () => {
+            // Ambiguous "name:digits" input resolves to host:port unless the
+            // label is a well-known non-network scheme: local-network hosts
+            // are commonly single labels, and rejecting them would break
+            // development workflows (loopback fixtures, LAN devices).
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'mylaptop:3000');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://mylaptop:3000/');
+            expect(queryByText(/Cannot load/)).toBeNull();
+        });
+
+        it('a dotted scheme without slashes is still read as host:port', async () => {
+            // "custom.scheme:8080" has no "://" separator, so the only
+            // reading left is a host named custom.scheme on port 8080 —
+            // the digits-remainder ambiguity resolution is documented in
+            // loadUrlOrSearch.
+            const { getByPlaceholderText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'custom.scheme:8080');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://custom.scheme:8080/');
+        });
+
+        it('a bare https:// scheme separator surfaces the unsupported-input error', async () => {
+            // "https://" is scheme-qualified but hostless: nothing about it
+            // can navigate anywhere. The hostless exemption exists for
+            // about:blank, not for hierarchical schemes — handing it to
+            // Gecko would bypass the validation the address bar exists for.
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'https://');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Cannot load/)).toBeTruthy();
+        });
+
+        it('a bare http:// scheme separator surfaces the unsupported-input error', async () => {
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'http://');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Cannot load/)).toBeTruthy();
+        });
+
+        it('an uppercase web URL still loads under RN polyfill emulation', async () => {
+            // jest runs on Node's spec-compliant URL, which cannot reproduce
+            // the RN polyfill's failure to extract hostnames from uppercase
+            // special schemes — the exact split that made this regression
+            // invisible to the suite. Emulate the polyfill for this one
+            // submission: a verbatim uppercase-scheme parse yields no
+            // hostname. If loadUrlOrSearch ever parses the verbatim input
+            // again instead of the scheme-lowercased form, this test fails.
+            const RealURL = global.URL;
+            class PolyfillEmulatedURL extends RealURL {
+                constructor(input: string) {
+                    super(input);
+                    if (/^HTTPS?:\/\//.test(input)) {
+                        Object.defineProperty(this, 'hostname', {
+                            value: '',
+                            configurable: true,
+                        });
+                    }
+                }
+            }
+            global.URL = PolyfillEmulatedURL as typeof RealURL;
+            try {
+                const { getByPlaceholderText, queryByText } = await render(<App />);
+                const input = getByPlaceholderText('Enter URL or search');
+                mockGeckoViewRef.loadUrl.mockClear();
+
+                await fireEvent.changeText(input, 'HTTPS://EXAMPLE.COM');
+                await fireEvent(input, 'submitEditing');
+
+                expect(queryByText(/Cannot load/)).toBeNull();
+                expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com/');
+            } finally {
+                global.URL = RealURL;
+            }
+        });
+    });
+
+    describe('Navigation Controls', () => {
+        it('calls goBack when back button pressed', async () => {
+            const { getByText } = await render(<App />);
+
+            await fireEvent.press(getByText('◀'));
             expect(mockGeckoViewRef.goBack).toHaveBeenCalled();
         });
 
-        it('calls goForward when forward button pressed', () => {
-            const { getByText } = render(<App />);
+        it('calls goForward when forward button pressed', async () => {
+            const { getByText } = await render(<App />);
 
-            fireEvent.press(getByText('▶'));
+            await fireEvent.press(getByText('▶'));
             expect(mockGeckoViewRef.goForward).toHaveBeenCalled();
         });
 
-        it('calls reload when reload button pressed', () => {
-            const { getByText } = render(<App />);
+        it('calls reload when reload button pressed', async () => {
+            const { getByText } = await render(<App />);
 
-            fireEvent.press(getByText('↻'));
+            await fireEvent.press(getByText('↻'));
             expect(mockGeckoViewRef.reload).toHaveBeenCalled();
         });
     });
 
     describe('Progress Events', () => {
-        it('updates progress on onGeckoProgressChange', () => {
-            const { getByTestId } = render(<App />);
+        it('updates progress on onGeckoProgressChange', async () => {
+            const { getByTestId } = await render(<App />);
             const geckoView = getByTestId('geckoview');
 
-            fireEvent(geckoView, 'onGeckoPageStart', {
+            await fireEvent(geckoView, 'onGeckoPageStart', {
                 nativeEvent: { url: 'https://example.com' }
             });
 
-            fireEvent(geckoView, 'onGeckoProgressChange', {
+            await fireEvent(geckoView, 'onGeckoProgressChange', {
                 nativeEvent: { progress: 50 }
             });
         });
 
-        it('handles page stop event', () => {
-            const { getByTestId } = render(<App />);
+        it('handles page stop event', async () => {
+            const { getByTestId } = await render(<App />);
             const geckoView = getByTestId('geckoview');
 
-            fireEvent(geckoView, 'onGeckoPageStart', {
+            await fireEvent(geckoView, 'onGeckoPageStart', {
                 nativeEvent: { url: 'https://example.com' }
             });
 
-            fireEvent(geckoView, 'onGeckoPageStop', {
+            await fireEvent(geckoView, 'onGeckoPageStop', {
                 nativeEvent: { success: true }
             });
         });
     });
 
     describe('Security Indicator', () => {
-        it('shows secure indicator for HTTPS', () => {
-            const { getByTestId, getByText } = render(<App />);
+        it('shows secure indicator for HTTPS', async () => {
+            const { getByTestId, getByText } = await render(<App />);
             const geckoView = getByTestId('geckoview');
 
-            fireEvent(geckoView, 'onGeckoSecurityChange', {
+            await fireEvent(geckoView, 'onGeckoSecurityChange', {
                 nativeEvent: { isSecure: true, host: 'example.com' }
             });
 
             expect(getByText('🔒')).toBeTruthy();
         });
 
-        it('shows insecure indicator for HTTP', () => {
-            const { getByTestId, getByText } = render(<App />);
+        it('shows insecure indicator for HTTP', async () => {
+            const { getByTestId, getByText } = await render(<App />);
             const geckoView = getByTestId('geckoview');
 
-            fireEvent(geckoView, 'onGeckoSecurityChange', {
+            await fireEvent(geckoView, 'onGeckoSecurityChange', {
                 nativeEvent: { isSecure: false, host: 'example.com' }
             });
 
@@ -231,14 +633,14 @@ describe('App', () => {
     });
 
     describe('Theme Toggle', () => {
-        it('toggles theme when theme button pressed', () => {
-            const { getByText } = render(<App />);
+        it('toggles theme when theme button pressed', async () => {
+            const { getByText } = await render(<App />);
 
             // Initial state is light mode, so icon is moon (🌙) to switch to dark
             const themeButton = getByText('🌙');
             expect(themeButton).toBeTruthy();
 
-            fireEvent.press(themeButton);
+            await fireEvent.press(themeButton);
 
             // After toggle to dark mode, icon should be sun (☀️)
             expect(getByText('☀️')).toBeTruthy();
@@ -246,26 +648,52 @@ describe('App', () => {
     });
 
     describe('User Agent Switching', () => {
-        it('sets desktop user agent', () => {
-            const { getByText } = render(<App />);
+        it('sets desktop user agent', async () => {
+            const { getByText } = await render(<App />);
 
-            fireEvent.press(getByText('🖥️'));
+            await fireEvent.press(getByText('🖥️'));
 
             expect(mockGeckoViewRef.setUserAgent).toHaveBeenCalledWith(
                 expect.stringContaining('X11; Linux x86_64')
             );
         });
 
-        it('resets to mobile user agent', () => {
-            const { getByText } = render(<App />);
+        it('resets to mobile user agent', async () => {
+            const { getByText } = await render(<App />);
 
             // First switch to desktop
-            fireEvent.press(getByText('🖥️'));
+            await fireEvent.press(getByText('🖥️'));
 
             // Then switch back to mobile
-            fireEvent.press(getByText('📱'));
+            await fireEvent.press(getByText('📱'));
 
             expect(mockGeckoViewRef.setUserAgent).toHaveBeenLastCalledWith('');
         });
+    });
+});
+
+describe('Narrow layout', () => {
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('keeps the address field and action buttons on narrow screens', async () => {
+        // 360dp is the width of a small phone in portrait — the width at
+        // which all eight buttons in one row left no room for the field.
+        const rn = require('react-native');
+        const spy = jest.spyOn(rn, 'useWindowDimensions').mockReturnValue({ width: 360, height: 640, scale: 2, fontScale: 1 });
+        const { getByTestId, queryAllByTestId }: RenderResult = await render(<App />);
+        expect(getByTestId('url-input')).toBeTruthy();
+        // All four action buttons still render — on the second row.
+        expect(queryAllByTestId('devtools-button')).toHaveLength(1);
+        expect(queryAllByTestId('theme-button')).toHaveLength(1);
+        expect(queryAllByTestId('desktop-button')).toHaveLength(1);
+        expect(queryAllByTestId('mobile-button')).toHaveLength(1);
+        spy.mockRestore();
+    });
+
+    it('renders action buttons exactly once on wide screens', async () => {
+        const { queryAllByTestId }: RenderResult = await render(<App />);
+        expect(queryAllByTestId('devtools-button')).toHaveLength(1);
     });
 });

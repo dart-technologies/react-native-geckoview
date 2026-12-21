@@ -10,14 +10,29 @@ class GeckoViewContentDelegate(
 
     override fun onTitleChange(session: GeckoSession, title: String?) {
         val safeTitle = title ?: ""
-        // Spatial Navigation Hack: Check for focus exit prefix
-        if (safeTitle.startsWith("__FOCUS_EXIT__:")) {
-            val direction = safeTitle.substringAfter("__FOCUS_EXIT__:")
+        // Legacy spatial-navigation focus-exit fallback, gated behind an
+        // explicit host opt-in: the document title is fully controlled by the
+        // page, so honoring this prefix by default hands any web content the
+        // trusted focus-exit signal. spatial-navigation 3.x and later signal
+        // through the native `focusExit` message in WebExtensionController,
+        // which pages cannot reach.
+        val legacyDirection =
+            if (GeckoSecurityConfig.current().allowLegacyTitleFocusExit &&
+                safeTitle.startsWith(FOCUS_EXIT_TITLE_PREFIX)
+            ) {
+                safeTitle.substringAfter(FOCUS_EXIT_TITLE_PREFIX).lowercase()
+                    .takeIf { isValidFocusExitDirection(it) }
+            } else {
+                null
+            }
+        if (legacyDirection != null) {
             val params = Arguments.createMap().apply {
-                putString("direction", direction.lowercase())
+                putString("direction", legacyDirection)
             }
             module.sendViewEvent(viewId, "onFocusExit", params)
         } else {
+            // A prefix-carrying title with no valid direction is ordinary page
+            // data, not a signal: it surfaces verbatim like any other title.
             val params = Arguments.createMap().apply {
                 putString("title", safeTitle)
             }
@@ -44,5 +59,38 @@ class GeckoViewContentDelegate(
             })
         }
         module.sendViewEvent(viewId, "onContextMenu", params)
+    }
+
+    override fun onCrash(session: GeckoSession) = onContentProcessGone(session, "crash")
+
+    override fun onKill(session: GeckoSession) = onContentProcessGone(session, "kill")
+
+    /**
+     * GeckoView has closed [session] because its content process died, so the
+     * view is blank and its media has stopped, and no pause or stop is
+     * guaranteed to follow. Give up the focus held for that media first, then
+     * tell JS, so the host can show an error and remount the view.
+     */
+    private fun onContentProcessGone(session: GeckoSession, reason: String) {
+        MediaDelegate.releaseFor(session)
+        val params = Arguments.createMap().apply {
+            putString("reason", reason)
+        }
+        module.sendViewEvent(viewId, "onContentProcessGone", params)
+    }
+
+    companion object {
+        internal const val FOCUS_EXIT_TITLE_PREFIX = "__FOCUS_EXIT__:"
+
+        private val FOCUS_EXIT_DIRECTIONS = setOf("up", "down", "left", "right")
+
+        /**
+         * The only directions the focus-exit signal may carry, matching the
+         * codegen spec's `'up' | 'down' | 'left' | 'right'` union. Shared by
+         * the legacy title path and the native messaging path so neither
+         * forwards attacker-chosen values the JS type claims cannot occur.
+         */
+        internal fun isValidFocusExitDirection(direction: String): Boolean =
+            direction in FOCUS_EXIT_DIRECTIONS
     }
 }
