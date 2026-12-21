@@ -14,11 +14,7 @@ import {
     Pressable,
     Alert,
     Modal,
-    ViewStyle,
-    TextStyle,
     StatusBar,
-    Animated,
-    Dimensions,
     Platform,
 } from 'react-native';
 import GeckoView, { GeckoViewRef } from 'react-native-geckoview';
@@ -710,13 +706,14 @@ export default function App(): React.JSX.Element {
     // Initial Load
     // ========================================================================
 
+    const initialUrlRef = useRef(inputUrl);
     useEffect(() => {
         // Load initial URL after component mounts
         const timer = setTimeout(() => {
-            loadUrlOrSearch(inputUrl);
+            loadUrlOrSearch(initialUrlRef.current);
         }, 500);
         return () => clearTimeout(timer);
-    }, []);
+    }, [loadUrlOrSearch]);
 
     // ========================================================================
     // Render
