@@ -1716,6 +1716,7 @@ class GeckoViewModuleTest {
         module.storePendingPermission("perm-1", result, pooledSession("s-perm-allow"))
 
         module.resolvePermission("perm-1", allow = true)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify {
             result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
@@ -1729,6 +1730,7 @@ class GeckoViewModuleTest {
         module.storePendingPermission("perm-1", result, pooledSession("s-perm-deny"))
 
         module.resolvePermission("perm-1", allow = false)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify {
             result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
@@ -1755,6 +1757,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setEnhancedTrackingProtectionLevel(2, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.resolve(null) }
     }
@@ -1766,6 +1769,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setEnhancedTrackingProtectionLevel(2, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("GECKO_RUNTIME", any<String>()) }
         verify(exactly = 0) { promise.resolve(any()) }
@@ -1778,6 +1782,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setEnhancedTrackingProtectionLevel(99, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("INVALID_ETP_LEVEL", any<String>()) }
     }
@@ -1796,6 +1801,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setEnhancedTrackingProtectionLevel(2, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("ETP_SET_FAILED", any<String>()) }
         verify(exactly = 0) { promise.resolve(any()) }
@@ -1814,6 +1820,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setCookieBannerMode(1, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("COOKIE_BANNER_SET_FAILED", any<String>()) }
         verify(exactly = 0) { promise.resolve(any()) }
@@ -1826,6 +1833,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setCookieBannerMode(0, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.resolve(null) }
     }
@@ -1837,6 +1845,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setCookieBannerMode(1, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("GECKO_RUNTIME", any<String>()) }
     }
@@ -1848,6 +1857,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setCookieBannerMode(42, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("INVALID_COOKIE_BANNER_MODE", any<String>()) }
     }
@@ -1863,6 +1873,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().sendWebExtensionMessage("s", "ext@x", "{}", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.resolve(null) }
     }
@@ -1874,6 +1885,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().sendWebExtensionMessage("s", "ext@x", "{}", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("WEB_EXTENSION_PORT_UNAVAILABLE", any<String>()) }
         verify(exactly = 0) { promise.resolve(any()) }
