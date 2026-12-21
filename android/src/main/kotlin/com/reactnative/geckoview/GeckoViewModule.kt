@@ -276,15 +276,21 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     @ReactMethod
     fun resolvePermission(requestId: String, allow: Boolean) {
-        // Same ordering as resolvePrompt: a misrouted prompt id must not
-        // strip this permission's deny-timeout.
-        pendingPermissions.remove(requestId)?.let { info ->
-            cancelTimeout(requestId)
-            info.result.complete(if (allow)
-                org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
-            else
-                org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
-            )
+        // Same threading contract as resolvePrompt: GeckoView's permission
+        // responses are @UiThread session state, and React invokes this on
+        // the native-modules thread. UiThreadUtil executes inline when the
+        // caller is already on the UI thread, so direct calls stay synchronous.
+        UiThreadUtil.runOnUiThread {
+            // Same ordering as resolvePrompt: a misrouted prompt id must not
+            // strip this permission's deny-timeout.
+            pendingPermissions.remove(requestId)?.let { info ->
+                cancelTimeout(requestId)
+                info.result.complete(if (allow)
+                    org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                else
+                    org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                )
+            }
         }
     }
 
@@ -329,49 +335,63 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         message: String,
         promise: Promise
     ) {
-        val sent = GeckoRuntimeManager.getWebExtensionController()
-            ?.sendMessage(sessionKey, extensionId, message) ?: false
-        if (sent) {
-            promise.resolve(null)
-        } else {
-            promise.reject(
-                "WEB_EXTENSION_PORT_UNAVAILABLE",
-                "No connected WebExtension port for the requested extension and session"
-            )
+        // WebExtension.Port is @UiThread in GeckoView, and React invokes this
+        // on the native-modules thread. The promise settles inside the hop.
+        UiThreadUtil.runOnUiThread {
+            val sent = GeckoRuntimeManager.getWebExtensionController()
+                ?.sendMessage(sessionKey, extensionId, message) ?: false
+            if (sent) {
+                promise.resolve(null)
+            } else {
+                promise.reject(
+                    "WEB_EXTENSION_PORT_UNAVAILABLE",
+                    "No connected WebExtension port for the requested extension and session"
+                )
+            }
         }
     }
 
     @ReactMethod
     fun setEnhancedTrackingProtectionLevel(level: Int, promise: Promise) {
-        try {
-            val runtime = GeckoRuntimeManager.getRuntime()
-            if (runtime == null) {
-                promise.reject("GECKO_RUNTIME", "GeckoRuntime is not initialized")
-                return
+        // ContentBlockingController methods are @UiThread/@HandlerThread in
+        // GeckoView — some assert the handler thread as their first
+        // instruction — and React invokes this on the native-modules thread.
+        // Off-thread calls were not crashes only because the catch below
+        // swallowed the assertion into a rejection: the setter never ran.
+        UiThreadUtil.runOnUiThread {
+            try {
+                val runtime = GeckoRuntimeManager.getRuntime()
+                if (runtime == null) {
+                    promise.reject("GECKO_RUNTIME", "GeckoRuntime is not initialized")
+                    return@runOnUiThread
+                }
+                ContentBlockingController(runtime).setEnhancedTrackingProtectionLevel(level)
+                promise.resolve(null)
+            } catch (e: IllegalArgumentException) {
+                promise.reject("INVALID_ETP_LEVEL", e.message ?: "Invalid ETP level")
+            } catch (e: Throwable) {
+                promise.reject("ETP_SET_FAILED", e.message ?: "Failed to set ETP level")
             }
-            ContentBlockingController(runtime).setEnhancedTrackingProtectionLevel(level)
-            promise.resolve(null)
-        } catch (e: IllegalArgumentException) {
-            promise.reject("INVALID_ETP_LEVEL", e.message ?: "Invalid ETP level")
-        } catch (e: Throwable) {
-            promise.reject("ETP_SET_FAILED", e.message ?: "Failed to set ETP level")
         }
     }
 
     @ReactMethod
     fun setCookieBannerMode(mode: Int, promise: Promise) {
-        try {
-            val runtime = GeckoRuntimeManager.getRuntime()
-            if (runtime == null) {
-                promise.reject("GECKO_RUNTIME", "GeckoRuntime is not initialized")
-                return
+        // Same threading contract as setEnhancedTrackingProtectionLevel.
+        UiThreadUtil.runOnUiThread {
+            try {
+                val runtime = GeckoRuntimeManager.getRuntime()
+                if (runtime == null) {
+                    promise.reject("GECKO_RUNTIME", "GeckoRuntime is not initialized")
+                    return@runOnUiThread
+                }
+                ContentBlockingController(runtime).setCookieBannerMode(mode)
+                promise.resolve(null)
+            } catch (e: IllegalArgumentException) {
+                promise.reject("INVALID_COOKIE_BANNER_MODE", e.message ?: "Invalid cookie banner mode")
+            } catch (e: Throwable) {
+                promise.reject("COOKIE_BANNER_SET_FAILED", e.message ?: "Failed to set cookie banner mode")
             }
-            ContentBlockingController(runtime).setCookieBannerMode(mode)
-            promise.resolve(null)
-        } catch (e: IllegalArgumentException) {
-            promise.reject("INVALID_COOKIE_BANNER_MODE", e.message ?: "Invalid cookie banner mode")
-        } catch (e: Throwable) {
-            promise.reject("COOKIE_BANNER_SET_FAILED", e.message ?: "Failed to set cookie banner mode")
         }
     }
 
