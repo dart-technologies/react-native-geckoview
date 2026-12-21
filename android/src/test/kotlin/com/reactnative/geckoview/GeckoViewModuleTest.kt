@@ -1421,6 +1421,61 @@ class GeckoViewModuleTest {
         verify(exactly = 0) { promise.resolve(any()) }
     }
 
+    // ========== native-modules-thread dispatch ==========
+    //
+    // React invokes module methods on the native-modules thread, and
+    // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
+    // thread. Every session-touching command must hop.
+
+    @Test
+    fun `loadUrl issued on the native-modules thread reaches the session on the UI thread`() {
+        val session: GeckoSession = mockk(relaxed = true)
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.isPlaybackAllowed() } returns true
+        every { GeckoSessionManager.getOpenSession("session-a") } returns session
+        var loadThread: Thread? = null
+        every { session.loadUri(any<String>()) } answers { loadThread = Thread.currentThread() }
+        val module = newModule()
+
+        val nativeModulesThread = Thread { module.loadUrl("session-a", "https://example.com") }
+        nativeModulesThread.start()
+        nativeModulesThread.join()
+        // Nothing yet: the command hopped rather than dying in the gate.
+        verify(exactly = 0) { session.loadUri(any<String>()) }
+
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify(exactly = 1) { session.loadUri("https://example.com") }
+        assertSame(android.os.Looper.getMainLooper().thread, loadThread)
+    }
+
+    @Test
+    fun `evaluateJavaScript issued on the native-modules thread reaches the bridge on the UI thread`() {
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.isPlaybackAllowed() } returns true
+        every { GeckoSessionManager.getOpenSession(any()) } returns mockk(relaxed = true)
+        mockkObject(GeckoRuntimeManager)
+        val controller: WebExtensionController = mockk(relaxed = true)
+        every { GeckoRuntimeManager.getWebExtensionController() } returns controller
+        var controllerThread: Thread? = null
+        every { controller.evaluateJavaScript(any(), any(), any()) } answers {
+            controllerThread = Thread.currentThread()
+            true
+        }
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        val nativeModulesThread = Thread { module.evaluateJavaScript("session-a", "1+1", promise) }
+        nativeModulesThread.start()
+        nativeModulesThread.join()
+        verify(exactly = 0) { controller.evaluateJavaScript(any(), any(), any()) }
+
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify(exactly = 1) { controller.evaluateJavaScript("session-a", "1+1", promise) }
+        assertSame(android.os.Looper.getMainLooper().thread, controllerThread)
+    }
+
     // ========== evaluateJavaScript — bridge connect-race retry ==========
     //
     // tryEvaluateJavaScript retries up to EVAL_BRIDGE_MAX_RETRIES (20 × 100ms)
@@ -1511,8 +1566,9 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         module.evaluateJavaScript("vimeo-tier", "player.currentTime", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
-        // Settled synchronously, before any retry could run.
+        // Settled on the first UI-thread pass, before any retry could run.
         verify(exactly = 1) { promise.reject("EVAL_BRIDGE_UNAVAILABLE", any<String>()) }
         assertFalse(GeckoSessionManager.getAllSessions().containsKey("vimeo-tier"))
 
@@ -1554,6 +1610,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().reload("s")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { session.reload() }
     }
@@ -1565,6 +1622,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().goBack("s")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { session.goBack() }
     }
@@ -1576,6 +1634,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().goForward("s")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { session.goForward() }
     }
@@ -1587,6 +1646,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().stop("s")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { session.stop() }
     }
@@ -1598,6 +1658,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().loadUrl("s", "https://example.com")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { session.loadUri("https://example.com") }
     }
@@ -1609,6 +1670,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession(any()) } returns session
 
         newModule().loadUrl("s", "javascript:alert(document.cookie)")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify(exactly = 0) { session.loadUri(any<String>()) }
         // A disallowed scheme must not even resolve a session.
@@ -1624,6 +1686,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().setUserAgent("s", "")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { settings.userAgentMode = org.mozilla.geckoview.GeckoSessionSettings.USER_AGENT_MODE_MOBILE }
         verify { settings.userAgentOverride = null }
@@ -1638,6 +1701,7 @@ class GeckoViewModuleTest {
         every { GeckoSessionManager.getOpenSession("s") } returns session
 
         newModule().setUserAgent("s", "CustomUA/1.0")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { settings.userAgentMode = org.mozilla.geckoview.GeckoSessionSettings.USER_AGENT_MODE_DESKTOP }
         verify { settings.userAgentOverride = "CustomUA/1.0" }
@@ -1652,6 +1716,7 @@ class GeckoViewModuleTest {
         module.storePendingPermission("perm-1", result, pooledSession("s-perm-allow"))
 
         module.resolvePermission("perm-1", allow = true)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify {
             result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
@@ -1665,6 +1730,7 @@ class GeckoViewModuleTest {
         module.storePendingPermission("perm-1", result, pooledSession("s-perm-deny"))
 
         module.resolvePermission("perm-1", allow = false)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify {
             result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
@@ -1691,6 +1757,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setEnhancedTrackingProtectionLevel(2, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.resolve(null) }
     }
@@ -1702,6 +1769,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setEnhancedTrackingProtectionLevel(2, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("GECKO_RUNTIME", any<String>()) }
         verify(exactly = 0) { promise.resolve(any()) }
@@ -1714,6 +1782,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setEnhancedTrackingProtectionLevel(99, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("INVALID_ETP_LEVEL", any<String>()) }
     }
@@ -1732,6 +1801,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setEnhancedTrackingProtectionLevel(2, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("ETP_SET_FAILED", any<String>()) }
         verify(exactly = 0) { promise.resolve(any()) }
@@ -1750,6 +1820,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setCookieBannerMode(1, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("COOKIE_BANNER_SET_FAILED", any<String>()) }
         verify(exactly = 0) { promise.resolve(any()) }
@@ -1762,6 +1833,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setCookieBannerMode(0, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.resolve(null) }
     }
@@ -1773,6 +1845,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setCookieBannerMode(1, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("GECKO_RUNTIME", any<String>()) }
     }
@@ -1784,6 +1857,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().setCookieBannerMode(42, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("INVALID_COOKIE_BANNER_MODE", any<String>()) }
     }
@@ -1799,6 +1873,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().sendWebExtensionMessage("s", "ext@x", "{}", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.resolve(null) }
     }
@@ -1810,6 +1885,7 @@ class GeckoViewModuleTest {
 
         val promise: Promise = mockk(relaxed = true)
         newModule().sendWebExtensionMessage("s", "ext@x", "{}", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("WEB_EXTENSION_PORT_UNAVAILABLE", any<String>()) }
         verify(exactly = 0) { promise.resolve(any()) }
