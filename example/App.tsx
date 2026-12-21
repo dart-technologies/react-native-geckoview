@@ -443,6 +443,15 @@ export default function App(): React.JSX.Element {
             } catch {
                 // Opaque shapes the polyfill rejects — load the verbatim form.
             }
+            // http/https are hierarchical schemes: one that parses hostless
+            // ("https://") or not at all cannot navigate anywhere, and belongs
+            // in the unsupported-input branch rather than being handed to
+            // Gecko. The hostless exemption is about:'s alone — about:blank
+            // is legitimately hostless.
+            if (scheme !== 'about' && (parsed === null || !parsed.hostname)) {
+                setError(`Cannot load "${trimmed}" from the address bar`);
+                return;
+            }
             setCurrentUri(parsed);
             geckoRef.current?.loadUrl(normalized);
         } else {
