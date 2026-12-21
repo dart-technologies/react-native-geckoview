@@ -21,6 +21,7 @@ android {
     namespace "com.reactnative.geckoview.example"
     def engine = new groovy.json.JsonSlurper().parse(rootProject.file("../../android/versions.json"))
     compileSdkVersion "android-${engine.compileSdk}.${engine.compileSdkMinor}"
+    ndkVersion rootProject.ext.ndkVersion
 
     defaultConfig {
         applicationId "com.reactnative.geckoview.example"
