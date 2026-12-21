@@ -1,4 +1,5 @@
-import { device, element, by, expect, waitFor } from 'detox';
+import { element, by, expect, waitFor } from 'detox';
+import { launchReady, openDevtools, runEvalExpect } from './helpers';
 
 /**
  * evaluateJavaScript coverage: the trusted-bridge round trip. Arithmetic
@@ -7,43 +8,27 @@ import { device, element, by, expect, waitFor } from 'detox';
  * native-modules thread.
  */
 
-async function openDevtools() {
-    await element(by.id('devtools-button')).tap();
-    await waitFor(element(by.id('devtools-panel'))).toBeVisible().withTimeout(8000);
-}
-
 describe('evaluateJavaScript', () => {
     beforeAll(async () => {
-        await device.launchApp({ newInstance: true });
+        await launchReady();
     });
 
     it('evaluates arithmetic and returns the result', async () => {
         await openDevtools();
 
-        await element(by.id('eval-input')).clearText();
-        await element(by.id('eval-input')).typeText('1+1');
-        await element(by.id('eval-run-button')).tap();
-
-        await waitFor(element(by.id('eval-result')))
-            .toHaveText('ok: 2')
-            .withTimeout(15000);
+        await runEvalExpect('1+1', 'ok: 2');
     });
 
     it('evaluates DOM access against the loaded document', async () => {
+        await openDevtools();
+
         // Navigate somewhere with a known document first.
-        await element(by.id('url-input')).clearText();
-        await element(by.id('url-input')).typeText('https://example.com');
+        await element(by.id('url-input')).replaceText('https://example.com');
         await element(by.id('url-input')).tapReturnKey();
         await waitFor(element(by.text('pageStop success=true')).atIndex(0))
             .toBeVisible()
             .withTimeout(20000);
 
-        await element(by.id('eval-input')).clearText();
-        await element(by.id('eval-input')).typeText('document.title');
-        await element(by.id('eval-run-button')).tap();
-
-        await waitFor(element(by.id('eval-result')))
-            .toHaveText('ok: "Example Domain"')
-            .withTimeout(15000);
+        await runEvalExpect('document.title', 'ok: "Example Domain"');
     });
 });

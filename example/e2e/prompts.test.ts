@@ -1,18 +1,14 @@
-import { device, element, by, expect, waitFor } from 'detox';
+import { element, by, expect, waitFor } from 'detox';
+import { launchReady, openDevtools } from './helpers';
 
 /**
  * JS dialog coverage: alert/confirm/prompt surface through the in-app modals
  * and resolve through resolvePrompt. The event log corroborates arrival.
  */
 
-async function openDevtools() {
-    await element(by.id('devtools-button')).tap();
-    await waitFor(element(by.id('devtools-panel'))).toBeVisible().withTimeout(8000);
-}
-
 describe('JS dialogs', () => {
     beforeAll(async () => {
-        await device.launchApp({ newInstance: true });
+        await launchReady();
     });
 
     it('surfaces alert() and resolves it via OK', async () => {

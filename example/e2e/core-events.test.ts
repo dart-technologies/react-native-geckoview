@@ -1,4 +1,5 @@
-import { device, element, by, expect, waitFor } from 'detox';
+import { element, by, expect, waitFor } from 'detox';
+import { launchReady, openDevtools } from './helpers';
 
 /**
  * Core event-pipeline coverage: navigation must produce the documented
@@ -9,11 +10,6 @@ import { device, element, by, expect, waitFor } from 'detox';
  * The dev-tools event log is the assertion surface.
  */
 
-async function openDevtools() {
-    await element(by.id('devtools-button')).tap();
-    await waitFor(element(by.id('devtools-panel'))).toBeVisible().withTimeout(8000);
-}
-
 async function navigateTo(url: string) {
     await element(by.id('url-input')).clearText();
     await element(by.id('url-input')).typeText(url);
@@ -22,7 +18,7 @@ async function navigateTo(url: string) {
 
 describe('Core event pipeline', () => {
     beforeAll(async () => {
-        await device.launchApp({ newInstance: true });
+        await launchReady();
     });
 
     it('fires pageStart, locationChange and pageStop for a navigation', async () => {
