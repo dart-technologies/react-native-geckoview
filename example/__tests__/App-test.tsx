@@ -486,6 +486,34 @@ describe('App', () => {
 
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://custom.scheme:8080/');
         });
+
+        it('a bare https:// scheme separator surfaces the unsupported-input error', async () => {
+            // "https://" is scheme-qualified but hostless: nothing about it
+            // can navigate anywhere. The hostless exemption exists for
+            // about:blank, not for hierarchical schemes — handing it to
+            // Gecko would bypass the validation the address bar exists for.
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'https://');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Cannot load/)).toBeTruthy();
+        });
+
+        it('a bare http:// scheme separator surfaces the unsupported-input error', async () => {
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'http://');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Cannot load/)).toBeTruthy();
+        });
     });
 
     describe('Navigation Controls', () => {
