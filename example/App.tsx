@@ -957,6 +957,11 @@ function BrowserApp(): React.JSX.Element {
                 </View>
             )}
 
+            {/* Content region — everything below the app bar. The devtools
+                panel anchors to this container, so it can never cover the
+                bar however tall the bar becomes (narrow two-row layout,
+                larger insets). */}
+            <View style={styles.contentArea}>
             {/* GeckoView */}
             <GeckoView
                 testID="geckoview"
@@ -1053,6 +1058,7 @@ function BrowserApp(): React.JSX.Element {
                     </ScrollView>
                 </View>
             )}
+            </View>
 
             {/* Prompt Modal */}
             <Modal visible={!!promptData} transparent animationType="fade">
@@ -1350,9 +1356,10 @@ const styles = StyleSheet.create({
     devPanel: {
         position: 'absolute',
         right: 8,
-        top: 64,
+        top: 8,
         bottom: 8,
         width: 380,
+        maxWidth: '92%',
         borderRadius: 8,
         borderWidth: StyleSheet.hairlineWidth,
         padding: 8,
@@ -1465,6 +1472,9 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 13,
         textAlign: 'center',
+    },
+    contentArea: {
+        flex: 1,
     },
     geckoview: {
         flex: 1,
