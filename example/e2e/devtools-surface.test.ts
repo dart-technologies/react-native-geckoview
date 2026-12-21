@@ -1,18 +1,14 @@
-import { device, element, by, expect, waitFor } from 'detox';
+import { element, by, expect, waitFor } from 'detox';
+import { launchReady, openDevtools } from './helpers';
 
 /**
  * Dev-tools surface coverage: snapshot capture, engine knobs, and the
  * error path.
  */
 
-async function openDevtools() {
-    await element(by.id('devtools-button')).tap();
-    await waitFor(element(by.id('devtools-panel'))).toBeVisible().withTimeout(8000);
-}
-
 describe('Devtools surface', () => {
     beforeAll(async () => {
-        await device.launchApp({ newInstance: true });
+        await launchReady();
     });
 
     it('captureSnapshot resolves to a file path', async () => {
