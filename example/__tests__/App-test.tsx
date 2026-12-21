@@ -5,7 +5,7 @@
 
 import React from 'react';
 // Import from 'pure' which doesn't auto-register afterEach cleanup hooks
-import { render, fireEvent, waitFor, act, RenderResult, cleanup } from '@testing-library/react-native/pure';
+import { render, fireEvent, RenderResult, cleanup } from '@testing-library/react-native/pure';
 import App from '../App';
 
 // Mock GeckoView with event handler support
@@ -175,6 +175,7 @@ describe('App', () => {
             await fireError(geckoView, 'https://flaky.example/');
             // Second failure: the budget is spent — no further reload, error surfaces.
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
+            expect(queryByText(/Network: boom/)).toBeTruthy();
         });
 
         it('does not retry non-http(s) error URIs at all', async () => {
