@@ -376,6 +376,115 @@ describe('App', () => {
             expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
             expect(queryByText(/Cannot load/)).toBeTruthy();
         });
+
+        it('an opaque telephone URI is unsupported input, not a host:port pair', async () => {
+            // "tel:12345" satisfies the scheme production with a digits-only
+            // remainder — indistinguishable from "localhost:8080" by shape
+            // alone. The well-known scheme pins the reading: this is a
+            // telephone URI with no hostname, and rewriting it to
+            // https://tel:12345/ would silently navigate to a nonsense host
+            // instead of telling the user the input cannot load.
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'tel:12345');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Cannot load/)).toBeTruthy();
+        });
+
+        it('an opaque mailto URI surfaces the unsupported-input error', async () => {
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'mailto:someone@example.com');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Cannot load/)).toBeTruthy();
+        });
+
+        it('an explicitly qualified dotted scheme is never https-prefixed', async () => {
+            // "custom.scheme://host/path" already carries an explicit scheme
+            // separator. Because the scheme contains dots, the host:port
+            // heuristic would otherwise classify it as a bare host and load
+            // the meaningless "https://custom.scheme://host/path".
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'custom.scheme://host/path');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalledWith(
+                expect.stringContaining('https://custom.scheme')
+            );
+            // Custom schemes are not in the native gate's allowlist either,
+            // so the address bar surfaces the unsupported-input error rather
+            // than handing the load off to be silently dropped.
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Cannot load/)).toBeTruthy();
+        });
+
+        it('an explicitly qualified https URL with a port loads verbatim', async () => {
+            // The "://" rule must not break ordinary qualified input: the
+            // URL loads under its own scheme, never re-prefixed.
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'https://example.com:8443/path');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com:8443/path');
+            expect(queryByText(/Cannot load/)).toBeNull();
+        });
+
+        it('an uppercase explicit HTTPS scheme loads normalized', async () => {
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'HTTPS://EXAMPLE.COM');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com/');
+            expect(queryByText(/Cannot load/)).toBeNull();
+        });
+
+        it('a single-label host with a port still earns the https prefix', async () => {
+            // Ambiguous "name:digits" input resolves to host:port unless the
+            // label is a well-known non-network scheme: local-network hosts
+            // are commonly single labels, and rejecting them would break
+            // development workflows (loopback fixtures, LAN devices).
+            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'mylaptop:3000');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://mylaptop:3000/');
+            expect(queryByText(/Cannot load/)).toBeNull();
+        });
+
+        it('a dotted scheme without slashes is still read as host:port', async () => {
+            // "custom.scheme:8080" has no "://" separator, so the only
+            // reading left is a host named custom.scheme on port 8080 —
+            // the digits-remainder ambiguity resolution is documented in
+            // loadUrlOrSearch.
+            const { getByPlaceholderText } = await render(<App />);
+            const input = getByPlaceholderText('Enter URL or search');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            await fireEvent.changeText(input, 'custom.scheme:8080');
+            await fireEvent(input, 'submitEditing');
+
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://custom.scheme:8080/');
+        });
     });
 
     describe('Navigation Controls', () => {
