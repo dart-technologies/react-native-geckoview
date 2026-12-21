@@ -19,7 +19,8 @@
     "@babel/runtime": "^7.26.0",
     "react": "19.3.0",
     "react-native": "0.88.0",
-    "react-native-geckoview": "link:../"
+    "react-native-geckoview": "link:../",
+    "react-native-safe-area-context": "^5.11.1"
   },
   "devDependencies": {
     "@babel/core": "^7.26.0",
