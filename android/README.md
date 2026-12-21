@@ -49,6 +49,6 @@ When `newArchEnabled=true`:
 
 ## Dependencies
 
-- GeckoView 143.0.20250908174027
-- Kotlin 1.9+
-- React Native 0.81+
+- GeckoView 162.0.20261214154921 (pinned in `versions.json`)
+- Kotlin compiler 2.4.20 / stdlib 2.4.21
+- React Native 0.88+

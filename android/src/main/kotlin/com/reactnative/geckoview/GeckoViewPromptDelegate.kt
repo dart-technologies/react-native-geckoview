@@ -11,50 +11,29 @@ class GeckoViewPromptDelegate(
     private val promptWrapperFactory: PromptWrapperFactory = DefaultPromptWrapperFactory()
 ) : GeckoSession.PromptDelegate {
 
+    companion object {
+        private const val TAG = "GeckoViewPromptDelegate"
+    }
+
     override fun onAlertPrompt(
         session: GeckoSession,
         prompt: GeckoSession.PromptDelegate.AlertPrompt
     ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
-        val message = prompt.message ?: ""
-        if (message.startsWith("__EVAL_RESULT__:") || message.startsWith("__EVAL_ERROR__:")) {
-            val parts = message.split(":", limit = 3)
-            if (parts.size >= 3) {
-                val type = parts[0]
-                val uuid = parts[1]
-                val payload = parts[2]
-                
-                if (type == "__EVAL_RESULT__") {
-                    module.resolveEval(uuid, payload, null)
-                } else {
-                    module.resolveEval(uuid, null, payload)
-                }
-                
-                // Use reflection to call confirm() since it's protected
-                try {
-                    val method = prompt.javaClass.getDeclaredMethod("confirm")
-                    method.isAccessible = true
-                    val response = method.invoke(prompt) as? GeckoSession.PromptDelegate.PromptResponse
-                    return GeckoResult.fromValue(response)
-                } catch (e: Exception) {
-                    return null
-                }
-            }
-        }
-        return handlePrompt(prompt, "onGeckoAlert", message, null)
+        return handlePrompt(prompt, "onGeckoAlert", prompt.message ?: "", null, session)
     }
 
     override fun onButtonPrompt(
         session: GeckoSession,
         prompt: GeckoSession.PromptDelegate.ButtonPrompt
     ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
-        return handlePrompt(prompt, "onGeckoConfirm", prompt.message, null)
+        return handlePrompt(prompt, "onGeckoConfirm", prompt.message, null, session)
     }
 
     override fun onTextPrompt(
         session: GeckoSession,
         prompt: GeckoSession.PromptDelegate.TextPrompt
     ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
-        return handlePrompt(prompt, "onGeckoPrompt", prompt.message, prompt.defaultValue)
+        return handlePrompt(prompt, "onGeckoPrompt", prompt.message, prompt.defaultValue, session)
     }
 
     override fun onPopupPrompt(
@@ -63,10 +42,32 @@ class GeckoViewPromptDelegate(
     ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
         val wrapper = promptWrapperFactory.createPopupPromptWrapper(prompt)
         val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+
+        // Same scheme gate as onNewSession (Class G4): until the fix the
+        // prompt path forwarded javascript:/data:/file: targets to host JS
+        // unfiltered even though the twin path dropped them. The prompt is
+        // answered with denial immediately — the page must not hang waiting
+        // for a decision we will never ask the host for.
+        if (!GeckoViewNavigationDelegate.isSafePopupUri(wrapper.targetUri)) {
+            GeckoLog.d(TAG, "Denying popup prompt with disallowed target scheme")
+            try {
+                result.complete(wrapper.respond(false))
+            } catch (e: Throwable) {
+                // Same treatment as every other settle path: a dead prompt
+                // object must not escape as an uncaught exception on the
+                // caller's thread — the session is already gone either way.
+                GeckoLog.w(TAG, "Error denying popup prompt", e)
+            }
+            return result
+        }
+
         val promptId = UUID.randomUUID().toString()
         
         @Suppress("UNCHECKED_CAST")
-        module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>)
+        if (!module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>, session)) {
+            // Already settled fail-closed — no host event for a dead prompt.
+            return result
+        }
 
         val params = Arguments.createMap().apply {
             putString("promptId", promptId)
@@ -87,7 +88,10 @@ class GeckoViewPromptDelegate(
         val promptId = UUID.randomUUID().toString()
         
         @Suppress("UNCHECKED_CAST")
-        module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>)
+        if (!module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>, session)) {
+            // Already settled fail-closed — no host event for a dead prompt.
+            return result
+        }
 
         val params = Arguments.createMap().apply {
             putString("promptId", promptId)
@@ -107,7 +111,10 @@ class GeckoViewPromptDelegate(
         val promptId = UUID.randomUUID().toString()
         
         @Suppress("UNCHECKED_CAST")
-        module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>)
+        if (!module.storePendingPrompt(promptId, wrapper, result as GeckoResult<Any>, session)) {
+            // Already settled fail-closed — no host event for a dead prompt.
+            return result
+        }
 
         val params = Arguments.createMap().apply {
             putString("promptId", promptId)
@@ -125,14 +132,18 @@ class GeckoViewPromptDelegate(
         prompt: Any,
         eventName: String,
         message: String?,
-        defaultValue: String?
+        defaultValue: String?,
+        session: GeckoSession,
     ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
         val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
         val promptId = UUID.randomUUID().toString()
-        
+
         // Cast result to Any for storage in module
         @Suppress("UNCHECKED_CAST")
-        module.storePendingPrompt(promptId, prompt, result as GeckoResult<Any>)
+        if (!module.storePendingPrompt(promptId, prompt, result as GeckoResult<Any>, session)) {
+            // Already settled fail-closed — no host event for a dead prompt.
+            return result
+        }
 
         val params = Arguments.createMap().apply {
             putString("promptId", promptId)

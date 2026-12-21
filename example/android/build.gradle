@@ -2,18 +2,20 @@
 
 buildscript {
     ext {
-        buildToolsVersion = "35.0.0"
-        minSdkVersion = 24  // React Native 0.81+ requires API 24+
-        compileSdkVersion = 35
-        targetSdkVersion = 35
+        buildToolsVersion = "37.0.0"
+        minSdkVersion = 26
+        compileSdkVersion = 37
+        targetSdkVersion = 36
+        ndkVersion = "27.1.12297006"
+        kotlinVersion = new groovy.json.JsonSlurper().parse(file("../../android/versions.json")).kotlin
     }
     repositories {
         google()
-        mavenCentral()  // jcenter() is deprecated
+        mavenCentral()
     }
     dependencies {
-        classpath("com.android.tools.build:gradle:8.9.1")
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10")
+        classpath("com.android.tools.build:gradle:9.2.1")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
     }
 }
 
@@ -23,7 +25,6 @@ plugins {
 
 allprojects {
     repositories {
-        mavenLocal()
         maven {
             // Android JSC is installed from npm
             url("$rootDir/../node_modules/jsc-android/dist")
@@ -31,9 +32,14 @@ allprojects {
 
         google()
         mavenCentral()  // jcenter() is deprecated
-        maven { url 'https://jitpack.io' }
         maven {
             url "https://maven.mozilla.org/maven2/"
         }
+        // No jitpack: it builds artifacts on demand from arbitrary GitHub
+        // repositories, and nothing in this project resolves from it — the
+        // only thing it can add here is a dependency-confusion path. mavenLocal
+        // is last so a poisoned ~/.m2 artifact cannot shadow official ones
+        // (first-hit wins in Gradle resolution).
+        mavenLocal()
     }
 }
