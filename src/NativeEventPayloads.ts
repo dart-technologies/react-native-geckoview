@@ -51,7 +51,8 @@ export interface MediaSessionActionPayload {
         | 'deactivated'
         | 'metadata'
         | 'positionstate'
-        | 'features';
+        | 'features'
+        | 'transportcommand';
     title?: string;
     artist?: string;
     album?: string;
@@ -78,6 +79,15 @@ export interface MediaSessionActionPayload {
     canSkipAd?: boolean;
     canNextTrack?: boolean;
     canPreviousTrack?: boolean;
+    /** `transportcommand` action: a platform-originated transport command
+     * (media key, launcher widget, voice) arrived. `command` is the wire
+     * name ('play' | 'pause' | 'stop' | 'seekforward' | 'seekback' |
+     * 'nexttrack' | 'previoustrack' | 'seekto'); `positionMs` accompanies
+     * 'seekto'. Commands the host listed in `interceptedMediaCommands` are
+     * emitted here but never execute by default — the host drives the
+     * imperative media API, which rides the identical control path. */
+    command?: string;
+    positionMs?: number;
 }
 
 export interface AlertPromptPayload {

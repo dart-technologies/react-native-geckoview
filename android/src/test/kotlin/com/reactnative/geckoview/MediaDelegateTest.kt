@@ -60,7 +60,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onPlay requests audio focus when handleAudioFocus is true`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
 
         verify { audioManager.requestAudioFocus(any<AudioFocusRequest>()) }
@@ -69,7 +69,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onPlay does not request audio focus when handleAudioFocus is false`() {
-        mediaDelegate = MediaDelegate(context, module, false, testViewId)
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
 
         verify(exactly = 0) { audioManager.requestAudioFocus(any<AudioFocusRequest>()) }
@@ -81,7 +81,7 @@ class MediaDelegateTest {
         // Focus is held for as long as anything plays: re-requesting for a
         // media session already tracked would abandon and retake focus,
         // interrupting other audio for nothing.
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         repeat(3) { mediaDelegate.onPlay(session, mediaSession) }
 
         verify(exactly = 1) { audioManager.requestAudioFocus(any<AudioFocusRequest>()) }
@@ -91,7 +91,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onPause abandons audio focus when handleAudioFocus is true`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onPause(session, mediaSession)
 
@@ -101,7 +101,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onPause does not abandon audio focus when handleAudioFocus is false`() {
-        mediaDelegate = MediaDelegate(context, module, false, testViewId)
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onPause(session, mediaSession)
 
@@ -111,7 +111,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onStop abandons audio focus when handleAudioFocus is true`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onStop(session, mediaSession)
 
@@ -121,7 +121,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onStop does not abandon audio focus when handleAudioFocus is false`() {
-        mediaDelegate = MediaDelegate(context, module, false, testViewId)
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onStop(session, mediaSession)
 
@@ -133,7 +133,7 @@ class MediaDelegateTest {
 
     @Test
     fun `release abandons the focus taken for active playback`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
 
         // The owning view or session goes away while the page is still playing.
@@ -144,7 +144,7 @@ class MediaDelegateTest {
 
     @Test
     fun `release abandons the request only once`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
 
         mediaDelegate.release()
@@ -155,7 +155,7 @@ class MediaDelegateTest {
 
     @Test
     fun `release leaves audio focus alone when the host manages it`() {
-        mediaDelegate = MediaDelegate(context, module, false, testViewId)
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
 
         mediaDelegate.release()
@@ -167,7 +167,7 @@ class MediaDelegateTest {
 
     @Test
     fun `a focus loss pauses the playing media session`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
 
         mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
@@ -177,7 +177,7 @@ class MediaDelegateTest {
 
     @Test
     fun `a delegate detached from its view keeps handling focus without sending events`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
 
         mediaDelegate.detachFromView()
@@ -192,7 +192,7 @@ class MediaDelegateTest {
 
     @Test
     fun `a delegate detached from its view takes focus again when the hidden page plays`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.detachFromView()
 
         mediaDelegate.onPlay(session, mediaSession)
@@ -203,7 +203,7 @@ class MediaDelegateTest {
 
     @Test
     fun `a view that binds the session keeps the focus held for media still playing`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.detachFromView()
         val nextModule: GeckoViewModule = mockk(relaxed = true)
@@ -225,7 +225,7 @@ class MediaDelegateTest {
     fun `a view that binds the session is told it is active and playing`() {
         // While no view showed the session its events went nowhere, and GeckoView
         // doesn't repeat them for a view that binds it later.
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.detachFromView()
         mediaDelegate.onActivated(session, mediaSession)
         mediaDelegate.onPlay(session, mediaSession)
@@ -242,7 +242,7 @@ class MediaDelegateTest {
 
     @Test
     fun `a view that binds a paused session is told only that it is active`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onActivated(session, mediaSession)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.detachFromView()
@@ -263,7 +263,7 @@ class MediaDelegateTest {
 
     @Test
     fun `a view that binds a deactivated session is told nothing`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onActivated(session, mediaSession)
         mediaDelegate.onDeactivated(session, mediaSession)
         mediaDelegate.detachFromView()
@@ -280,7 +280,7 @@ class MediaDelegateTest {
         // play sent just before a close can run after it. Neither may take
         // focus that nothing would give back, reach the view, or be told to a
         // view that binds the session once the pool reopens it.
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.release()
         every { session.isOpen } returns false
 
@@ -297,7 +297,7 @@ class MediaDelegateTest {
 
     @Test
     fun `turning focus handling off gives up the focus held for the page`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
 
         mediaDelegate.setHandleAudioFocus(false)
@@ -312,7 +312,7 @@ class MediaDelegateTest {
 
     @Test
     fun `turning focus handling on takes focus for media already playing`() {
-        mediaDelegate = MediaDelegate(context, module, false, testViewId)
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
 
         mediaDelegate.setHandleAudioFocus(true)
@@ -324,7 +324,7 @@ class MediaDelegateTest {
 
     @Test
     fun `turning focus handling on requests none while nothing plays`() {
-        mediaDelegate = MediaDelegate(context, module, false, testViewId)
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
 
         mediaDelegate.setHandleAudioFocus(true)
 
@@ -336,7 +336,7 @@ class MediaDelegateTest {
     @Test
     fun `turning focus handling off ends a duck the delegate applied`() {
         // The request it gives up never gets the AUDIOFOCUS_GAIN that would unmute.
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
         verify(exactly = 1) { mediaSession.muteAudio(true) }
@@ -348,7 +348,7 @@ class MediaDelegateTest {
 
     @Test
     fun `a pause during a duck unmutes the page for when it plays again`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
 
@@ -359,7 +359,7 @@ class MediaDelegateTest {
 
     @Test
     fun `focus coming back ends the duck, once`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
 
@@ -376,7 +376,7 @@ class MediaDelegateTest {
         // request exists to outlive the duck: the media stays muted until the
         // gain arrives — unmuting here would blast audio over whatever the
         // user is ducking for.
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
 
@@ -388,7 +388,7 @@ class MediaDelegateTest {
 
     @Test
     fun `an unchanged focus setting changes nothing`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
 
         mediaDelegate.setHandleAudioFocus(true)
@@ -403,7 +403,7 @@ class MediaDelegateTest {
         // whichever thread created it first.
         val request = slot<AudioFocusRequest>()
         every { audioManager.requestAudioFocus(capture(request)) } returns AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
 
         mediaDelegate.onPlay(session, mediaSession)
 
@@ -434,7 +434,7 @@ class MediaDelegateTest {
 
     @Test
     fun `all media actions emit events regardless of audio focus setting`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onPause(session, mediaSession)
         mediaDelegate.onStop(session, mediaSession)
@@ -444,7 +444,7 @@ class MediaDelegateTest {
 
     @Test
     fun `media session sequence - play pause play stop`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onPause(session, mediaSession)
         mediaDelegate.onPlay(session, mediaSession)
@@ -459,7 +459,7 @@ class MediaDelegateTest {
 
     @Test
     fun `typical playback session with audio focus`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
 
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onPause(session, mediaSession)
@@ -472,7 +472,7 @@ class MediaDelegateTest {
 
     @Test
     fun `typical playback session without audio focus`() {
-        mediaDelegate = MediaDelegate(context, module, false, testViewId)
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onPause(session, mediaSession)
         mediaDelegate.onPlay(session, mediaSession)
@@ -485,7 +485,7 @@ class MediaDelegateTest {
 
     @Test
     fun `rapid play-stop cycles`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         repeat(5) {
             mediaDelegate.onPlay(session, mediaSession)
             mediaDelegate.onStop(session, mediaSession)
@@ -500,7 +500,7 @@ class MediaDelegateTest {
 
     @Test
     fun `pause without prior play still emits event`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPause(session, mediaSession)
 
         verify { module.sendViewEvent(testViewId, "onMediaSessionAction", any()) }
@@ -509,7 +509,7 @@ class MediaDelegateTest {
 
     @Test
     fun `stop without prior play still emits event`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onStop(session, mediaSession)
 
         verify { module.sendViewEvent(testViewId, "onMediaSessionAction", any()) }
@@ -520,7 +520,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onActivated emits activated event`() {
-        mediaDelegate = MediaDelegate(context, module, false, testViewId)
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
         mediaDelegate.onActivated(session, mediaSession)
 
         verify { module.sendViewEvent(testViewId, "onMediaSessionAction", any()) }
@@ -528,7 +528,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onDeactivated abandons audio focus when handleAudioFocus is true`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onDeactivated(session, mediaSession)
 
@@ -538,7 +538,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onDeactivated does not abandon audio focus when handleAudioFocus is false`() {
-        mediaDelegate = MediaDelegate(context, module, false, testViewId)
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onDeactivated(session, mediaSession)
 
@@ -553,7 +553,7 @@ class MediaDelegateTest {
         every { audioManager.requestAudioFocus(any<AudioFocusRequest>()) } returns
             AudioManager.AUDIOFOCUS_REQUEST_GRANTED
 
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
 
         verify { audioManager.requestAudioFocus(any<AudioFocusRequest>()) }
@@ -565,7 +565,7 @@ class MediaDelegateTest {
         every { audioManager.requestAudioFocus(any<AudioFocusRequest>()) } returns
             AudioManager.AUDIOFOCUS_REQUEST_FAILED
 
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
 
         verify { audioManager.requestAudioFocus(any<AudioFocusRequest>()) }
@@ -576,7 +576,7 @@ class MediaDelegateTest {
 
     @Test
     fun `full media lifecycle - activated play pause play stop deactivated`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onActivated(session, mediaSession)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onPause(session, mediaSession)
@@ -589,7 +589,7 @@ class MediaDelegateTest {
 
     @Test
     fun `background app scenario - play deactivated reactivated play`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onDeactivated(session, mediaSession)
         mediaDelegate.onActivated(session, mediaSession)
@@ -607,7 +607,7 @@ class MediaDelegateTest {
         // the round-16 defect — must NOT be abandoned when only one of them
         // stops, or the survivor plays on with no duck/loss handling.
         val mediaSession2: MediaSession = mockk(relaxed = true)
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
 
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onPlay(session, mediaSession2)
@@ -632,7 +632,7 @@ class MediaDelegateTest {
         // page starts mid-duck must not blast over whatever the user is
         // being ducked for.
         val mediaSession2: MediaSession = mockk(relaxed = true)
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
         verify(exactly = 1) { mediaSession.muteAudio(true) }
@@ -653,7 +653,7 @@ class MediaDelegateTest {
         // unmute on pause is for the silence, not for the playback that
         // follows.
         val mediaSession2: MediaSession = mockk(relaxed = true)
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onPlay(session, mediaSession2)
         mediaDelegate.audioFocusChangeListener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
@@ -668,7 +668,7 @@ class MediaDelegateTest {
     @Test
     fun `deactivating one of two active media sessions still replays activated`() {
         val mediaSession2: MediaSession = mockk(relaxed = true)
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onActivated(session, mediaSession)
         mediaDelegate.onActivated(session, mediaSession2)
         mediaDelegate.onDeactivated(session, mediaSession)
@@ -683,7 +683,7 @@ class MediaDelegateTest {
     @Test
     fun `interleaved play pause from different sessions`() {
         val mediaSession2: MediaSession = mockk(relaxed = true)
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
 
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onPlay(session, mediaSession2)
@@ -697,7 +697,7 @@ class MediaDelegateTest {
 
     @Test
     fun `handle many rapid state changes without crash`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         repeat(100) { i ->
             when (i % 4) {
                 0 -> mediaDelegate.onPlay(session, mediaSession)
@@ -723,7 +723,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onPositionState emits positionstate action with position duration and rate`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
 
         mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 42.5, 1.5))
 
@@ -743,7 +743,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onPositionState records the latest state in the registry`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
 
         mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 10.0, 1.0))
         mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 20.0, 1.0))
@@ -753,7 +753,7 @@ class MediaDelegateTest {
 
     @Test
     fun `position state survives pause and stop because they are position-preserving`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 42.5, 1.0))
 
         mediaDelegate.onPause(session, mediaSession)
@@ -764,7 +764,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onFeatures emits decoded capabilities and the raw bitmask`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         val mask = MediaSession.Feature.PLAY or
             MediaSession.Feature.SEEK_TO or
             MediaSession.Feature.NEXT_TRACK
@@ -792,7 +792,7 @@ class MediaDelegateTest {
     @Test
     fun `features are tracked per media session so one element cannot hide another`() {
         val mediaSession2: MediaSession = mockk(relaxed = true)
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
 
         mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PLAY)
         mediaDelegate.onFeatures(session, mediaSession2, MediaSession.Feature.SEEK_TO)
@@ -803,7 +803,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onFullscreen updates internal state without emitting events`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         val element = MediaSession.ElementMetadata("https://example.com/v.mp4", 120.0, 1920, 1080, 1, 1)
 
         mediaDelegate.onFullscreen(session, mediaSession, true, element)
@@ -817,7 +817,7 @@ class MediaDelegateTest {
 
     @Test
     fun `onAudioSessionTypeChanged updates internal state without emitting events`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
 
         mediaDelegate.onAudioSessionTypeChanged(session, mediaSession, "content")
 
@@ -827,7 +827,7 @@ class MediaDelegateTest {
 
     @Test
     fun `deactivation drops the media session state with the element`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PLAY)
         mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 42.5, 1.0))
 
@@ -838,7 +838,7 @@ class MediaDelegateTest {
 
     @Test
     fun `release clears the state registry with everything else`() {
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PLAY)
         mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 42.5, 1.0))
 
@@ -850,7 +850,7 @@ class MediaDelegateTest {
     @Test
     fun `state stays independent when two elements report interleaved`() {
         val mediaSession2: MediaSession = mockk(relaxed = true)
-        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
 
         mediaDelegate.onPositionState(session, mediaSession, TestPositionState(100.0, 10.0, 1.0))
         mediaDelegate.onPositionState(session, mediaSession2, TestPositionState(200.0, 20.0, 2.0))
@@ -859,5 +859,136 @@ class MediaDelegateTest {
         assertEquals(null, mediaDelegate.mediaSessionStates[mediaSession])
         assertEquals(20.0, mediaDelegate.mediaSessionStates[mediaSession2]?.positionState?.position)
         assertEquals(200.0, mediaDelegate.mediaSessionStates[mediaSession2]?.positionState?.duration)
+    }
+
+    // --- Platform bridge + transport dispatch (v0.3.0 A2/A5/A6/A7) ---
+
+    @Test
+    fun `platform bridge is created lazily on first activation never before`() {
+        var created = false
+        val factory: (android.content.Context, GeckoMediaPlayer) -> androidx.media3.session.MediaSession = { _, _ ->
+            created = true
+            mockk(relaxed = true)
+        }
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, factory)
+
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PLAY)
+        assertEquals(false, created)
+
+        mediaDelegate.onActivated(session, mediaSession)
+        assertEquals(true, created)
+    }
+
+    @Test
+    fun `release tears down the platform session so the launcher surface dies with the GeckoSession`() {
+        val platformSession: androidx.media3.session.MediaSession = mockk(relaxed = true)
+        val factory: (android.content.Context, GeckoMediaPlayer) -> androidx.media3.session.MediaSession = { _, _ -> platformSession }
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, factory)
+        mediaDelegate.onActivated(session, mediaSession)
+
+        mediaDelegate.release()
+
+        verify { platformSession.release() }
+    }
+
+    @Test
+    fun `active media session is the most recently played element`() {
+        val mediaSession2: MediaSession = mockk(relaxed = true)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onActivated(session, mediaSession2)
+        mediaDelegate.onPlay(session, mediaSession)
+        assertEquals(mediaSession, mediaDelegate.activeMediaSession())
+        mediaDelegate.onPlay(session, mediaSession2)
+        assertEquals(mediaSession2, mediaDelegate.activeMediaSession())
+    }
+
+    @Test
+    fun `active media session falls back to most recently activated when nothing plays`() {
+        val mediaSession2: MediaSession = mockk(relaxed = true)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onActivated(session, mediaSession2)
+        mediaDelegate.onPause(session, mediaSession)
+
+        // Nothing playing: the surface reflects the most recently activated
+        // element rather than vanishing.
+        assertEquals(mediaSession2, mediaDelegate.activeMediaSession())
+    }
+
+    @Test
+    fun `active media session is null with no media at all`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        assertEquals(null, mediaDelegate.activeMediaSession())
+    }
+
+    @Test
+    fun `transport command emits the host event regardless of gating`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, 0L) // page declares nothing
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.PLAY)
+
+        verify {
+            module.sendViewEvent(
+                testViewId,
+                "onMediaSessionAction",
+                match<WritableMap> {
+                    it.getString("action") == "transportcommand" &&
+                        it.getString("command") == "play"
+                },
+            )
+        }
+    }
+
+    @Test
+    fun `feature-gated command is never dispatched into the page`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PAUSE) // no PLAY
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.PLAY)
+
+        verify(exactly = 0) { mediaSession.play() }
+    }
+
+    @Test
+    fun `allowed command dispatches into the active media session`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PLAY or MediaSession.Feature.SEEK_FORWARD)
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.PLAY)
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        verify { mediaSession.play() }
+        verify { mediaSession.seekForward() }
+    }
+
+    @Test
+    fun `seekTo converts milliseconds to seconds for the GeckoView control`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_TO)
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.seekTo(90_000L))
+
+        verify { mediaSession.seekTo(90.0, true) }
+    }
+
+    @Test
+    fun `transport command with no active media session is a no-op`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.PLAY)
+
+        verify(exactly = 0) { mediaSession.play() }
+        verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
     }
 }

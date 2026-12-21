@@ -12,6 +12,12 @@ interface NativeProps extends ViewProps {
     contentBlockingEnabled?: boolean;
     cookieBannerMode?: CodegenTypes.WithDefault<'reject' | 'accept' | 'none', 'none'>;
     desktopMode?: CodegenTypes.WithDefault<boolean, true>;
+    // Wire names of platform transport commands the host intercepts ('play',
+    // 'pause', 'stop', 'seekforward', 'seekback', 'nexttrack', 'previoustrack',
+    // 'seekto'). Intercepted commands are emitted in onMediaSessionAction
+    // (action 'transportcommand') but never executed by default — the host
+    // drives the imperative media API, which rides the identical control path.
+    interceptedMediaCommands?: ReadonlyArray<string>;
 
     // Event handlers matching types.ts
     onGeckoPageStart?: CodegenTypes.DirectEventHandler<{
@@ -41,6 +47,22 @@ interface NativeProps extends ViewProps {
         title?: string;
         artist?: string;
         album?: string;
+        artworkAvailable?: boolean;
+        position?: CodegenTypes.Double;
+        duration?: CodegenTypes.Double;
+        playbackRate?: CodegenTypes.Double;
+        features?: CodegenTypes.Double;
+        canPlay?: boolean;
+        canPause?: boolean;
+        canStop?: boolean;
+        canSeekTo?: boolean;
+        canSeekForward?: boolean;
+        canSeekBackward?: boolean;
+        canSkipAd?: boolean;
+        canNextTrack?: boolean;
+        canPreviousTrack?: boolean;
+        command?: string;
+        positionMs?: CodegenTypes.Double;
     }>;
     onGeckoAlert?: CodegenTypes.DirectEventHandler<{
         promptId: string;

@@ -141,6 +141,79 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         UiThreadUtil.runOnUiThread { openSession(sessionKey)?.goForward() }
     }
 
+    // --- Media transport control (v0.3.0 B2) ---
+    // Every method resolves the pooled session by key — deliberately not the
+    // view: background/pooled playback must stay controllable when no view
+    // is attached (U5). The control path is MediaDelegate.executeTransportControl,
+    // the identical path platform media keys ride, so kiosk/remote-management
+    // hosts observe no behavioral split.
+
+    private fun mediaTransport(sessionKey: String, command: TransportCommand, promise: Promise) {
+        if (!GeckoSessionManager.isPlaybackAllowed()) {
+            promise.reject(GeckoSessionManager.PLAYBACK_RESTRICTED, GeckoSessionManager.PLAYBACK_RESTRICTED_MESSAGE)
+            return
+        }
+        UiThreadUtil.runOnUiThread {
+            val session = GeckoSessionManager.getOpenSession(sessionKey)
+            if (session == null) {
+                promise.reject("SESSION_NOT_FOUND", "No open session for key: $sessionKey")
+                return@runOnUiThread
+            }
+            val delegate = session.mediaSessionDelegate as? MediaDelegate
+            if (delegate == null) {
+                promise.reject("MEDIA_UNAVAILABLE", "Session has no media delegate: $sessionKey")
+                return@runOnUiThread
+            }
+            if (delegate.activeMediaSession() == null) {
+                promise.reject("MEDIA_INACTIVE", "No active media in session: $sessionKey")
+                return@runOnUiThread
+            }
+            val executed = delegate.executeTransportControl(command)
+            if (executed) {
+                promise.resolve(null)
+            } else {
+                // The page never declared the capability — offering the
+                // control was the host's error, and it must be told.
+                promise.reject(
+                    "MEDIA_CAPABILITY_UNSUPPORTED",
+                    "Page has not declared support for: ${command.wireName}"
+                )
+            }
+        }
+    }
+
+    @ReactMethod
+    fun mediaPlay(sessionKey: String, promise: Promise) =
+        mediaTransport(sessionKey, TransportCommand.PLAY, promise)
+
+    @ReactMethod
+    fun mediaPause(sessionKey: String, promise: Promise) =
+        mediaTransport(sessionKey, TransportCommand.PAUSE, promise)
+
+    @ReactMethod
+    fun mediaStop(sessionKey: String, promise: Promise) =
+        mediaTransport(sessionKey, TransportCommand.STOP, promise)
+
+    @ReactMethod
+    fun mediaSeekTo(sessionKey: String, positionMs: Double, promise: Promise) =
+        mediaTransport(sessionKey, TransportCommand.seekTo(positionMs.toLong()), promise)
+
+    @ReactMethod
+    fun mediaSeekBy(sessionKey: String, deltaMs: Double, promise: Promise) =
+        mediaTransport(
+            sessionKey,
+            if (deltaMs >= 0) TransportCommand.SEEK_FORWARD else TransportCommand.SEEK_BACK,
+            promise
+        )
+
+    @ReactMethod
+    fun mediaNextTrack(sessionKey: String, promise: Promise) =
+        mediaTransport(sessionKey, TransportCommand.NEXT_TRACK, promise)
+
+    @ReactMethod
+    fun mediaPreviousTrack(sessionKey: String, promise: Promise) =
+        mediaTransport(sessionKey, TransportCommand.PREVIOUS_TRACK, promise)
+
     @ReactMethod
     fun stop(sessionKey: String) {
         if (!GeckoSessionManager.isPlaybackAllowed()) return
