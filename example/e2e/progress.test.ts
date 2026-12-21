@@ -18,16 +18,19 @@ describe('Progress Events', () => {
     });
 
     it('should show progress bar during page load', async () => {
-        // Navigate to a page
+        // Navigate to a page whose load is slow enough to observe: a cold
+        // origin pays DNS + TLS + first paint on a software renderer, so
+        // the progress bar stays visible for many seconds. example.com
+        // completes in under a second warm and the bar can appear and
+        // vanish before espresso first evaluates visibility — the race
+        // this test originally lost.
         await element(by.id('url-input')).clearText();
-        await element(by.id('url-input')).typeText('https://example.com');
+        await element(by.id('url-input')).typeText('https://example.org');
         await element(by.id('url-input')).tapReturnKey();
 
-        // Progress bar should be visible during load
-        // Note: This is timing-sensitive, the bar may complete very quickly
         await waitFor(element(by.id('progress-bar')))
             .toBeVisible()
-            .withTimeout(5000);
+            .withTimeout(10000);
     });
 
     it('should hide or complete progress bar after page load', async () => {

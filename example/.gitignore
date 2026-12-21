@@ -60,3 +60,7 @@ buck-out/
 
 # CocoaPods
 /ios/Pods/
+
+# Detox e2e local test-server artifacts
+e2e/.testserver.pid
+e2e/.testserver.log
