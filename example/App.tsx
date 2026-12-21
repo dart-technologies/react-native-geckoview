@@ -18,7 +18,7 @@ import {
     ScrollView,
     useWindowDimensions,
 } from 'react-native';
-import GeckoView, { GeckoViewRef } from 'react-native-geckoview';
+import GeckoView, { GeckoViewRef, MediaSessionActionPayload } from 'react-native-geckoview';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // ============================================================================
@@ -68,7 +68,6 @@ interface PageStopNativeEvent { success: boolean; }
 interface ProgressChangeNativeEvent { progress: number; }
 interface SecurityChangeNativeEvent { isSecure: boolean; host: string; }
 interface PageErrorNativeEvent { uri: string; errorCode: number; errorCategory: string; errorMessage: string; }
-interface MediaActionNativeEvent { action: 'play' | 'pause' | 'stop' | 'activated' | 'deactivated' | 'metadata'; title?: string; artist?: string; album?: string; }
 interface PromptNativeEvent { promptId: string; message: string; defaultValue?: string; }
 interface PopupNativeEvent { promptId: string; targetUri?: string; type: string; }
 interface PopupBlockedNativeEvent { targetUri?: string; }
@@ -671,7 +670,7 @@ function BrowserApp(): React.JSX.Element {
         }
     }, [isInputFocused, logEvent]);
 
-    const handleMediaAction = useCallback((e: { nativeEvent: MediaActionNativeEvent }) => {
+    const handleMediaAction = useCallback((e: { nativeEvent: MediaSessionActionPayload }) => {
         const { action, title, artist } = e.nativeEvent;
         console.log('🎵 Media action:', action);
         logEvent(`mediaAction ${action}`);
