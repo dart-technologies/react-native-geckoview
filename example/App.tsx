@@ -16,8 +16,10 @@ import {
     StatusBar,
     Platform,
     ScrollView,
+    useWindowDimensions,
 } from 'react-native';
 import GeckoView, { GeckoViewRef } from 'react-native-geckoview';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // ============================================================================
 // Types
@@ -248,18 +250,26 @@ interface BrowserAppBarProps {
     theme: Theme;
 }
 
-const BrowserAppBar: React.FC<BrowserAppBarProps> = ({ children, theme }) => (
-    <View style={[
-        styles.appBar,
-        {
-            backgroundColor: theme.colors.surface,
-            shadowColor: theme.colors.shadow,
-            borderBottomColor: theme.colors.border,
-        },
-    ]}>
-        {children}
-    </View>
-);
+const BrowserAppBar: React.FC<BrowserAppBarProps> = ({ children, theme }) => {
+    // Live window inset, not StatusBar.currentHeight: that constant is
+    // captured once at module load and intermittently resolves to zero
+    // when the read races the insets attachment — leaving the bar under
+    // the system status bar until the process dies.
+    const insets = useSafeAreaInsets();
+    return (
+        <View style={[
+            styles.appBar,
+            {
+                paddingTop: insets.top,
+                backgroundColor: theme.colors.surface,
+                shadowColor: theme.colors.shadow,
+                borderBottomColor: theme.colors.border,
+            },
+        ]}>
+            {children}
+        </View>
+    );
+};
 
 // ============================================================================
 // Progress Bar Component
@@ -297,7 +307,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({ progress, theme, visible, tes
 // Main App Component
 // ============================================================================
 
-export default function App(): React.JSX.Element {
+function BrowserApp(): React.JSX.Element {
     const geckoRef = useRef<GeckoViewRef>(null);
 
     // Theme state
@@ -338,6 +348,13 @@ export default function App(): React.JSX.Element {
     // The event log is the e2e assertion surface — every native event the
     // library emits lands here as a line the tests can read.
     const [devtoolsVisible, setDevtoolsVisible] = useState<boolean>(false);
+    // Eight toolbar buttons at 40dp plus gaps and padding exceed a narrow
+    // phone's width before the address field gets any — on screens under
+    // 500dp the action buttons move to a second row so the field stays
+    // usable. 500dp is the breakpoint: buttons+gaps+padding measure ~376dp
+    // and a usable field needs at least ~120dp.
+    const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+    const narrowLayout = windowWidth < 500;
     const [eventLog, setEventLog] = useState<string[]>([]);
     const [evalInput, setEvalInput] = useState<string>('1+1');
     const [evalResult, setEvalResult] = useState<string>('');
@@ -827,6 +844,45 @@ export default function App(): React.JSX.Element {
     // Render
     // ========================================================================
 
+    // The four action buttons render inline on wide screens and on a
+    // second toolbar row when narrow — see narrowLayout above.
+    const actionButtons = (
+        <>
+            {/* User Agent Mode Buttons */}
+            <IconButton
+                testID="desktop-button"
+                icon="🖥️"
+                onPress={setDesktopMode}
+                theme={theme}
+                active={userAgentMode === 'desktop'}
+            />
+            <IconButton
+                testID="mobile-button"
+                icon="📱"
+                onPress={setMobileMode}
+                theme={theme}
+                active={userAgentMode === 'mobile'}
+            />
+
+            {/* Theme Toggle */}
+            <IconButton
+                testID="theme-button"
+                icon={theme.mode === 'light' ? '🌙' : '☀️'}
+                onPress={toggleTheme}
+                theme={theme}
+            />
+
+            {/* Dev Tools Toggle */}
+            <IconButton
+                testID="devtools-button"
+                icon="🔧"
+                onPress={() => setDevtoolsVisible(v => !v)}
+                theme={theme}
+                active={devtoolsVisible}
+            />
+        </>
+    );
+
     return (
         <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
             <StatusBar
@@ -868,39 +924,13 @@ export default function App(): React.JSX.Element {
                         />
                     </View>
 
-                    {/* User Agent Mode Buttons */}
-                    <IconButton
-                        testID="desktop-button"
-                        icon="🖥️"
-                        onPress={setDesktopMode}
-                        theme={theme}
-                        active={userAgentMode === 'desktop'}
-                    />
-                    <IconButton
-                        testID="mobile-button"
-                        icon="📱"
-                        onPress={setMobileMode}
-                        theme={theme}
-                        active={userAgentMode === 'mobile'}
-                    />
-
-                    {/* Theme Toggle */}
-                    <IconButton
-                        testID="theme-button"
-                        icon={theme.mode === 'light' ? '🌙' : '☀️'}
-                        onPress={toggleTheme}
-                        theme={theme}
-                    />
-
-                    {/* Dev Tools Toggle */}
-                    <IconButton
-                        testID="devtools-button"
-                        icon="🔧"
-                        onPress={() => setDevtoolsVisible(v => !v)}
-                        theme={theme}
-                        active={devtoolsVisible}
-                    />
+                    {!narrowLayout && actionButtons}
                 </View>
+                {narrowLayout && (
+                    <View style={styles.appBarContent}>
+                        {actionButtons}
+                    </View>
+                )}
             </BrowserAppBar>
 
             {/* Progress Bar */}
@@ -1028,9 +1058,11 @@ export default function App(): React.JSX.Element {
             <Modal visible={!!promptData} transparent animationType="fade">
                 <View style={styles.modalOverlay}>
                     <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
-                        <Text style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
-                            {promptData?.message}
-                        </Text>
+                        <ScrollView style={{ maxHeight: windowHeight * 0.5 }}>
+                            <Text style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
+                                {promptData?.message}
+                            </Text>
+                        </ScrollView>
                         <TextInput
                             style={[
                                 styles.modalInput,
@@ -1080,9 +1112,11 @@ export default function App(): React.JSX.Element {
             <Modal visible={!!authData} transparent animationType="fade">
                 <View style={styles.modalOverlay}>
                     <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
-                        <Text style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
-                            {authData?.message}
-                        </Text>
+                        <ScrollView style={{ maxHeight: windowHeight * 0.5 }}>
+                            <Text style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
+                                {authData?.message}
+                            </Text>
+                        </ScrollView>
                         <TextInput
                             style={[
                                 styles.modalInput,
@@ -1148,9 +1182,11 @@ export default function App(): React.JSX.Element {
             <Modal visible={!!jsAlertData} transparent animationType="fade">
                 <View style={styles.modalOverlay}>
                     <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
-                        <Text testID="jsalert-message" style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
-                            {jsAlertData?.message}
-                        </Text>
+                        <ScrollView style={{ maxHeight: windowHeight * 0.5 }}>
+                            <Text testID="jsalert-message" style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
+                                {jsAlertData?.message}
+                            </Text>
+                        </ScrollView>
                         <View style={styles.modalButtons}>
                             <TouchableOpacity
                                 testID="jsalert-ok"
@@ -1171,9 +1207,11 @@ export default function App(): React.JSX.Element {
             <Modal visible={!!confirmData} transparent animationType="fade">
                 <View style={styles.modalOverlay}>
                     <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
-                        <Text testID="confirm-message" style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
-                            {confirmData?.message}
-                        </Text>
+                        <ScrollView style={{ maxHeight: windowHeight * 0.5 }}>
+                            <Text testID="confirm-message" style={[styles.modalTitle, { color: theme.colors.onSurface }]}>
+                                {confirmData?.message}
+                            </Text>
+                        </ScrollView>
                         <View style={styles.modalButtons}>
                             <TouchableOpacity
                                 testID="confirm-cancel"
@@ -1354,7 +1392,6 @@ const styles = StyleSheet.create({
         borderRadius: 4,
     },
     appBar: {
-        paddingTop: StatusBar.currentHeight ?? 8,
         paddingBottom: 8,
         paddingHorizontal: 8,
         shadowOffset: { width: 0, height: 2 },
@@ -1479,3 +1516,21 @@ const styles = StyleSheet.create({
         fontSize: 15,
     },
 });
+
+/**
+ * The example app targets SDK 36, where Android enforces edge-to-edge:
+ * the window always draws behind the system status bar. The toolbar pads
+ * itself by the live top inset via useSafeAreaInsets — the deprecated
+ * StatusBar.currentHeight constant is captured once at module init and
+ * races the window-insets attachment, intermittently yielding zero and
+ * leaving the address bar underneath the status bar for the process's
+ * whole lifetime (the state in which taps on the toolbar die in system
+ * UI). The provider must wrap the component that reads the insets.
+ */
+export default function App(): React.JSX.Element {
+    return (
+        <SafeAreaProvider>
+            <BrowserApp />
+        </SafeAreaProvider>
+    );
+}

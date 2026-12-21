@@ -8,6 +8,11 @@ import React from 'react';
 import { render, fireEvent, RenderResult, cleanup } from '@testing-library/react-native/pure';
 import App from '../App';
 
+// The example app reads live window insets through safe-area-context; the
+// library ships its own jest mock (insets default to zero, overridable
+// per-test via mockUseSafeAreaInsets).
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+
 // Mock GeckoView with event handler support
 const mockGeckoViewRef = {
     loadUrl: jest.fn(),
@@ -664,5 +669,31 @@ describe('App', () => {
 
             expect(mockGeckoViewRef.setUserAgent).toHaveBeenLastCalledWith('');
         });
+    });
+});
+
+describe('Narrow layout', () => {
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('keeps the address field and action buttons on narrow screens', async () => {
+        // 360dp is the width of a small phone in portrait — the width at
+        // which all eight buttons in one row left no room for the field.
+        const rn = require('react-native');
+        const spy = jest.spyOn(rn, 'useWindowDimensions').mockReturnValue({ width: 360, height: 640, scale: 2, fontScale: 1 });
+        const { getByTestId, queryAllByTestId }: RenderResult = await render(<App />);
+        expect(getByTestId('url-input')).toBeTruthy();
+        // All four action buttons still render — on the second row.
+        expect(queryAllByTestId('devtools-button')).toHaveLength(1);
+        expect(queryAllByTestId('theme-button')).toHaveLength(1);
+        expect(queryAllByTestId('desktop-button')).toHaveLength(1);
+        expect(queryAllByTestId('mobile-button')).toHaveLength(1);
+        spy.mockRestore();
+    });
+
+    it('renders action buttons exactly once on wide screens', async () => {
+        const { queryAllByTestId }: RenderResult = await render(<App />);
+        expect(queryAllByTestId('devtools-button')).toHaveLength(1);
     });
 });
