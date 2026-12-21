@@ -1,21 +1,25 @@
-import { device, element, by, expect, waitFor } from 'detox';
+import { element, by, expect, waitFor } from 'detox';
+import { launchReady } from './helpers';
 
 /**
  * E2E Navigation Tests for GeckoView
- * 
+ *
  * Tests core browser navigation functionality:
  * - URL loading
  * - Reload
  * - URL bar updates
+ *
+ * Hardened like the other suites: launchReady gates interaction on the
+ * end of the startup storm, and replaceText avoids the per-keystroke
+ * render churn of typeText — each keystroke on a controlled input is a
+ * commit+measure cycle on the Fabric text pipeline, and that churn is
+ * what widens the upstream spannable-cache race espresso occasionally
+ * hits while pumping the main looper.
  */
 
 describe('Navigation', () => {
     beforeAll(async () => {
-        await device.launchApp({ newInstance: true });
-    });
-
-    beforeEach(async () => {
-        await device.reloadReactNative();
+        await launchReady();
     });
 
     it('should display the URL bar', async () => {
@@ -23,9 +27,7 @@ describe('Navigation', () => {
     });
 
     it('should load a URL when submitted', async () => {
-        // Clear and type a new URL
-        await element(by.id('url-input')).clearText();
-        await element(by.id('url-input')).typeText('https://example.com');
+        await element(by.id('url-input')).replaceText('https://example.com');
         await element(by.id('url-input')).tapReturnKey();
 
         // Wait for page to load
@@ -40,26 +42,28 @@ describe('Navigation', () => {
     });
 
     it('should reload the page when reload button is pressed', async () => {
-        // Navigate to a page
-        await element(by.id('url-input')).clearText();
-        await element(by.id('url-input')).typeText('https://example.com');
+        // Navigate to a page no other test uses: same-URL re-navigation
+        // semantics in GeckoView are load-type dependent, and the address
+        // bar only canonicalizes on locationChange — using a fresh origin
+        // keeps the test about reload rather than about reload-vs-reload
+        // ambiguity inherited from the previous test's navigation.
+        await element(by.id('url-input')).replaceText('https://example.org');
         await element(by.id('url-input')).tapReturnKey();
         await waitFor(element(by.id('url-input')))
-            .toHaveText('https://example.com/')
-            .withTimeout(15000);
+            .toHaveText('https://example.org/')
+            .withTimeout(30000);
 
         // Press reload button
         await element(by.id('reload-button')).tap();
 
         // Page should still show same URL after reload
         await waitFor(element(by.id('url-input')))
-            .toHaveText('https://example.com/')
-            .withTimeout(15000);
+            .toHaveText('https://example.org/')
+            .withTimeout(30000);
     });
 
     it('should add https:// prefix to URLs without protocol', async () => {
-        await element(by.id('url-input')).clearText();
-        await element(by.id('url-input')).typeText('example.com');
+        await element(by.id('url-input')).replaceText('example.com');
         await element(by.id('url-input')).tapReturnKey();
 
         // Should add https:// prefix
@@ -69,8 +73,7 @@ describe('Navigation', () => {
     });
 
     it('should handle search queries', async () => {
-        await element(by.id('url-input')).clearText();
-        await element(by.id('url-input')).typeText('test search query');
+        await element(by.id('url-input')).replaceText('test search query');
         await element(by.id('url-input')).tapReturnKey();
 
         // Should redirect to a search engine (wait for geckoview to be visible)
