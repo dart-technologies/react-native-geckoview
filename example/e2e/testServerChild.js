@@ -1,3 +1,4 @@
+/* eslint-env node */
 /**
  * Hermetic origin child process — see testServer.ts for why this exists.
  * Plain JS so the detached child needs no ts-node bootstrap.
@@ -7,8 +8,117 @@ const http = require('http');
 const HTML = (name) =>
     `<!doctype html><html><head><title>${name}</title></head><body>${name}</body></html>`;
 
+// 30 s mono 8 kHz 16-bit PCM 440 Hz sine, synthesized in memory: no binary
+// asset in git, no ffmpeg dependency at test time, and PCM WAV is the one
+// container every Gecko build decodes. Duration is long enough for seek and
+// position-advance assertions, small enough (480 KB) to serve per request.
+function buildToneWav() {
+    const seconds = 30;
+    const rate = 8000;
+    const samples = seconds * rate;
+    const dataSize = samples * 2;
+    const buf = Buffer.alloc(44 + dataSize);
+    buf.write('RIFF', 0);
+    buf.writeUInt32LE(36 + dataSize, 4);
+    buf.write('WAVE', 8);
+    buf.write('fmt ', 12);
+    buf.writeUInt32LE(16, 16); // PCM fmt chunk size
+    buf.writeUInt16LE(1, 20); // PCM
+    buf.writeUInt16LE(1, 22); // mono
+    buf.writeUInt32LE(rate, 24);
+    buf.writeUInt32LE(rate * 2, 28); // byte rate
+    buf.writeUInt16LE(2, 32); // block align
+    buf.writeUInt16LE(16, 34); // bits per sample
+    buf.write('data', 36);
+    buf.writeUInt32LE(dataSize, 40);
+    for (let i = 0; i < samples; i++) {
+        // Amplitude envelope avoids the digital-silence heuristic some
+        // decoder paths use to treat a stream as inaudible.
+        const env = i % rate < rate / 2 ? 0.5 : 0.3;
+        const v = Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 32767 * env);
+        buf.writeInt16LE(v, 44 + i * 2);
+    }
+    return buf;
+}
+
+const TONE_WAV = buildToneWav();
+
+// The media page mirrors what a production media host does: metadata plus
+// action handlers wired so platform transport actually drives the element.
+// Every state transition is mirrored into window.__mediaProbe so tests can
+// read deterministic ground truth through evaluateJavaScript instead of
+// inferring playback from event timing.
+const MEDIA_HTML = `<!doctype html><html><head><title>media</title></head>
+<body>
+<audio id="player" src="/media/tone.wav" preload="auto" loop></audio>
+<script>
+const player = document.getElementById('player');
+const probe = { events: [], handlersFired: [] };
+window.__mediaProbe = probe;
+for (const ev of ['play', 'pause', 'seeked', 'ended', 'timeupdate']) {
+    player.addEventListener(ev, () => {
+        probe.events.push(ev + '@' + player.currentTime.toFixed(2));
+    });
+}
+if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({
+        title: 'Hermetic Tone',
+        artist: 'E2E Suite',
+        album: 'Test Album',
+    });
+    const wire = (action, fn) => {
+        try {
+            navigator.mediaSession.setActionHandler(action, (details) => {
+                probe.handlersFired.push(action);
+                fn(details);
+            });
+        } catch (e) { /* unsupported actions (e.g. stop) are fine */ }
+    };
+    wire('play', () => player.play());
+    wire('pause', () => player.pause());
+    wire('seekbackward', () => { player.currentTime = Math.max(0, player.currentTime - 5); });
+    wire('seekforward', () => { player.currentTime = Math.min(30, player.currentTime + 5); });
+    wire('previoustrack', () => { player.currentTime = 0; });
+    wire('nexttrack', () => { player.currentTime = 28; });
+    wire('seekto', (d) => { if (d.seekTime != null) player.currentTime = d.seekTime; });
+    wire('stop', () => { player.pause(); player.currentTime = 0; });
+    // Keep the platform position state fresh; Gecko also derives some of it
+    // from the element, but explicit updates are what real hosts ship.
+    const pushPosition = () => {
+        try {
+            navigator.mediaSession.setPositionState({
+                duration: player.duration || 30,
+                playbackRate: player.playbackRate || 1,
+                position: player.currentTime || 0,
+            });
+        } catch (e) {}
+    };
+    player.addEventListener('timeupdate', pushPosition);
+    player.addEventListener('seeked', pushPosition);
+    player.addEventListener('ratechange', pushPosition);
+}
+// Autoplay attempt on load: blocked by policy, which routes an autoplay
+// permission request to the host — auto-granted for this hermetic origin
+// in the example app, so playback starts without test choreography.
+player.play().catch((e) => { probe.events.push('playRejected:' + e.name); });
+<\/script></body></html>`;
+
 http.createServer((req, res) => {
     process.stdout.write(`req ${req.url}\n`);
+    if (req.url === '/media/tone.wav') {
+        res.writeHead(200, {
+            'content-type': 'audio/wav',
+            'content-length': TONE_WAV.length,
+            'accept-ranges': 'bytes',
+        });
+        res.end(TONE_WAV);
+        return;
+    }
+    if (req.url === '/media') {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end(MEDIA_HTML);
+        return;
+    }
     const name = req.url === '/two' ? 'two' : 'one';
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end(HTML(name));
