@@ -43,10 +43,41 @@ export interface PageErrorPayload {
 }
 
 export interface MediaSessionActionPayload {
-    action: 'play' | 'pause' | 'stop' | 'activated' | 'deactivated' | 'metadata';
+    action:
+        | 'play'
+        | 'pause'
+        | 'stop'
+        | 'activated'
+        | 'deactivated'
+        | 'metadata'
+        | 'positionstate'
+        | 'features';
     title?: string;
     artist?: string;
     album?: string;
+    /** `metadata` action: whether the page published artwork. Absence of
+     * artwork is explicit so hosts can choose their own fallback rather
+     * than guess from missing fields. The artwork image itself is not
+     * bridged. */
+    artworkAvailable?: boolean;
+    /** `positionstate` action: seconds, evented on state transitions —
+     * never polled. */
+    position?: number;
+    duration?: number;
+    playbackRate?: number;
+    /** `features` action: raw GeckoView capability bitmask plus decoded
+     * booleans. A capability is false when the page has not declared the
+     * action — controls the page cannot honor must not be offered. */
+    features?: number;
+    canPlay?: boolean;
+    canPause?: boolean;
+    canStop?: boolean;
+    canSeekTo?: boolean;
+    canSeekForward?: boolean;
+    canSeekBackward?: boolean;
+    canSkipAd?: boolean;
+    canNextTrack?: boolean;
+    canPreviousTrack?: boolean;
 }
 
 export interface AlertPromptPayload {
