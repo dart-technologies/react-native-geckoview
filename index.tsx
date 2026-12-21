@@ -65,6 +65,13 @@ interface NativeGeckoViewModule {
     setCookieBannerMode(mode: CookieBannerMode): Promise<void>;
     captureSnapshot(sessionKey: string): Promise<string>;
     evaluateJavaScript(sessionKey: string, code: string): Promise<EvaluateJavaScriptResult>;
+    mediaPlay(sessionKey: string): Promise<void>;
+    mediaPause(sessionKey: string): Promise<void>;
+    mediaStop(sessionKey: string): Promise<void>;
+    mediaSeekTo(sessionKey: string, positionMs: number): Promise<void>;
+    mediaSeekBy(sessionKey: string, deltaMs: number): Promise<void>;
+    mediaNextTrack(sessionKey: string): Promise<void>;
+    mediaPreviousTrack(sessionKey: string): Promise<void>;
 }
 
 const LINKING_ERROR =
@@ -225,6 +232,20 @@ const GeckoView = forwardRef<GeckoViewRef, GeckoViewProps>((props, ref) => {
             setCookieBannerMode: (mode) => GeckoViewModule.setCookieBannerMode(mode),
             loadUrl: (url) => GeckoViewModule.loadUrl(sessionKey, url),
             setUserAgent: (userAgent) => GeckoViewModule.setUserAgent(sessionKey, userAgent),
+            // Media transport control. These ride the identical native path as
+            // platform media keys, including the page-capability gate: a method
+            // rejects MEDIA_CAPABILITY_UNSUPPORTED when the page never declared
+            // the action, MEDIA_INACTIVE when nothing is playing, and
+            // SESSION_NOT_FOUND when the key has no open session. Pooled
+            // background sessions stay controllable — resolution is by key,
+            // not by attached view.
+            mediaPlay: () => GeckoViewModule.mediaPlay(sessionKey),
+            mediaPause: () => GeckoViewModule.mediaPause(sessionKey),
+            mediaStop: () => GeckoViewModule.mediaStop(sessionKey),
+            mediaSeekTo: (positionMs) => GeckoViewModule.mediaSeekTo(sessionKey, positionMs),
+            mediaSeekBy: (deltaMs) => GeckoViewModule.mediaSeekBy(sessionKey, deltaMs),
+            mediaNextTrack: () => GeckoViewModule.mediaNextTrack(sessionKey),
+            mediaPreviousTrack: () => GeckoViewModule.mediaPreviousTrack(sessionKey),
         }),
         [sessionKey]
     );
