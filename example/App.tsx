@@ -14,11 +14,7 @@ import {
     Pressable,
     Alert,
     Modal,
-    ViewStyle,
-    TextStyle,
     StatusBar,
-    Animated,
-    Dimensions,
     Platform,
 } from 'react-native';
 import GeckoView, { GeckoViewRef } from 'react-native-geckoview';
@@ -82,6 +78,24 @@ interface AuthNativeEvent { promptId: string; title?: string; message?: string; 
 
 // Cap on the error-recovery budget — see errorRecoveryAttempts below.
 const ERROR_RECOVERY_BUDGET_CAP = 100;
+
+// RFC 3986 scheme production, used to classify address-bar input.
+const SCHEME_PRODUCTION = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
+
+// Schemes the address bar can pass to loadUrl — the same set the native
+// navigation gate allowlists. Anything else the user qualifies explicitly
+// is unsupported input, surfaced in the error branch.
+const LOADABLE_SCHEMES = new Set(['http', 'https', 'about']);
+
+// Schemes that are always treated as schemes — never as host:port labels —
+// when input matches the scheme production. These resolve the ambiguity of
+// single-label "name:digits" input: "localhost:8080" is host:port, but
+// "tel:12345" is an opaque telephone URI, and a digits-only remainder
+// cannot tell the two apart.
+const WELL_KNOWN_NON_NETWORK_SCHEMES = new Set([
+    'about', 'tel', 'mailto', 'sms', 'smsto', 'callto', 'geo', 'market',
+    'intent', 'javascript', 'data', 'file', 'content', 'blob', 'ftp',
+]);
 
 const lightTheme: Theme = {
     mode: 'light',
@@ -372,25 +386,97 @@ export default function App(): React.JSX.Element {
         // recovery budget. Error-driven recovery passes userInitiated=false
         // and must never reset it.
         if (userInitiated) errorRecoveryAttempts.current.clear();
-        try {
-            const uri = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
-            if (uri.hostname) {
-                setCurrentUri(uri);
-                geckoRef.current?.loadUrl(uri.toString());
-            } else {
-                // Opaque or hostless URIs (about:blank, file:///x, and —
-                // critically — javascript:) parse but cannot be loaded from
-                // the address bar. Surface that instead of swallowing the
-                // submission.
+        // Whether input is scheme-qualified cannot be decided by the scheme
+        // production alone: "example.com:8443" and "localhost:8080" both
+        // satisfy it (dots and digits are legal scheme characters). The
+        // classification:
+        //
+        //   * Input with an explicit "://" separator is scheme-qualified,
+        //     ALWAYS — even a dotted scheme (custom.scheme://x). It is never
+        //     re-prefixed: https-prefixing it would produce the meaningless
+        //     "https://custom.scheme://x".
+        //   * A single label followed by digits ("localhost:8080",
+        //     "mylaptop:3000") is a bare host:port — UNLESS the label is a
+        //     well-known non-network scheme: "tel:12345" is an opaque
+        //     telephone URI, not a host named "tel", and belongs in the
+        //     unsupported-input branch rather than loading https://tel:12345/.
+        //   * A dotted label with a colon but no slashes
+        //     ("example.com:8443") is a bare host:port — the dotted-scheme
+        //     case is already captured by the "://" rule, so host:port is
+        //     the only reading left.
+        //
+        // Everything else matching the scheme production ("about:blank",
+        // "mailto:x@y.z") is scheme-qualified opaque input.
+        const schemeMatch = trimmed.match(SCHEME_PRODUCTION);
+        const remainder = schemeMatch ? trimmed.slice(schemeMatch[0].length) : '';
+        const hostAndPort = schemeMatch !== null
+            && !remainder.startsWith('//')
+            && !WELL_KNOWN_NON_NETWORK_SCHEMES.has(schemeMatch[1].toLowerCase())
+            && (schemeMatch[1].includes('.') || /^\d+([/?#]|$)/.test(remainder));
+
+        if (schemeMatch !== null && !hostAndPort) {
+            // Scheme-qualified input is never re-prefixed. Only the schemes
+            // the native navigation gate accepts can load from the address
+            // bar; anything else (tel:, file:, custom schemes, javascript:)
+            // is unsupported input — surfaced explicitly rather than silently
+            // dropped by the native gate or mangled by an https rewrite.
+            const scheme = schemeMatch[1].toLowerCase();
+            if (!LOADABLE_SCHEMES.has(scheme)) {
                 setError(`Cannot load "${trimmed}" from the address bar`);
                 return;
             }
-        } catch {
-            // Treat as search query
-            const searchQuery = encodeURIComponent(trimmed);
-            const fallback = new URL(`https://www.google.com/search?q=${searchQuery}`);
-            setCurrentUri(fallback);
-            geckoRef.current?.loadUrl(fallback.toString());
+            // Schemes are case-insensitive: normalize the prefix by hand
+            // rather than trusting the URL polyfill, whose opaque-URL
+            // behavior varies on-device. Normalize the remainder through the
+            // constructor when it parses (lowercasing, trailing slashes) —
+            // verbatim when it doesn't: opaque shapes like about:blank#x load
+            // fine even where the polyfill rejects them.
+            const schemeLowercased = `${scheme}:${remainder}`;
+            let normalized = schemeLowercased;
+            let parsed: URL | null = null;
+            try {
+                // Parse the scheme-normalized form rather than the verbatim
+                // input: the RN polyfill only recognizes lowercase http/https
+                // as special schemes, so hostname extraction — which the
+                // hostless validation below depends on — silently yields
+                // nothing for uppercase input like HTTPS://EXAMPLE.COM.
+                parsed = new URL(schemeLowercased);
+                normalized = parsed.toString();
+            } catch {
+                // Opaque shapes the polyfill rejects — load the verbatim form.
+            }
+            // http/https are hierarchical schemes: one that parses hostless
+            // ("https://") or not at all cannot navigate anywhere, and belongs
+            // in the unsupported-input branch rather than being handed to
+            // Gecko. The hostless exemption is about:'s alone — about:blank
+            // is legitimately hostless.
+            if (scheme !== 'about' && (parsed === null || !parsed.hostname)) {
+                setError(`Cannot load "${trimmed}" from the address bar`);
+                return;
+            }
+            setCurrentUri(parsed);
+            geckoRef.current?.loadUrl(normalized);
+        } else {
+            try {
+                // Bare hosts and host:port pairs earn the https prefix.
+                const uri = new URL(`https://${trimmed}`);
+                if (uri.hostname) {
+                    setCurrentUri(uri);
+                    geckoRef.current?.loadUrl(uri.toString());
+                } else {
+                    // Input that parses hostless even after prefixing cannot
+                    // be loaded from the address bar. Surface that instead of
+                    // swallowing the submission.
+                    setError(`Cannot load "${trimmed}" from the address bar`);
+                    return;
+                }
+            } catch {
+                // Not a host at all — treat as search query.
+                const searchQuery = encodeURIComponent(trimmed);
+                const fallback = new URL(`https://www.google.com/search?q=${searchQuery}`);
+                setCurrentUri(fallback);
+                geckoRef.current?.loadUrl(fallback.toString());
+            }
         }
         setError(null);
     }, []);
@@ -620,13 +706,14 @@ export default function App(): React.JSX.Element {
     // Initial Load
     // ========================================================================
 
+    const initialUrlRef = useRef(inputUrl);
     useEffect(() => {
         // Load initial URL after component mounts
         const timer = setTimeout(() => {
-            loadUrlOrSearch(inputUrl);
+            loadUrlOrSearch(initialUrlRef.current);
         }, 500);
         return () => clearTimeout(timer);
-    }, []);
+    }, [loadUrlOrSearch]);
 
     // ========================================================================
     // Render
