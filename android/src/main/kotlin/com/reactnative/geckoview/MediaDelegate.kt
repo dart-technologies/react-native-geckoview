@@ -51,6 +51,28 @@ class MediaDelegate(
     private val activatedMediaSessions = mutableSetOf<MediaSession>()
     private var focusRequest: AudioFocusRequest? = null
 
+    /**
+     * Per-media-session state consumed from the full delegate surface.
+     * Keyed by [MediaSession] so one deactivating element cannot hide
+     * another's state — the same correctness rule as playback tracking.
+     */
+    internal data class MediaSessionState(
+        var features: Long = 0,
+        var positionState: MediaSession.PositionState? = null,
+        var artworkAvailable: Boolean = false,
+        var fullscreen: Boolean = false,
+        var elementMetadata: MediaSession.ElementMetadata? = null,
+        var audioSessionType: String? = null
+    )
+
+    // Lives until the media session deactivates or the owning GeckoSession
+    // closes: pause and stop are position-preserving transitions, not the end
+    // of the element's capabilities or metadata.
+    internal val mediaSessionStates = mutableMapOf<MediaSession, MediaSessionState>()
+
+    private fun stateFor(mediaSession: MediaSession): MediaSessionState =
+        mediaSessionStates.getOrPut(mediaSession) { MediaSessionState() }
+
     // Internal so tests can deliver focus changes.
     internal val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -150,6 +172,7 @@ class MediaDelegate(
         GeckoLog.d(TAG, "onDeactivated called for MediaSession")
         unplay(mediaSession)
         activatedMediaSessions.remove(mediaSession)
+        mediaSessionStates.remove(mediaSession)
 
         if (handleAudioFocus && playingMediaSessions.isEmpty()) {
             abandonAudioFocus()
@@ -167,13 +190,78 @@ class MediaDelegate(
         meta: MediaSession.Metadata
     ) {
         GeckoLog.d(TAG, "onMetadata called")
+        // D2: the host is told whether the page published artwork rather than
+        // left to guess from missing fields. The artwork image itself is not
+        // bridged — conversion and transport are the artwork pipeline's job.
+        stateFor(mediaSession).artworkAvailable = meta.artwork != null
         val params = Arguments.createMap().apply {
             putString("action", "metadata")
             putString("title", meta.title)
             putString("artist", meta.artist)
             putString("album", meta.album)
+            putBoolean("artworkAvailable", meta.artwork != null)
         }
         module?.sendViewEvent(viewId, "onMediaSessionAction", params)
+    }
+
+    override fun onPositionState(
+        session: GeckoSession,
+        mediaSession: MediaSession,
+        positionState: MediaSession.PositionState
+    ) {
+        // Evented, never polled: GeckoView emits on transitions, so position
+        // reporting carries no idle cost (PRD F3).
+        stateFor(mediaSession).positionState = positionState
+        val params = Arguments.createMap().apply {
+            putString("action", "positionstate")
+            putDouble("position", positionState.position)
+            putDouble("duration", positionState.duration)
+            putDouble("playbackRate", positionState.playbackRate)
+        }
+        module?.sendViewEvent(viewId, "onMediaSessionAction", params)
+    }
+
+    override fun onFeatures(session: GeckoSession, mediaSession: MediaSession, features: Long) {
+        stateFor(mediaSession).features = features
+        // Decoded into booleans so hosts never touch the bitmask; the raw
+        // mask rides along for forward compatibility with future features.
+        val params = Arguments.createMap().apply {
+            putString("action", "features")
+            putDouble("features", features.toDouble())
+            putBoolean("canPlay", features and MediaSession.Feature.PLAY != 0L)
+            putBoolean("canPause", features and MediaSession.Feature.PAUSE != 0L)
+            putBoolean("canStop", features and MediaSession.Feature.STOP != 0L)
+            putBoolean("canSeekTo", features and MediaSession.Feature.SEEK_TO != 0L)
+            putBoolean("canSeekForward", features and MediaSession.Feature.SEEK_FORWARD != 0L)
+            putBoolean("canSeekBackward", features and MediaSession.Feature.SEEK_BACKWARD != 0L)
+            putBoolean("canSkipAd", features and MediaSession.Feature.SKIP_AD != 0L)
+            putBoolean("canNextTrack", features and MediaSession.Feature.NEXT_TRACK != 0L)
+            putBoolean("canPreviousTrack", features and MediaSession.Feature.PREVIOUS_TRACK != 0L)
+        }
+        module?.sendViewEvent(viewId, "onMediaSessionAction", params)
+    }
+
+    override fun onFullscreen(
+        session: GeckoSession,
+        mediaSession: MediaSession,
+        fullscreen: Boolean,
+        elementMetadata: MediaSession.ElementMetadata?
+    ) {
+        // Consumed internally for now: the fullscreen surface design is v0.4
+        // scope, and emitting a premature event shape would lock it in.
+        stateFor(mediaSession).apply {
+            this.fullscreen = fullscreen
+            this.elementMetadata = elementMetadata
+        }
+    }
+
+    override fun onAudioSessionTypeChanged(
+        session: GeckoSession,
+        mediaSession: MediaSession,
+        audioSessionType: String
+    ) {
+        // Likewise internal-only: focus-policy refinement is v0.4 scope.
+        stateFor(mediaSession).audioSessionType = audioSessionType
     }
 
     /**
@@ -187,6 +275,7 @@ class MediaDelegate(
         playingMediaSessions.clear()
         duckedMediaSessions.clear()
         activatedMediaSessions.clear()
+        mediaSessionStates.clear()
         if (handleAudioFocus) {
             abandonAudioFocus()
         }

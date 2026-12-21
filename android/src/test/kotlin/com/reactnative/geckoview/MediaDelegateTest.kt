@@ -709,4 +709,155 @@ class MediaDelegateTest {
 
         verify(exactly = 100) { module.sendViewEvent(testViewId, "onMediaSessionAction", any()) }
     }
+
+    // --- Full delegate surface consumption (positionstate/features/fullscreen) ---
+
+    /**
+     * `MediaSession.PositionState`'s constructor is protected, so tests
+     * subclass it — MockK mocks would leave the final fields at zero.
+     * Constructor order verified against the bytecode: duration, position,
+     * playbackRate.
+     */
+    private class TestPositionState(duration: Double, position: Double, playbackRate: Double) :
+        MediaSession.PositionState(duration, position, playbackRate)
+
+    @Test
+    fun `onPositionState emits positionstate action with position duration and rate`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 42.5, 1.5))
+
+        verify {
+            module.sendViewEvent(
+                testViewId,
+                "onMediaSessionAction",
+                match<WritableMap> {
+                    it.getString("action") == "positionstate" &&
+                        it.getDouble("duration") == 120.0 &&
+                        it.getDouble("position") == 42.5 &&
+                        it.getDouble("playbackRate") == 1.5
+                },
+            )
+        }
+    }
+
+    @Test
+    fun `onPositionState records the latest state in the registry`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 10.0, 1.0))
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 20.0, 1.0))
+
+        assertEquals(20.0, mediaDelegate.mediaSessionStates[mediaSession]?.positionState?.position)
+    }
+
+    @Test
+    fun `position state survives pause and stop because they are position-preserving`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 42.5, 1.0))
+
+        mediaDelegate.onPause(session, mediaSession)
+        assertEquals(42.5, mediaDelegate.mediaSessionStates[mediaSession]?.positionState?.position)
+        mediaDelegate.onStop(session, mediaSession)
+        assertEquals(42.5, mediaDelegate.mediaSessionStates[mediaSession]?.positionState?.position)
+    }
+
+    @Test
+    fun `onFeatures emits decoded capabilities and the raw bitmask`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        val mask = MediaSession.Feature.PLAY or
+            MediaSession.Feature.SEEK_TO or
+            MediaSession.Feature.NEXT_TRACK
+
+        mediaDelegate.onFeatures(session, mediaSession, mask)
+
+        verify {
+            module.sendViewEvent(
+                testViewId,
+                "onMediaSessionAction",
+                match<WritableMap> {
+                    it.getString("action") == "features" &&
+                        it.getDouble("features") == mask.toDouble() &&
+                        it.getBoolean("canPlay") &&
+                        it.getBoolean("canSeekTo") &&
+                        it.getBoolean("canNextTrack") &&
+                        !it.getBoolean("canPause") &&
+                        !it.getBoolean("canSkipAd") &&
+                        !it.getBoolean("canPreviousTrack")
+                },
+            )
+        }
+    }
+
+    @Test
+    fun `features are tracked per media session so one element cannot hide another`() {
+        val mediaSession2: MediaSession = mockk(relaxed = true)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PLAY)
+        mediaDelegate.onFeatures(session, mediaSession2, MediaSession.Feature.SEEK_TO)
+
+        assertEquals(MediaSession.Feature.PLAY, mediaDelegate.mediaSessionStates[mediaSession]?.features)
+        assertEquals(MediaSession.Feature.SEEK_TO, mediaDelegate.mediaSessionStates[mediaSession2]?.features)
+    }
+
+    @Test
+    fun `onFullscreen updates internal state without emitting events`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        val element = MediaSession.ElementMetadata("https://example.com/v.mp4", 120.0, 1920, 1080, 1, 1)
+
+        mediaDelegate.onFullscreen(session, mediaSession, true, element)
+
+        // Internal-only consumption: the fullscreen surface design is v0.4
+        // scope, and no premature event shape may leak into the API.
+        verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
+        assertEquals(true, mediaDelegate.mediaSessionStates[mediaSession]?.fullscreen)
+        assertSame(element, mediaDelegate.mediaSessionStates[mediaSession]?.elementMetadata)
+    }
+
+    @Test
+    fun `onAudioSessionTypeChanged updates internal state without emitting events`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+
+        mediaDelegate.onAudioSessionTypeChanged(session, mediaSession, "content")
+
+        verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
+        assertEquals("content", mediaDelegate.mediaSessionStates[mediaSession]?.audioSessionType)
+    }
+
+    @Test
+    fun `deactivation drops the media session state with the element`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PLAY)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 42.5, 1.0))
+
+        mediaDelegate.onDeactivated(session, mediaSession)
+
+        assertEquals(null, mediaDelegate.mediaSessionStates[mediaSession])
+    }
+
+    @Test
+    fun `release clears the state registry with everything else`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PLAY)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 42.5, 1.0))
+
+        mediaDelegate.release()
+
+        assertEquals(0, mediaDelegate.mediaSessionStates.size)
+    }
+
+    @Test
+    fun `state stays independent when two elements report interleaved`() {
+        val mediaSession2: MediaSession = mockk(relaxed = true)
+        mediaDelegate = MediaDelegate(context, module, true, testViewId)
+
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(100.0, 10.0, 1.0))
+        mediaDelegate.onPositionState(session, mediaSession2, TestPositionState(200.0, 20.0, 2.0))
+        mediaDelegate.onDeactivated(session, mediaSession)
+
+        assertEquals(null, mediaDelegate.mediaSessionStates[mediaSession])
+        assertEquals(20.0, mediaDelegate.mediaSessionStates[mediaSession2]?.positionState?.position)
+        assertEquals(200.0, mediaDelegate.mediaSessionStates[mediaSession2]?.positionState?.duration)
+    }
 }
