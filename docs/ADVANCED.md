@@ -303,7 +303,65 @@ assumes it stays ON.
 
 ---
 
-## 4. Performance Optimization
+## 4. Media playback and platform integration
+
+The library bridges the page's [Media Session API](https://developer.mozilla.org/en-US/docs/Web/API/Media_Session_API) both ways: page state flows out to JavaScript and to a platform media session, and platform transport (media keys, launcher widgets, voice) flows back in, feature-gated by what the page declares.
+
+### What the page publishes — `onMediaSessionAction`
+
+Every media event arrives on the view's `onMediaSessionAction` with an `action` field:
+
+| action | payload | when |
+|---|---|---|
+| `activated` / `deactivated` | — | a media session element comes up / goes away |
+| `play` / `pause` / `stop` | — | playback state transitions |
+| `metadata` | `title`, `artist`, `album`, `artworkAvailable` | the page publishes `MediaMetadata` |
+| `positionstate` | `position`, `duration`, `playbackRate` (seconds) | position-state transitions — evented, never polled |
+| `features` | `features` bitmask + `canPlay` … `canPreviousTrack` booleans | the page's declared action handlers change |
+| `transportcommand` | `command`, `positionMs` (seekto only) | a platform-originated transport command arrived |
+
+State is tracked per media session inside the page, not per view: a page with several media elements reports each element faithfully, and one element pausing can't hide another's state. `artworkAvailable` is explicit honesty about the absence of artwork — the artwork image itself is deliberately not bridged (extraction alternatives fail worse for DRM and backgrounded playback; hosts that need artwork should source it from their catalog, keyed by the metadata).
+
+### Imperative control — the ref API
+
+```typescript
+await geckoRef.current?.mediaPlay();
+await geckoRef.current?.mediaPause();
+await geckoRef.current?.mediaStop();
+await geckoRef.current?.mediaSeekTo(15000);  // ms, absolute
+await geckoRef.current?.mediaSeekBy(5000);   // ms, signed — negative seeks back
+await geckoRef.current?.mediaNextTrack();
+await geckoRef.current?.mediaPreviousTrack();
+```
+
+All seven reject when no media session is active, and ride the exact control path platform media keys use — including the page-feature gate: a command the page never declared a handler for does not execute (the promise still resolves; the command is a no-op). This is deliberate: kiosk and remote-management hosts drive paths identical to physical keys, so behavior can't diverge between input modes. GeckoView exposes no playback-rate setter — rate control is a page-side concern (`playbackRate` in the page, observable through `positionstate`).
+
+### Platform transport inbound — and intercepting it
+
+While media is active the library publishes a platform media session, so hardware media keys, steering-wheel controls, and voice transport route into the page automatically. Every inbound command is first emitted as `transportcommand`, then executed — unless the host intercepts it:
+
+```tsx
+<GeckoView
+  interceptedMediaCommands={['nexttrack', 'previoustrack']}
+  onMediaSessionAction={(e) => {
+    const { action, command } = e.nativeEvent;
+    if (action === 'transportcommand' && command === 'nexttrack') {
+      myPlaylist.advance();               // host-owned queue
+      geckoRef.current?.mediaPlay();      // same control path as the key
+    }
+  }}
+/>
+```
+
+An intercepted command never executes by default. Use this when the transport meaning belongs to the host (playlists, livestreams where "next" means a channel change) rather than the page.
+
+### Audio focus
+
+`handleAudioFocus` (see Session Management) interacts with the media bridge as expected: focus loss pauses playing media at the GeckoView layer, ducking mutes instead of pausing, and the platform session's state reflects the pause so lock-screen and launcher surfaces stay truthful. The library never auto-resumes after a focus loss — resumption is the page's or the host's explicit choice, matching the no-auto-resume rule of the AAOS playback gate.
+
+---
+
+## 5. Performance Optimization
 
 ### Session Management
 
@@ -369,7 +427,7 @@ function ResilientBrowser() {
 
 ---
 
-## 5. Fabric (New Architecture)
+## 6. Fabric (New Architecture)
 
 `react-native-geckoview` **requires** the New Architecture (Fabric) on
 React Native 0.85+. Paper is not supported.
