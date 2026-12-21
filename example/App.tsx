@@ -458,10 +458,16 @@ export default function App(): React.JSX.Element {
             // constructor when it parses (lowercasing, trailing slashes) —
             // verbatim when it doesn't: opaque shapes like about:blank#x load
             // fine even where the polyfill rejects them.
-            let normalized = `${scheme}:${remainder}`;
+            const schemeLowercased = `${scheme}:${remainder}`;
+            let normalized = schemeLowercased;
             let parsed: URL | null = null;
             try {
-                parsed = new URL(trimmed);
+                // Parse the scheme-normalized form rather than the verbatim
+                // input: the RN polyfill only recognizes lowercase http/https
+                // as special schemes, so hostname extraction — which the
+                // hostless validation below depends on — silently yields
+                // nothing for uppercase input like HTTPS://EXAMPLE.COM.
+                parsed = new URL(schemeLowercased);
                 normalized = parsed.toString();
             } catch {
                 // Opaque shapes the polyfill rejects — load the verbatim form.

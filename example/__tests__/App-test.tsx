@@ -514,6 +514,42 @@ describe('App', () => {
             expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
             expect(queryByText(/Cannot load/)).toBeTruthy();
         });
+
+        it('an uppercase web URL still loads under RN polyfill emulation', async () => {
+            // jest runs on Node's spec-compliant URL, which cannot reproduce
+            // the RN polyfill's failure to extract hostnames from uppercase
+            // special schemes — the exact split that made this regression
+            // invisible to the suite. Emulate the polyfill for this one
+            // submission: a verbatim uppercase-scheme parse yields no
+            // hostname. If loadUrlOrSearch ever parses the verbatim input
+            // again instead of the scheme-lowercased form, this test fails.
+            const RealURL = global.URL;
+            class PolyfillEmulatedURL extends RealURL {
+                constructor(input: string) {
+                    super(input);
+                    if (/^HTTPS?:\/\//.test(input)) {
+                        Object.defineProperty(this, 'hostname', {
+                            value: '',
+                            configurable: true,
+                        });
+                    }
+                }
+            }
+            global.URL = PolyfillEmulatedURL as typeof RealURL;
+            try {
+                const { getByPlaceholderText, queryByText } = await render(<App />);
+                const input = getByPlaceholderText('Enter URL or search');
+                mockGeckoViewRef.loadUrl.mockClear();
+
+                await fireEvent.changeText(input, 'HTTPS://EXAMPLE.COM');
+                await fireEvent(input, 'submitEditing');
+
+                expect(queryByText(/Cannot load/)).toBeNull();
+                expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com/');
+            } finally {
+                global.URL = RealURL;
+            }
+        });
     });
 
     describe('Navigation Controls', () => {
