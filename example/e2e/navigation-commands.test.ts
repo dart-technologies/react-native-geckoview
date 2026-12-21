@@ -1,5 +1,6 @@
 import { element, by, expect, waitFor } from 'detox';
 import { launchReady, openDevtools } from './helpers';
+import { PAGE_ONE, PAGE_TWO } from './testServer';
 
 /**
  * Navigation-command coverage: goBack/goForward/stop — the commands whose
@@ -21,29 +22,31 @@ describe('Navigation commands', () => {
     it('goBack returns to the previous page and goForward re-advances', async () => {
         await openDevtools();
 
-        await navigateTo('https://example.com');
-        await waitFor(element(by.text('locationChange https://example.com/')).atIndex(0))
+        await navigateTo(PAGE_ONE);
+        await waitFor(element(by.text(`locationChange ${PAGE_ONE}`)).atIndex(0))
             .toBeVisible()
             .withTimeout(20000);
 
-        // example.org answers 200 directly — the previously used
+        // Two distinguishable pages on the hermetic origin (see
+        // testServer.ts): external second origins fast-fail intermittently
+        // under this harness, and the previously used
         // www.iana.org/domains/example 301-redirects, so the asserted
         // pre-redirect locationChange could never be observed.
-        await navigateTo('https://example.org');
+        await navigateTo(PAGE_TWO);
         // Cold-origin margin: the first visit to a fresh origin pays full
         // DNS+TLS+first-render on a software-rendered emulator — observed
         // past the 20s mark even though the sequence is otherwise normal.
-        await waitFor(element(by.text('locationChange https://example.org/')).atIndex(0))
+        await waitFor(element(by.text(`locationChange ${PAGE_TWO}`)).atIndex(0))
             .toBeVisible()
-            .withTimeout(60000);
+            .withTimeout(20000);
 
         await element(by.id('back-button')).tap();
-        await waitFor(element(by.text('locationChange https://example.com/')).atIndex(0))
+        await waitFor(element(by.text(`locationChange ${PAGE_ONE}`)).atIndex(0))
             .toBeVisible()
             .withTimeout(15000);
 
         await element(by.id('forward-button')).tap();
-        await waitFor(element(by.text('locationChange https://example.org/')).atIndex(0))
+        await waitFor(element(by.text(`locationChange ${PAGE_TWO}`)).atIndex(0))
             .toBeVisible()
             .withTimeout(15000);
     });
