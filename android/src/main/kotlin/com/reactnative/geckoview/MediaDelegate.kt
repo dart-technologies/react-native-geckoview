@@ -161,6 +161,53 @@ class MediaDelegate(
         }
     }
 
+    // Throttle for the enforcement log: one warning per restriction episode
+    // per delegate, reset when playback is allowed again. Benign-race tolerant —
+    // a double log is harmless, the episode boundary is not exact science.
+    @Volatile private var enforcementLogged = false
+
+    /**
+     * Vehicle UX-restriction enforcement (pause-preserve): media that starts
+     * or resumes while playback is disallowed is paused straight back. The
+     * session and page are untouched — enforcement reaches only playback,
+     * through the same MediaSession control the transport commands use.
+     * Returns true when the event was suppressed so callers skip the playing
+     * bookkeeping (audio focus, platform surface) for a play that never stood.
+     */
+    private fun enforceRestriction(mediaSession: MediaSession): Boolean {
+        if (GeckoSessionManager.isPlaybackAllowed()) {
+            enforcementLogged = false
+            return false
+        }
+        try {
+            mediaSession.pause()
+        } catch (e: Exception) {
+            GeckoLog.w(TAG, "Restriction enforcement pause failed", e)
+        }
+        if (!enforcementLogged) {
+            enforcementLogged = true
+            GeckoLog.w(TAG, "Media playback paused by vehicle UX restrictions — " +
+                "wire the host UX-restriction listener to setPlaybackAllowed (see ADVANCED.md)")
+        }
+        return true
+    }
+
+    /**
+     * Pause everything currently active or playing in this delegate. Called
+     * on the UI thread by the session manager when restriction activates.
+     * Pausing a paused session is a no-op, so activation-only sessions are
+     * covered without playback-state bookkeeping.
+     */
+    fun pauseActiveMedia() {
+        (playingMediaSessions + activatedMediaSessions).forEach {
+            try {
+                it.pause()
+            } catch (e: Exception) {
+                GeckoLog.w(TAG, "Failed to pause media session", e)
+            }
+        }
+    }
+
     override fun onPlay(session: GeckoSession, mediaSession: MediaSession) {
         GeckoLog.d(TAG, "onPlay called for MediaSession")
         // GeckoView posts media events to the UI thread, and a closed session
@@ -169,6 +216,7 @@ class MediaDelegate(
         // after the close. Focus taken then would never be given back:
         // [release] has already run, and no pause or stop follows.
         if (!session.isOpen) return
+        if (enforceRestriction(mediaSession)) return
         // Focus is requested on the transition into playing: the request is
         // held for as long as anything plays, and re-requesting for every
         // additional media element would interrupt other audio for nothing.
@@ -229,6 +277,12 @@ class MediaDelegate(
         // Likewise for a late activation: the view still showing the closed
         // session would be told its media is active.
         if (!session.isOpen) return
+        // Autoplaying media can activate already playing; whether it did is
+        // not queryable, and pausing a paused session is a harmless no-op —
+        // enforce at activation too rather than reason about the race. The
+        // activation bookkeeping itself is playback-neutral and proceeds:
+        // a paused-but-active session may still publish position/metadata.
+        enforceRestriction(mediaSession)
         activatedMediaSessions.add(mediaSession)
         activationSequences[mediaSession] = ++activationSequence
         // First media in the session: publish the platform surface. Never
@@ -523,6 +577,16 @@ class MediaDelegate(
      * session to route commands through.
      */
     internal fun dispatchTransportCommand(command: TransportCommand) {
+        // Vehicle UX restriction: a media key pressed while driving must not
+        // restart playback. Not emitted to the host either — the command never
+        // happened, and a host reacting to it would fight the enforcement.
+        if (!GeckoSessionManager.isPlaybackAllowed()) {
+            if (!enforcementLogged) {
+                enforcementLogged = true
+                GeckoLog.w(TAG, "Media transport blocked by vehicle UX restrictions")
+            }
+            return
+        }
         val active = activeMediaSession() ?: return
 
         val params = Arguments.createMap().apply {

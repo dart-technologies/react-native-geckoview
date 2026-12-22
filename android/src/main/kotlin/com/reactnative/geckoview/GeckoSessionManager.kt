@@ -38,27 +38,58 @@ object GeckoSessionManager {
     fun isPlaybackAllowed(): Boolean = playbackAllowed == true
 
     /**
-     * Called by the host's native per-display UX restriction listener, before JS notification.
+     * Called by the host's UX-restriction wiring — natively (the car-service
+     * listener path, source `host-native`) or through the JS module method
+     * (source `host-js`). See docs/DESIGN-playback-restriction-contract.md.
      *
-     * Clearing UXR never reopens a pooled session or resumes media. While
-     * playback is disallowed the `sessionKey` and `source` props are dropped,
-     * not queued, so after `setPlaybackAllowed(true)` the host remounts the
-     * GeckoView to bind a fresh session and load its source.
+     * Pause-preserve semantics: restriction never closes sessions or drops
+     * props. Activation pauses every active media session (position is
+     * preserved — pause does not lose currentTime) and arms enforcement in
+     * each MediaDelegate, which pauses back any media that starts or resumes
+     * while restricted. Lifting disarms enforcement only: nothing auto-resumes,
+     * because audio restarting unprompted in a changed context is worse than
+     * a press. Hosts wanting auto-resume compose the change event with the
+     * transport commands.
+     *
+     * Transitions notify registered modules (the JS event) strictly outside
+     * this object's monitor, matching the closing-settlement discipline.
      */
-    fun setPlaybackAllowed(allowed: Boolean) {
+    fun setPlaybackAllowed(allowed: Boolean, source: String = SOURCE_HOST_NATIVE) {
+        val old = playbackAllowed
         playbackAllowed = allowed
         if (!allowed) {
             UiThreadUtil.runOnUiThread {
-                closeAllSessions()
+                pauseAllMedia()
             }
-            // Settle in-flight bridge evaluations with the restriction's code
-            // now; the port disconnects that follow the close would report
-            // EVAL_BRIDGE_UNAVAILABLE (or EVAL_TIMEOUT if a post raced them).
+        }
+        if (old != allowed) {
+            notifyPlaybackRestrictionChanged(allowed, source)
+        }
+    }
+
+    /**
+     * Pause every active media session across the pool. Reaches delegates
+     * through the pooled sessions themselves: a dropped view's delegate stays
+     * attached to its pooled session, so viewless pooled playback is covered
+     * the same as visible playback.
+     */
+    private fun pauseAllMedia() {
+        for (session in sessions.values) {
             try {
-                GeckoRuntimeManager.getWebExtensionController()
-                    ?.rejectAllPendingEvals(PLAYBACK_RESTRICTED, PLAYBACK_RESTRICTED_MESSAGE)
+                (session.mediaSessionDelegate as? MediaDelegate)?.pauseActiveMedia()
             } catch (e: Exception) {
-                GeckoLog.w(TAG, "Failed to settle pending evaluations", e)
+                GeckoLog.w(TAG, "Failed to pause media for restriction", e)
+            }
+        }
+    }
+
+    private fun notifyPlaybackRestrictionChanged(allowed: Boolean, source: String) {
+        val targets = synchronized(modules) { modules.toList() }
+        for (module in targets) {
+            try {
+                module.onPlaybackRestrictionChanged(allowed, source)
+            } catch (e: Throwable) {
+                GeckoLog.w(TAG, "Failed to notify restriction change", e)
             }
         }
     }
@@ -148,8 +179,8 @@ object GeckoSessionManager {
     }
 
     /**
-     * UI thread only (GeckoSession.close asserts it). Shutdown and the UX
-     * restriction close sessions here rather than through closeSession, so
+     * UI thread only (GeckoSession.close asserts it). Shutdown closes
+     * sessions here rather than through closeSession, so
      * registered modules drop every session's snapshots first, the same way.
      */
     fun closeAllSessions() {
@@ -225,7 +256,6 @@ object GeckoSessionManager {
     }
 
     private fun ensureSessionOpen(key: String, session: GeckoSession) {
-        if (!isPlaybackAllowed()) return
         // GeckoView closes a session itself when its content process dies;
         // reopen it for the view binding it rather than hand out a dead page.
         if (openedSessionKeys.contains(key) && session.isOpen) {
@@ -290,6 +320,9 @@ object GeckoSessionManager {
 
     internal const val PLAYBACK_RESTRICTED = "PLAYBACK_RESTRICTED"
     internal const val PLAYBACK_RESTRICTED_MESSAGE = "Media is blocked by vehicle UX restrictions"
+    const val SOURCE_HOST_NATIVE = "host-native"
+    const val SOURCE_HOST_JS = "host-js"
+    const val SOURCE_SYSTEM_INIT = "system-init"
 
     private const val TAG = "GeckoSessionManager"
 }

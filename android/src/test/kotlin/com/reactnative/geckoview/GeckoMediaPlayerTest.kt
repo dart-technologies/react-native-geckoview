@@ -55,6 +55,9 @@ class GeckoMediaPlayerTest {
     @Before
     fun setUp() {
         TestHelpers.mockArguments()
+        // Pause-preserve enforcement is live in onPlay/onActivated: tests
+        // exercising normal playback take the production phone posture.
+        GeckoSessionManager.setPlaybackAllowed(true)
         context = mockk(relaxed = true)
         every { context.getSystemService(Context.AUDIO_SERVICE) } returns audioManager
         every { context.applicationContext } returns context
