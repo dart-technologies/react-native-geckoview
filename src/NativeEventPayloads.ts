@@ -56,11 +56,6 @@ export interface MediaSessionActionPayload {
     title?: string;
     artist?: string;
     album?: string;
-    /** `metadata` action: whether the page published artwork. Absence of
-     * artwork is explicit so hosts can choose their own fallback rather
-     * than guess from missing fields. The artwork image itself is not
-     * bridged. */
-    artworkAvailable?: boolean;
     /** `positionstate` action: seconds, evented on state transitions —
      * never polled. */
     position?: number;

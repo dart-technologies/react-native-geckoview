@@ -47,7 +47,6 @@ interface NativeProps extends ViewProps {
         title?: string;
         artist?: string;
         album?: string;
-        artworkAvailable?: boolean;
         position?: CodegenTypes.Double;
         duration?: CodegenTypes.Double;
         playbackRate?: CodegenTypes.Double;

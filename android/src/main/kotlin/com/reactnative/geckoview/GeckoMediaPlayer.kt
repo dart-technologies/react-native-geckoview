@@ -27,14 +27,20 @@ import org.mozilla.geckoview.MediaSession
 @UnstableApi // SimpleBasePlayer is the supported custom-player base, marked unstable across 1.x
 class GeckoMediaPlayer(
     looper: Looper,
-    private val delegate: MediaDelegate
+    private val delegate: MediaDelegate,
+    // Wall-clock seam for extrapolation tests — production always takes the
+    // default; SystemClock is not controllable under Robolectric.
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 ) : SimpleBasePlayer(looper) {
 
     /**
      * Wall-clock anchor for position extrapolation. GeckoView emits
      * positionstate on transitions; between events the position advances
      * with playback, and a frozen snapshot would report stale positions to
-     * the launcher scrubber. Anchored at the latest event.
+     * the launcher scrubber. Anchored at the latest POSITION event — never
+     * at unrelated invalidations: re-anchoring a stale position value at the
+     * current time would drag the extrapolated position backwards whenever
+     * metadata, features or artwork refresh mid-playback (review round 1).
      */
     @Volatile
     private var positionAnchorMs: Long = 0
@@ -42,24 +48,71 @@ class GeckoMediaPlayer(
     @Volatile
     private var positionAnchorRealtimeMs: Long = 0
 
+    // The PositionState instance the anchor was taken from. PositionState
+    // is immutable, so identity change is exactly the re-anchor condition:
+    // a new object means a new position report (including page-initiated
+    // seeks); the same object across unrelated invalidations means nothing
+    // about the position has been re-reported and the anchor must stand.
+    @Volatile
+    private var anchoredPositionState: MediaSession.PositionState? = null
+
+    // Whether playback was happening at the last anchoring decision. Playing
+    // transitions re-anchor even without a new position object: GeckoView is
+    // not contracted to emit positionstate on pause/resume, and without the
+    // re-anchor a resume after a long pause would extrapolate across the
+    // paused duration — the position jumping forward by exactly the time the
+    // media was not playing.
+    @Volatile
+    private var anchoredPlaying: Boolean = false
+
     /** The delegate calls this whenever any registry state mutates. */
     fun onDelegateStateChanged() {
         val active = delegate.activeMediaSession()
         val pos = active?.let { delegate.mediaSessionStates[it]?.positionState }
+        val playing = delegate.isAnythingPlaying()
         if (pos != null) {
-            positionAnchorMs = (pos.position * 1000).toLong()
-            positionAnchorRealtimeMs = android.os.SystemClock.elapsedRealtime()
+            val durationMs = (pos.duration * 1000).toLong()
+            when {
+                pos !== anchoredPositionState -> {
+                    positionAnchorMs = (pos.position * 1000).toLong()
+                    positionAnchorRealtimeMs = clock()
+                    anchoredPositionState = pos
+                }
+                playing != anchoredPlaying -> {
+                    // Same position object, but the clock-vs-playback
+                    // relationship flipped: freeze at the position accurate
+                    // for this moment (pausing), or restart the clock here
+                    // (resuming) so paused time never counts as played.
+                    val frozen = extrapolatedPositionMs(
+                        positionAnchorMs, positionAnchorRealtimeMs,
+                        durationMs, pos.playbackRate, anchoredPlaying
+                    )
+                    positionAnchorMs = frozen
+                    positionAnchorRealtimeMs = clock()
+                }
+            }
+            anchoredPlaying = playing
         }
         invalidateState()
     }
 
-    private fun extrapolatedPositionMs(pos: MediaSession.PositionState?): Long {
-        if (pos == null) return 0
-        val playing = delegate.isAnythingPlaying()
-        if (!playing || pos.playbackRate <= 0.0) return (pos.position * 1000).toLong()
-        val elapsed = android.os.SystemClock.elapsedRealtime() - positionAnchorRealtimeMs
-        val extrapolated = positionAnchorMs + (elapsed * pos.playbackRate).toLong()
-        val durationMs = (pos.duration * 1000).toLong()
+    /**
+     * Extrapolate from a snapshot-captured anchor. The parameters are the
+     * immutable values their State was built with — reading the live
+     * volatiles here instead would let a later re-anchor retroactively move
+     * positions reported by snapshots Media3 already holds, and the platform
+     * would never observe the jump as a discontinuity (review round 1).
+     */
+    private fun extrapolatedPositionMs(
+        basePositionMs: Long,
+        baseRealtimeMs: Long,
+        durationMs: Long,
+        playbackRate: Double,
+        playing: Boolean
+    ): Long {
+        if (!playing || playbackRate <= 0.0) return basePositionMs
+        val elapsed = clock() - baseRealtimeMs
+        val extrapolated = basePositionMs + (elapsed * playbackRate).toLong()
         // Never extrapolate past the end — a stale playing signal would
         // otherwise scrub the launcher past the track duration.
         return if (durationMs > 0) minOf(extrapolated, durationMs) else extrapolated
@@ -75,13 +128,28 @@ class GeckoMediaPlayer(
         val commands = Player.Commands.Builder()
         if (active != null && state != null) {
             val f = state.features
-            commands.addIf(Player.COMMAND_PLAY_PAUSE, (f and MediaSession.Feature.PLAY != 0L) || (f and MediaSession.Feature.PAUSE != 0L))
-            commands.addIf(Player.COMMAND_STOP, f and MediaSession.Feature.STOP != 0L)
-            commands.addIf(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, f and MediaSession.Feature.SEEK_TO != 0L)
-            commands.addIf(Player.COMMAND_SEEK_BACK, f and MediaSession.Feature.SEEK_BACKWARD != 0L)
-            commands.addIf(Player.COMMAND_SEEK_FORWARD, f and MediaSession.Feature.SEEK_FORWARD != 0L)
-            commands.addIf(Player.COMMAND_SEEK_TO_NEXT, f and MediaSession.Feature.NEXT_TRACK != 0L)
-            commands.addIf(Player.COMMAND_SEEK_TO_PREVIOUS, f and MediaSession.Feature.PREVIOUS_TRACK != 0L)
+            // Host interception widens availability beyond page features:
+            // an intercepted command is the HOST's to answer, not the
+            // page's — Media3 drops keys for unavailable commands before
+            // they ever reach dispatch, so a host-managed playlist would
+            // otherwise lose its next/previous keys on pages that never
+            // declared track support (review round 1).
+            val intercepted = delegate.interceptedCommands
+            commands.addIf(Player.COMMAND_PLAY_PAUSE,
+                (f and MediaSession.Feature.PLAY != 0L) || (f and MediaSession.Feature.PAUSE != 0L)
+                    || intercepted.contains("play") || intercepted.contains("pause"))
+            commands.addIf(Player.COMMAND_STOP,
+                f and MediaSession.Feature.STOP != 0L || intercepted.contains("stop"))
+            commands.addIf(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                f and MediaSession.Feature.SEEK_TO != 0L || intercepted.contains("seekto"))
+            commands.addIf(Player.COMMAND_SEEK_BACK,
+                f and MediaSession.Feature.SEEK_BACKWARD != 0L || intercepted.contains("seekback"))
+            commands.addIf(Player.COMMAND_SEEK_FORWARD,
+                f and MediaSession.Feature.SEEK_FORWARD != 0L || intercepted.contains("seekforward"))
+            commands.addIf(Player.COMMAND_SEEK_TO_NEXT,
+                f and MediaSession.Feature.NEXT_TRACK != 0L || intercepted.contains("nexttrack"))
+            commands.addIf(Player.COMMAND_SEEK_TO_PREVIOUS,
+                f and MediaSession.Feature.PREVIOUS_TRACK != 0L || intercepted.contains("previoustrack"))
         }
         // Position/duration reporting needs the timeline regardless of
         // transport capabilities.
@@ -92,7 +160,9 @@ class GeckoMediaPlayer(
             .setTitle(state?.metadataTitle)
             .setArtist(state?.metadataArtist)
             .setAlbumTitle(state?.metadataAlbum)
-        state?.artworkData?.let { metadataBuilder.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
+        // No artwork is ever set here: decoding page-published artwork is a
+        // privileged load (see MediaDelegate.onMetadata). Host-supplied
+        // artwork is the trusted path, deferred to the override surface.
         pos?.let {
             if (it.duration > 0) metadataBuilder.setDurationMs((it.duration * 1000).toLong())
         }
@@ -107,15 +177,33 @@ class GeckoMediaPlayer(
             .setDurationUs(pos?.let { if (it.duration > 0) (it.duration * 1_000_000).toLong() else androidx.media3.common.C.TIME_UNSET } ?: androidx.media3.common.C.TIME_UNSET)
             .build()
 
+        // Snapshot-stable extrapolation inputs: captured once per State so
+        // the position supplier stays consistent with every other field of
+        // the same snapshot, and later registry mutations only reach the
+        // platform through the next invalidation — where Media3 can observe
+        // the jump (page seeks included) as a discontinuity.
+        val basePositionMs = positionAnchorMs
+        val baseRealtimeMs = positionAnchorRealtimeMs
+        val durationMs = pos?.let { if (it.duration > 0) (it.duration * 1000).toLong() else 0L } ?: 0L
+        val rate = pos?.playbackRate ?: 1.0
+
         return State.Builder()
             .setAvailableCommands(commands.build())
             // Nothing activated means nothing to present: IDLE rather than
             // a paused-at-zero phantom track.
             .setPlaybackState(if (activated) Player.STATE_READY else Player.STATE_IDLE)
             .setPlayWhenReady(playing, Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
+            // The scrubber advances at the rate the page actually plays at —
+            // left at the 1x default, a 2x page would drag the launcher
+            // position behind at half speed between updates (review round 1).
+            .setPlaybackParameters(
+                androidx.media3.common.PlaybackParameters(if (rate > 0.0) rate.toFloat() else 1.0f)
+            )
             .setPlaylist(listOf(mediaItemData))
             .setPlaylistMetadata(metadataBuilder.build())
-            .setContentPositionMs { extrapolatedPositionMs(pos) }
+            .setContentPositionMs {
+                if (pos == null) 0L else extrapolatedPositionMs(basePositionMs, baseRealtimeMs, durationMs, rate, playing)
+            }
             .setSeekBackIncrementMs(SEEK_INCREMENT_MS)
             .setSeekForwardIncrementMs(SEEK_INCREMENT_MS)
             .build()

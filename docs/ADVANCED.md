@@ -315,12 +315,14 @@ Every media event arrives on the view's `onMediaSessionAction` with an `action` 
 |---|---|---|
 | `activated` / `deactivated` | — | a media session element comes up / goes away |
 | `play` / `pause` / `stop` | — | playback state transitions |
-| `metadata` | `title`, `artist`, `album`, `artworkAvailable` | the page publishes `MediaMetadata` |
+| `metadata` | `title`, `artist`, `album` | the page publishes `MediaMetadata` |
 | `positionstate` | `position`, `duration`, `playbackRate` (seconds) | position-state transitions — evented, never polled |
 | `features` | `features` bitmask + `canPlay` … `canPreviousTrack` booleans | the page's declared action handlers change |
 | `transportcommand` | `command`, `positionMs` (seekto only) | a platform-originated transport command arrived |
 
-State is tracked per media session inside the page, not per view: a page with several media elements reports each element faithfully, and one element pausing can't hide another's state. `artworkAvailable` is explicit honesty about the absence of artwork — the artwork image itself is deliberately not bridged (extraction alternatives fail worse for DRM and backgrounded playback; hosts that need artwork should source it from their catalog, keyed by the metadata).
+State is tracked per media session inside the page, not per view: a page with several media elements reports each element faithfully, and one element pausing can't hide another's state.
+
+**Artwork is not bridged, and no artwork signal exists — deliberately.** GeckoView decodes page-published artwork through `Image.getBitmap`, which fetches the artwork URL with the *system principal* — outside the page's network and local-resource restrictions. Invoking it would let any playing page use the host as a confused deputy for privileged loads, so the library never calls it. That decode is also the *only* inspection the `Image` API offers, and GeckoView constructs the artwork wrapper even for empty collections — which means no honest availability signal is implementable, and none is reported. Hosts that need artwork should source it from their own catalog, keyed by the text metadata — trusted input, no page-controlled fetch. A host-supplied artwork override surface is roadmaped; page-published artwork will only ever be bridged if GeckoView grows a document-principal fetch.
 
 ### Imperative control — the ref API
 

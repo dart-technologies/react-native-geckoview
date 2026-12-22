@@ -103,6 +103,27 @@ const WELL_KNOWN_NON_NETWORK_SCHEMES = new Set([
 // demo interaction can start.
 const INITIAL_URL = 'https://example.com';
 
+// The hermetic e2e origin, matched EXACTLY: scheme, host, and port. A
+// prefix match would hand autoplay to any neighboring service whose port
+// or host merely starts with the same digits — `10.0.2.2:87990` or
+// `10.0.2.2:8799.evil` are different origins and must still see the modal
+// (review round 1). Exported for the adversarial permission tests.
+export const HERMETIC_E2E_ORIGIN = 'http://10.0.2.2:8799';
+
+/**
+ * Exact-origin test: the URI's origin — no more, no less — is the hermetic
+ * fixture origin. Character-boundary comparison rather than a URL parser,
+ * so the rule does not depend on engine-specific URL semantics: after the
+ * exact origin string, only end-of-input or a path/query/fragment
+ * delimiter can follow. Everything else (longer ports, suffixed hosts,
+ * userinfo tricks) is a different origin.
+ */
+export function isHermeticE2EOrigin(uri: string): boolean {
+    if (!uri.startsWith(HERMETIC_E2E_ORIGIN)) return false;
+    const next = uri.charAt(HERMETIC_E2E_ORIGIN.length);
+    return next === '' || next === '/' || next === '?' || next === '#';
+}
+
 const lightTheme: Theme = {
     mode: 'light',
     colors: {
@@ -809,13 +830,14 @@ function BrowserApp(): React.JSX.Element {
     const handlePermissionRequest = useCallback((e: { nativeEvent: { requestId: string; permission: string; uri: string } }) => {
         const { requestId, permission, uri } = e.nativeEvent;
         logEvent(`permissionRequest ${permission} ${uri}`);
-        // Auto-grant autoplay scoped to the hermetic e2e origin: playback
-        // there is synthesized test media, and a modal round-trip per test
-        // would be pure choreography. Real hosts make the same scoping
-        // decision for their own trusted origin; every other site still
+        // Auto-grant autoplay scoped to the exact hermetic e2e origin:
+        // playback there is synthesized test media, and a modal round-trip
+        // per test would be pure choreography. Real hosts make the same
+        // scoping decision for their own trusted origin; every other site
+        // — including ports and hosts that merely share a prefix — still
         // gets the modal.
         if ((permission === 'autoplay_audible' || permission === 'autoplay_inaudible') &&
-            uri.startsWith('http://10.0.2.2:8799')) {
+            isHermeticE2EOrigin(uri)) {
             geckoRef.current?.resolvePermission(requestId, true);
             logEvent('autoplayGranted hermetic');
             return;
