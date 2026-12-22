@@ -964,12 +964,190 @@ class MediaDelegateTest {
         mediaDelegate.onActivated(session, mediaSession)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PLAY or MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 20.0, 1.0))
 
         mediaDelegate.dispatchTransportCommand(TransportCommand.PLAY)
         mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
 
         verify { mediaSession.play() }
-        verify { mediaSession.seekForward() }
+        // Relative seeks execute as absolute seekTo against tracked position:
+        // Gecko's native seekForward/seekBackward dead-end in platform glue
+        // (device-verified, v0.4 B1) — 20 s + 10 s increment lands at 30.
+        verify { mediaSession.seekTo(30.0, false) }
+    }
+
+    @Test
+    fun `seekBack subtracts the increment and clamps at zero`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_BACKWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 6.0, 1.0))
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_BACK)
+
+        verify { mediaSession.seekTo(0.0, false) }
+    }
+
+    @Test
+    fun `seekForward clamps at a finite duration`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(25.0, 20.0, 1.0))
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        verify { mediaSession.seekTo(25.0, false) }
+    }
+
+    @Test
+    fun `seekForward extrapolates stale snapshots — a forward seek must never rewind`() {
+        // Scan round 1: the published position lags real playback. With a
+        // 30 s-old snapshot at position 20, real playback is at ~50 — a
+        // naive seek to 30 rewinds. The extrapolated base lands at 60.
+        var nowMs = 100_000L
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null) { nowMs }
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 20.0, 1.0))
+        nowMs += 30_000
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        verify { mediaSession.seekTo(60.0, false) }
+    }
+
+    @Test
+    fun `paused media does not extrapolate — the snapshot stands still when playback does`() {
+        var nowMs = 100_000L
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null) { nowMs }
+        mediaDelegate.onActivated(session, mediaSession)
+        // Never played: not in playingMediaSessions.
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 20.0, 1.0))
+        nowMs += 30_000
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        verify { mediaSession.seekTo(30.0, false) }
+    }
+
+    @Test
+    fun `seekBy carries the caller's magnitude through to execution`() {
+        // The mediaSeekBy contract: ±5 s requests land ±5 s, not re-expanded
+        // to the default increment (scan round 1).
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD or MediaSession.Feature.SEEK_BACKWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 100.0, 1.0))
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.seekBy(5000))
+        verify { mediaSession.seekTo(105.0, false) }
+
+        // The first seek's commanded target is the new anchor: the rewind
+        // measures from 105, not the stale published 100 (scan round 3 —
+        // accumulation is what makes hold-to-seek advance at all).
+        mediaDelegate.dispatchTransportCommand(TransportCommand.seekBy(-5000))
+        verify { mediaSession.seekTo(100.0, false) }
+    }
+
+    @Test
+    fun `pause-resume without a fresh position report does not count the paused window`() {
+        // Scan round 2: play at position 10, pause at ~12, sit paused a
+        // minute, resume, seek back. The element is at ~13 — the rewind
+        // must land at 3. Counting the paused minute as playback inflates
+        // the base past 70, and the "backward" seek jumps forward.
+        var nowMs = 100_000L
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null) { nowMs }
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_BACKWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 10.0, 1.0))
+        nowMs += 2_000
+        mediaDelegate.onPause(session, mediaSession)
+        nowMs += 60_000
+        mediaDelegate.onPlay(session, mediaSession)
+        nowMs += 1_000
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_BACK)
+
+        verify { mediaSession.seekTo(3.0, false) }
+    }
+
+    @Test
+    fun `paused seeks measure from the frozen position — halting playback halts the anchor`() {
+        var nowMs = 100_000L
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null) { nowMs }
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 10.0, 1.0))
+        nowMs += 2_000
+        mediaDelegate.onPause(session, mediaSession)
+        nowMs += 60_000
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        // Frozen at 12 after 2 s of playback; the paused minute adds nothing.
+        verify { mediaSession.seekTo(22.0, false) }
+    }
+
+    @Test
+    fun `duplicate play while already playing does not discard elapsed playback`() {
+        // Scan round 3: media playing at position 10 advances for 30 s of
+        // wall time — real position ~40. A duplicate onPlay must not
+        // re-anchor the clock: the extrapolation has been legitimately
+        // counting that time, and resetting the reference would make the
+        // next forward seek land behind the element.
+        var nowMs = 100_000L
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null) { nowMs }
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 10.0, 1.0))
+        nowMs += 30_000
+        mediaDelegate.onPlay(session, mediaSession) // duplicate — no halt in between
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        // Correct: base 40 → target 50. Unguarded re-anchor: base 10 → target 20.
+        verify { mediaSession.seekTo(50.0, false) }
+    }
+
+    @Test
+    fun `consecutive seeks accumulate without waiting for republication`() {
+        // Hold-to-seek: key repeats fire faster than gecko republishes
+        // position after a seek. The commanded target becomes the new
+        // anchor, so the second repeat steps from where the first one
+        // landed instead of targeting the same position again.
+        var nowMs = 100_000L
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null) { nowMs }
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 10.0, 1.0))
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+        verify { mediaSession.seekTo(20.0, false) }
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+        verify { mediaSession.seekTo(30.0, false) }
+    }
+
+    @Test
+    fun `seek without published position is a no-op — a baseless relative seek is noise, not input`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        verify(exactly = 0) { mediaSession.seekTo(any(), any()) }
     }
 
     @Test

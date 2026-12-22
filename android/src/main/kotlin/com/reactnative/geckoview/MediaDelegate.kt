@@ -26,7 +26,11 @@ class MediaDelegate(
     // Null disables the platform bridge. Injectable because Robolectric
     // cannot construct framework media sessions — production always takes
     // the default.
-    private val platformSessionFactory: ((Context, GeckoMediaPlayer) -> androidx.media3.session.MediaSession)? = DEFAULT_PLATFORM_SESSION_FACTORY
+    private val platformSessionFactory: ((Context, GeckoMediaPlayer) -> androidx.media3.session.MediaSession)? = DEFAULT_PLATFORM_SESSION_FACTORY,
+    // Wall-clock seam for position extrapolation — production always takes
+    // the default; SystemClock is not controllable under Robolectric. Same
+    // pattern as GeckoMediaPlayer's clock.
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 ) : MediaSession.Delegate {
 
     // The application's AudioManager, not one scoped to the view's Activity:
@@ -63,6 +67,16 @@ class MediaDelegate(
     internal data class MediaSessionState(
         var features: Long = 0,
         var positionState: MediaSession.PositionState? = null,
+        // Extrapolation anchor: a position the element verifiably occupied,
+        // and the wall-clock time it occupied it. Seeks measure their delta
+        // from the anchor advanced through playing time only — the snapshot
+        // alone is a lagging position (scan round 1), and wall time spent
+        // paused is not playback (scan round 2). GeckoView's republish
+        // cadence on transitions is not contractual, so the anchor is
+        // maintained correct-by-construction at every transition the
+        // delegate can see rather than assumed fresh.
+        var anchorPositionS: Double = 0.0,
+        var anchorRealtimeMs: Long = 0,
         var fullscreen: Boolean = false,
         var elementMetadata: MediaSession.ElementMetadata? = null,
         var audioSessionType: String? = null,
@@ -221,7 +235,15 @@ class MediaDelegate(
         // held for as long as anything plays, and re-requesting for every
         // additional media element would interrupt other audio for nothing.
         val wasEmpty = playingMediaSessions.isEmpty()
-        playingMediaSessions.add(mediaSession)
+        // Only a genuine halt-to-playing transition re-anchors the clock:
+        // the element is exactly at the frozen position at that instant. A
+        // duplicate play event while already playing carries no such
+        // guarantee — re-anchoring then would discard the elapsed playback
+        // the extrapolation has been legitimately counting, and the next
+        // forward seek could land behind the element (scan round 3).
+        if (playingMediaSessions.add(mediaSession)) {
+            mediaSessionStates[mediaSession]?.let { it.anchorRealtimeMs = clock() }
+        }
         playSequences[mediaSession] = ++playSequence
         invalidatePlatformState()
         // A duck in progress covers everything playing, including media that
@@ -355,6 +377,8 @@ class MediaDelegate(
         // Evented, never polled: GeckoView emits on transitions, so position
         // reporting carries no idle cost (PRD F3).
         stateFor(mediaSession).positionState = positionState
+        stateFor(mediaSession).anchorPositionS = positionState.position
+        stateFor(mediaSession).anchorRealtimeMs = clock()
         invalidatePlatformState()
         val params = Arguments.createMap().apply {
             putString("action", "positionstate")
@@ -441,7 +465,28 @@ class MediaDelegate(
      * would otherwise survive into its next playback, long after the duck it
      * belonged to.
      */
+    /**
+     * Playback halting is where extrapolation must stop advancing: without
+     * a freeze at the transition, the wall clock keeps counting through
+     * the halted window and a post-resume seek measures its delta from a
+     * position the element never reached — a backward seek that jumps
+     * forward once the halt outlasts the rewind (scan round 2). Frozen
+     * here rather than trusting a fresh snapshot to arrive: the republish
+     * cadence on transitions is gecko-internal and not contractual.
+     */
+    private fun freezePositionAnchor(mediaSession: MediaSession) {
+        val state = mediaSessionStates[mediaSession] ?: return
+        val ps = state.positionState ?: return
+        if (!playingMediaSessions.contains(mediaSession)) return
+        val elapsedS = (clock() - state.anchorRealtimeMs) / 1000.0
+        if (elapsedS > 0) {
+            state.anchorPositionS += elapsedS * ps.playbackRate
+        }
+        state.anchorRealtimeMs = clock()
+    }
+
     private fun unplay(mediaSession: MediaSession) {
+        freezePositionAnchor(mediaSession)
         playingMediaSessions.remove(mediaSession)
         if (duckedMediaSessions.remove(mediaSession)) {
             mediaSession.muteAudio(false)
@@ -635,8 +680,21 @@ class MediaDelegate(
             TransportCommandKind.PLAY -> active.play()
             TransportCommandKind.PAUSE -> active.pause()
             TransportCommandKind.STOP -> active.stop()
-            TransportCommandKind.SEEK_FORWARD -> active.seekForward()
-            TransportCommandKind.SEEK_BACK -> active.seekBackward()
+            // Relative seeks do NOT use MediaSession.seekForward/seekBackward:
+            // device verification (B1, v0.4) proved those calls dead-end inside
+            // Gecko's media-control glue — the command dispatches, the native
+            // chain executes, and the element never moves, through both the
+            // view and the platform-session entry paths. The working primitive
+            // is absolute seekTo (the imperative surface relies on it), so the
+            // verbs are implemented as position-relative seeks against the
+            // delegate's tracked position state. Consequence, documented in
+            // the design: page-specific increments and chapter semantics are
+            // lost — Gecko never delivers them anyway — and seek quality
+            // tracks how freshly the page publishes position state.
+            TransportCommandKind.SEEK_FORWARD ->
+                if (!seekRelative(active, (command.deltaMs ?: (SEEK_RELATIVE_INCREMENT_S * 1000).toLong()) / 1000.0)) return false
+            TransportCommandKind.SEEK_BACK ->
+                if (!seekRelative(active, (command.deltaMs ?: (-SEEK_RELATIVE_INCREMENT_S * 1000).toLong()) / 1000.0)) return false
             TransportCommandKind.NEXT_TRACK -> active.nextTrack()
             TransportCommandKind.PREVIOUS_TRACK -> active.previousTrack()
             // Exact, never fast: a one-shot absolute seek is the user naming
@@ -644,8 +702,46 @@ class MediaDelegate(
             // keyframe instead of the requested time (review round 1). The
             // platform's own seek-back/forward increments are the relative
             // shape; absolute scrubs pay for precision.
-            TransportCommandKind.SEEK_TO -> active.seekTo((command.positionMs ?: 0L) / 1000.0, false)
+            TransportCommandKind.SEEK_TO -> {
+                val targetS = (command.positionMs ?: 0L) / 1000.0
+                active.seekTo(targetS, false)
+                mediaSessionStates[active]?.let {
+                    it.anchorPositionS = targetS
+                    it.anchorRealtimeMs = clock()
+                }
+            }
         }
+        return true
+    }
+
+    /**
+     * Position-relative seek against the delegate's tracked position state.
+     * Returns false — the command did not happen — when no position has ever
+     * been published, because a relative seek without a base position is
+     * noise, not input. The target clamps into [0, duration] when duration
+     * is finite; live/unbounded streams clamp only the lower end.
+     */
+    private fun seekRelative(active: MediaSession, deltaSeconds: Double): Boolean {
+        val state = mediaSessionStates[active] ?: return false
+        val ps = state.positionState ?: return false
+        // Extrapolate to NOW before adding the delta: the snapshot is a
+        // lagging position, and gecko publishes on transitions rather than
+        // continuously. Playing media advances at playbackRate; paused media
+        // stands still — the same anchoring rule GeckoMediaPlayer uses for
+        // the launcher scrubber, for the same reason.
+        val base = if (playingMediaSessions.contains(active)) {
+            val elapsedS = (clock() - state.anchorRealtimeMs) / 1000.0
+            state.anchorPositionS + elapsedS * ps.playbackRate
+        } else {
+            state.anchorPositionS
+        }
+        val duration = ps.duration
+        var target = base + deltaSeconds
+        if (target < 0.0) target = 0.0
+        if (duration.isFinite() && duration > 0.0 && target > duration) target = duration
+        active.seekTo(target, false)
+        state.anchorPositionS = target
+        state.anchorRealtimeMs = clock()
         return true
     }
 
@@ -664,6 +760,11 @@ class MediaDelegate(
 
     companion object {
         private const val TAG = "MediaDelegate"
+
+        // TV-platform seek increment: 10 s is the near-universal convention
+        // (Netflix/YouTube/Android TV). The W3C leaves the offset to the UA;
+        // page-handler increments are unreachable through Gecko regardless.
+        private const val SEEK_RELATIVE_INCREMENT_S = 10.0
 
         // Media3 enforces process-wide unique session IDs: each GeckoSession's
         // surface gets its own, or the second page with media would crash the
