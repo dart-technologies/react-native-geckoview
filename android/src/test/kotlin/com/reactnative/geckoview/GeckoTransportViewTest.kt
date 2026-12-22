@@ -283,4 +283,41 @@ class GeckoTransportViewTest {
         )
     }
 
+
+    @Test
+    fun `held toggle key repeats are consumed but never re-dispatched`() {
+        // Scan round 1: DPAD keys auto-repeat when held — a repeating
+        // toggle would oscillate playback within one press.
+        bindSession()
+        every { delegate.hasActivatedMedia() } returns true
+        every { delegate.isAnythingPlaying() } returns true
+        view.transportKeyCodes = mapOf(KeyEvent.KEYCODE_DPAD_CENTER to "togglePlayPause")
+
+        val repeatPress = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 3)
+        assertTrue(view.dispatchKeyEvent(repeatPress))
+        verify(exactly = 0) { delegate.dispatchTransportCommand(any()) }
+    }
+
+    @Test
+    fun `held seek key repeats do dispatch — hold-to-seek is the intended behavior`() {
+        bindSession()
+        every { delegate.hasActivatedMedia() } returns true
+        every { delegate.isAnythingPlaying() } returns true
+        view.transportKeyCodes = mapOf(KeyEvent.KEYCODE_DPAD_RIGHT to "seekForward")
+
+        val repeatPress = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, 3)
+        assertTrue(view.dispatchKeyEvent(repeatPress))
+        verify { delegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD) }
+    }
+
+    @Test
+    fun `repeat of a toggle falls through when media is inactive — nothing was ever intercepted`() {
+        bindSession()
+        every { delegate.hasActivatedMedia() } returns false
+        view.transportKeyCodes = mapOf(KeyEvent.KEYCODE_DPAD_CENTER to "togglePlayPause")
+
+        val repeatPress = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 3)
+        assertFalse(view.dispatchKeyEvent(repeatPress))
+    }
+
 }

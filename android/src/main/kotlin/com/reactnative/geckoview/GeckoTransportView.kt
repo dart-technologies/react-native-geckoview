@@ -71,13 +71,24 @@ class GeckoTransportView(context: Context) : GeckoView(context) {
      */
     internal fun dispatchTransportKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
-            // Key-repeat is deliberately not filtered: direction keys repeat
-            // when held, and each repeat dispatching another seek-step is the
-            // natural TV hold-to-seek behavior — while center/enter are action
-            // keys Android does not repeat, so toggles are safe by construction.
             val verb = transportKeyMapLookup(event.keyCode)
-            if (verb != null && dispatchTransportVerb(verb)) {
-                return true
+            if (verb != null) {
+                // Repeat policy, scan round 1: DPAD keys DO auto-repeat when
+                // held — the design's assumption that center/enter are exempt
+                // was wrong. Repeats are honored only for the seek verbs,
+                // where each repeat stepping again is the natural TV
+                // hold-to-seek behavior; for every other verb a repeat is
+                // consumed but not dispatched — a held toggle must not
+                // oscillate playback, and repeated action verbs are at best
+                // pointless. Consumed-not-dispatched rather than fall-through:
+                // the initial press was intercepted, so its repeats leaking
+                // into the page mid-gesture would be the worse inconsistency.
+                if (event.repeatCount > 0 && verb !in REPEATABLE_VERBS) {
+                    val delegate = session?.mediaSessionDelegate as? MediaDelegate
+                    if (delegate != null && delegate.hasActivatedMedia()) return true
+                } else if (dispatchTransportVerb(verb)) {
+                    return true
+                }
             }
         } else if (event.action == KeyEvent.ACTION_UP) {
             // Consume the release for any key whose press would intercept:
@@ -147,6 +158,10 @@ class GeckoTransportView(context: Context) : GeckoView(context) {
             "togglePlayPause", "play", "pause", "stop",
             "seekForward", "seekBack", "nextTrack", "previousTrack"
         )
+
+        /** Verbs whose key-repeat is meaningful: hold-to-seek. Everything
+         *  else treats a held key as one press. */
+        private val REPEATABLE_VERBS = setOf("seekForward", "seekBack")
 
         /**
          * Live instances, weakest-link bookkeeping: registered on attach,
