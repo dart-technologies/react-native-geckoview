@@ -2,6 +2,7 @@ declare const __DEV__: boolean;
 
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
+    NativeEventEmitter,
     NativeModules,
     Platform,
     View,
@@ -34,6 +35,7 @@ import type {
     GeckoViewProps,
     GeckoViewRef,
     GeckoSecurityOptions,
+    PlaybackRestrictionChangedEvent,
 } from './src/types';
 import { hasFabricRuntime } from './src/fabricDetection';
 
@@ -72,6 +74,8 @@ interface NativeGeckoViewModule {
     mediaSeekBy(sessionKey: string, deltaMs: number): Promise<void>;
     mediaNextTrack(sessionKey: string): Promise<void>;
     mediaPreviousTrack(sessionKey: string): Promise<void>;
+    setPlaybackAllowed(allowed: boolean): void;
+    isPlaybackAllowed(): Promise<boolean>;
 }
 
 const LINKING_ERROR =
@@ -157,6 +161,47 @@ const GeckoViewModule: NativeGeckoViewModule = NativeModules.GeckoViewModule
  */
 export function configureGeckoViewSecurity(options: GeckoSecurityOptions): Promise<void> {
     return GeckoViewModule.configureSecurity(options);
+}
+
+/**
+ * Vehicle UX-restriction control (pause-preserve contract, v0.4).
+ *
+ * On automotive devices playback starts disallowed and media is paused back
+ * whenever it starts — the host wires the car's UX-restriction state into
+ * this gate. On phones the gate defaults open and most hosts never touch it.
+ *
+ * Restriction never closes sessions or blocks navigation: active media is
+ * paused (position preserved), media that starts while restricted is paused
+ * back, and transport commands no-op/reject PLAYBACK_RESTRICTED. Lifting
+ * never auto-resumes — compose the change event with mediaPlay if wanted.
+ * Writes here are attributed `host-js` in the change event; native car
+ * wiring writes are `host-native`. See docs/DESIGN-playback-restriction-contract.md.
+ */
+export function setPlaybackAllowed(allowed: boolean): void {
+    GeckoViewModule.setPlaybackAllowed(allowed);
+}
+
+/** Current playback-restriction state — the gate is runtime-global. */
+export function isPlaybackAllowed(): Promise<boolean> {
+    return GeckoViewModule.isPlaybackAllowed();
+}
+
+/**
+ * Subscribe to playback-restriction transitions. Payload:
+ * `{ allowed: boolean, source: 'host-native' | 'host-js' | 'system-init' }`.
+ * The primary deployment shape is native car wiring writing while host JS
+ * reacts, so this fires for writes this JS context did not make. Returns an
+ * unsubscribe function.
+ */
+export function addPlaybackRestrictionListener(
+    listener: (event: PlaybackRestrictionChangedEvent) => void
+): () => void {
+    const emitter = new NativeEventEmitter(GeckoViewModule as never);
+    const subscription = emitter.addListener(
+        'onPlaybackRestrictionChanged',
+        listener as (event: object) => void
+    );
+    return () => subscription.remove();
 }
 
 // A default session key only has to be unique among this app's native sessions,
@@ -282,6 +327,7 @@ export type {
     GeckoSecurityOptions,
     GeckoViewProps,
     GeckoViewRef,
+    PlaybackRestrictionChangedEvent,
 } from './src/types';
 export type * from './src/NativeEventPayloads';
 

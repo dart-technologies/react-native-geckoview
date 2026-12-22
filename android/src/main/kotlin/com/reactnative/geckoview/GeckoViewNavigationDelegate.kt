@@ -303,17 +303,12 @@ class GeckoViewNavigationDelegate(
                     .setTitle(title)
                     .setMessage(message)
                     .setPositiveButton("Open") { _, _ ->
-                        // The dialog can outlive what spawned it. Playback
-                        // restriction is enforced because that gate exists to
-                        // stop all page-driven activity; the launch is
-                        // user-consented at tap time, so session close or
+                        // The dialog can outlive what spawned it. The launch
+                        // is user-consented at tap time, so session close or
                         // navigation since the prompt deliberately does not
-                        // revoke it — gating close without gating navigation
-                        // would only pretend the context was verified.
-                        if (!GeckoSessionManager.isPlaybackAllowed()) {
-                            GeckoLog.d(TAG, "Dropping external launch: playback restricted since prompt")
-                            return@setPositiveButton
-                        }
+                        // revoke it. Under pause-preserve semantics playback
+                        // restriction reaches media only — a consented
+                        // external launch is not playback.
                         try {
                             activity.startActivity(intent)
                         } catch (e: Throwable) {

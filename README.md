@@ -221,7 +221,7 @@ function PersistentBrowser() {
 ```
 
 A session with a `sessionKey` stays open after its view unmounts, until
-`closeSession()`, `shutdown()` or the AAOS playback gate closes it. Without a
+`closeSession()` or `shutdown()` closes it. Without a
 `sessionKey`, each `GeckoView` gets a session of its own, which closes when the
 view unmounts: the page and its media stop, and its saved snapshots are
 deleted. StrictMode's double-invoked effects and a Fast Refresh that keeps

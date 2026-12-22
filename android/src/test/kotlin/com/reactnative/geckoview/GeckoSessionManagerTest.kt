@@ -442,22 +442,28 @@ class GeckoSessionManagerTest {
         assertEquals(null, GeckoSessionManager.getSessionKey(stranger))
     }
     @Test
-    fun `restrictions close existing sessions before JavaScript can act`() {
+    fun `restriction preserves sessions — pause-preserve, never destructive close`() {
         GeckoSessionManager.getOrCreateSession("playing-browser")
         assertTrue(GeckoSessionManager.getAllSessions().isNotEmpty())
         GeckoSessionManager.setPlaybackAllowed(false)
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertFalse(GeckoSessionManager.isPlaybackAllowed())
-        assertTrue(GeckoSessionManager.getAllSessions().isEmpty())
+        // The pause-preserve contract: the session, its page state, and its
+        // media position all survive restriction. Only playback is paused.
+        assertTrue(GeckoSessionManager.getAllSessions().isNotEmpty())
+        assertNotNull(GeckoSessionManager.getOpenSession("playing-browser"))
     }
 
     @Test
-    fun `parking does not reopen sessions or resume browser media`() {
+    fun `lifting restriction never closes or recreates sessions — continuity end to end`() {
+        GeckoSessionManager.getOrCreateSession("continuous")
         GeckoSessionManager.setPlaybackAllowed(false)
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         GeckoSessionManager.setPlaybackAllowed(true)
         assertTrue(GeckoSessionManager.isPlaybackAllowed())
-        assertTrue(GeckoSessionManager.getAllSessions().isEmpty())
+        // Never closed in the first place, so nothing needs reopening —
+        // the remount dance of destructive-close is gone entirely.
+        assertNotNull(GeckoSessionManager.getOpenSession("continuous"))
     }
 
     @Test
@@ -597,13 +603,14 @@ class GeckoSessionManagerTest {
     }
 
     @Test
-    fun `a restriction removes all view associations without relying on GC or JS`() {
+    fun `a restriction preserves view associations — nothing rebinds after`() {
         val session = GeckoSessionManager.getOrCreateSession("restricted")
         val view = mockk<org.mozilla.geckoview.GeckoView>(relaxed = true)
         GeckoSessionManager.registerView(session, view)
         GeckoSessionManager.setPlaybackAllowed(false)
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertTrue(GeckoSessionManager.getAllViews().isEmpty())
+        assertFalse(GeckoSessionManager.getAllViews().isEmpty())
+        assertTrue(GeckoSessionManager.getView(session) === view)
     }
 
     // ========== sessions keyed by the JS wrapper ==========
@@ -712,19 +719,62 @@ class GeckoSessionManagerTest {
     }
 
     @Test
-    fun `a drop between the playback gate closing and the close it posts reports each key once`() {
+    fun `a drop during restriction still closes the generated session and reports once`() {
         val module = registeredModule()
         val manager = GeckoViewManagerImpl()
         val generatedView = mountView(manager, "session-generated-1", generated = true)
         mountView(manager, "host-key", generated = false)
 
-        // The restriction closes every session from a post to the UI thread.
+        // Pause-preserve: restriction itself closes nothing, so the drop's
+        // close is the only one in play — reported exactly once, and the
+        // host-keyed session survives both the restriction and the drop.
         GeckoSessionManager.setPlaybackAllowed(false)
         manager.onDropViewInstance(generatedView)
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify(exactly = 1) { module.onSessionClosing("session-generated-1") }
-        verify(exactly = 1) { module.onSessionClosing("host-key") }
-        assertTrue(GeckoSessionManager.getAllSessions().isEmpty())
+        verify(exactly = 0) { module.onSessionClosing("host-key") }
+        assertNotNull(GeckoSessionManager.getOpenSession("host-key"))
+    }
+
+    // ========== v0.4 restriction control surface ==========
+
+    @Test
+    fun `transitions notify modules with source attribution`() {
+        // Gate opened before registration, so the module sees only the
+        // transition under test — no clearing tricks.
+        GeckoSessionManager.setPlaybackAllowed(true)
+        val module = registeredModule()
+
+        GeckoSessionManager.setPlaybackAllowed(false, GeckoSessionManager.SOURCE_HOST_NATIVE)
+
+        verify(exactly = 1) { module.onPlaybackRestrictionChanged(false, GeckoSessionManager.SOURCE_HOST_NATIVE) }
+    }
+
+    @Test
+    fun `a no-change write emits no transition event`() {
+        GeckoSessionManager.setPlaybackAllowed(true)
+        val module = registeredModule()
+
+        GeckoSessionManager.setPlaybackAllowed(true, GeckoSessionManager.SOURCE_HOST_JS)
+
+        verify(exactly = 0) { module.onPlaybackRestrictionChanged(any(), any()) }
+    }
+
+    @Test
+    fun `restriction pauses active media through the pooled sessions delegates`() {
+        // The enforcement wiring proof: activation reaches delegates through
+        // pooled sessions, so even viewless background playback is covered.
+        val session = GeckoSessionManager.getOrCreateSession("pausing")
+        val mediaDelegate = mockk<MediaDelegate>(relaxed = true)
+        // Pooled sessions are real GeckoSessions, not mocks — attach the
+        // delegate through the settable property exactly as the view
+        // manager does in production.
+        session.mediaSessionDelegate = mediaDelegate
+
+        GeckoSessionManager.setPlaybackAllowed(false)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { mediaDelegate.pauseActiveMedia() }
     }
 }

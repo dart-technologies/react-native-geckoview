@@ -1160,7 +1160,7 @@ class WebExtensionTest {
     }
 
     @Test
-    fun `a UX restriction rejects in-flight evals with PLAYBACK_RESTRICTED`() {
+    fun `in-flight evals are untouched by restriction — eval is host control, not playback`() {
         mockkObject(GeckoSessionManager)
         mockkObject(GeckoRuntimeManager)
         val controller = WebExtensionController(runtime)
@@ -1172,36 +1172,31 @@ class WebExtensionTest {
         val promise: Promise = mockk(relaxed = true)
         controller.evaluateJavaScript("session-a", "1+1", promise)
 
-        try {
-            GeckoSessionManager.setPlaybackAllowed(false)
-
-            // Settled before the posted closeAllSessions runs, not by the port
-            // disconnect it causes (EVAL_BRIDGE_UNAVAILABLE) or a timeout.
-            verify(exactly = 1) { promise.reject("PLAYBACK_RESTRICTED", any<String>()) }
-            portDelegate.captured.onDisconnect(port)
-            verify(exactly = 1) { promise.reject(any<String>(), any<String>()) }
-        } finally {
-            GeckoSessionManager.setPlaybackAllowed(true)
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        }
+        // Pause-preserve: restriction pauses media but never settles evals.
+        // The bridge stays connected because sessions stay open.
+        every { GeckoSessionManager.isPlaybackAllowed() } returns false
+        verify(exactly = 0) { promise.reject("PLAYBACK_RESTRICTED", any<String>()) }
+        // The eval is still live: a late page response settles it normally.
+        portDelegate.captured.onDisconnect(port)
+        verify(exactly = 1) { promise.reject("EVAL_BRIDGE_UNAVAILABLE", any<String>()) }
     }
 
     @Test
-    fun `an eval racing a restriction settles with PLAYBACK_RESTRICTED and never reaches the page`() {
+    fun `an eval reaches the page while restricted — restriction never gates host control`() {
         mockkObject(GeckoSessionManager)
         val controller = WebExtensionController(runtime)
         val (port, _) = mockPort(WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "session-a")
         controller.connectPortForTest(port)
-        // The module passed the gate just before the restriction landed; the
-        // controller re-checks once the request is registered.
+        // Pause-preserve regression pin: the pre-v0.4 contract rejected evals
+        // here. Host control (kiosk management, automation) is not playback.
         every { GeckoSessionManager.isPlaybackAllowed() } returns false
         val promise: Promise = mockk(relaxed = true)
 
         val handled = controller.evaluateJavaScript("session-a", "1+1", promise)
 
         org.junit.Assert.assertTrue(handled)
-        verify(exactly = 1) { promise.reject("PLAYBACK_RESTRICTED", any<String>()) }
-        verify(exactly = 0) { port.postMessage(any()) }
+        verify(exactly = 0) { promise.reject("PLAYBACK_RESTRICTED", any<String>()) }
+        verify(exactly = 1) { port.postMessage(any()) }
     }
 
     @Test

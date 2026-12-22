@@ -1529,7 +1529,7 @@ class GeckoViewModuleTest {
     }
 
     @Test
-    fun `evaluateJavaScript waiting for the bridge reports PLAYBACK_RESTRICTED once a restriction lands`() {
+    fun `evaluateJavaScript waiting for the bridge outlasts a restriction and reports the honest failure`() {
         // Review L1: the gate was checked once on entry, so a restriction landing
         // during the connect-race retries surfaced as EVAL_BRIDGE_UNAVAILABLE.
         mockkObject(GeckoSessionManager)
@@ -1545,8 +1545,10 @@ class GeckoViewModuleTest {
         Shadows.shadowOf(android.os.Looper.getMainLooper())
             .idleFor(java.time.Duration.ofMillis(EVAL_RETRY_DRAIN_MS))
 
-        verify(exactly = 1) { promise.reject("PLAYBACK_RESTRICTED", any<String>()) }
-        verify(exactly = 0) { promise.reject("EVAL_BRIDGE_UNAVAILABLE", any<String>()) }
+        // Pause-preserve: restriction no longer gates eval — the connect
+        // race runs its course and surfaces the honest bridge failure.
+        verify(exactly = 0) { promise.reject("PLAYBACK_RESTRICTED", any<String>()) }
+        verify(exactly = 1) { promise.reject("EVAL_BRIDGE_UNAVAILABLE", any<String>()) }
     }
 
     @Test
@@ -2100,15 +2102,17 @@ class GeckoViewModuleTest {
     }
 
     @Test
-    fun `a UX restriction cancels snapshot saves in flight and deletes saved snapshots`() {
+    fun `a UX restriction leaves snapshot saves in flight and sessions unaffected`() {
         val capture = captureInFlight()
 
         GeckoSessionManager.setPlaybackAllowed(false)
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
-        assertTrue(GeckoSessionManager.getAllSessions().isEmpty())
-        // Rejected with the restriction's code, as evaluations in flight are.
-        assertSnapshotsDropped(capture, GeckoSessionManager.PLAYBACK_RESTRICTED)
+        // Pause-preserve: restriction pauses media playback only. Sessions
+        // survive and snapshot capture — host control, not playback — is
+        // neither cancelled nor rejected.
+        assertTrue(GeckoSessionManager.getAllSessions().isNotEmpty())
+        verify(exactly = 0) { capture.promise.reject(eq(GeckoSessionManager.PLAYBACK_RESTRICTED), any<String>()) }
     }
 
     @Test
@@ -2133,9 +2137,10 @@ class GeckoViewModuleTest {
     }
 
     @Test
-    fun `a save finishing after the playback gate closes, before its session does, rejects`() {
-        // The restriction closes sessions from a post to the UI thread; the
-        // snapshot executor can finish a save before that post runs.
+    fun `a save finishing across a restriction transition completes normally`() {
+        // Pause-preserve: the restriction never closes sessions, so the save
+        // neither rejects nor deletes — the regression pin for the pre-v0.4
+        // gate-check inside the save path.
         val dir = java.io.File(
             System.getProperty("java.io.tmpdir"),
             "geckoview-test-${java.util.UUID.randomUUID()}",
@@ -2155,13 +2160,65 @@ class GeckoViewModuleTest {
         module.captureSnapshot("session-a", promise)
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
-        verify { promise.reject(eq(GeckoSessionManager.PLAYBACK_RESTRICTED), any<String>()) }
-        verify(exactly = 0) { promise.resolve(any()) }
-        assertTrue(module.snapshotsForSessionForTest("session-a").isEmpty())
-        assertTrue(bitmap.isRecycled)
-        val left = java.io.File(dir, "geckoview_snapshots").listFiles().orEmpty()
-        assertTrue("the written file must be deleted", left.isEmpty())
+        verify(exactly = 0) { promise.reject(eq(GeckoSessionManager.PLAYBACK_RESTRICTED), any<String>()) }
+        verify(exactly = 1) { promise.resolve(any()) }
+        assertTrue(module.snapshotsForSessionForTest("session-a").isNotEmpty())
         dir.deleteRecursively()
+    }
+
+    // ========== media transport restriction gate — execution-time check ==========
+
+    private fun stubTransportSession(): MediaDelegate {
+        val delegate: MediaDelegate = mockk(relaxed = true)
+        every { delegate.activeMediaSession() } returns mockk(relaxed = true)
+        every { delegate.executeTransportControl(any()) } returns true
+        val session: GeckoSession = mockk(relaxed = true)
+        every { session.mediaSessionDelegate } returns delegate
+        every { GeckoSessionManager.getOpenSession("session-a") } returns session
+        return delegate
+    }
+
+    @Test
+    fun `transport received while allowed is rejected when driving starts before execution`() {
+        // Review-round-1 race regression: the gate must be checked at execution
+        // time on the UI thread, not at receipt — a receipt-time check lets the
+        // command execute unrestricted when driving starts in between, and the
+        // host is told it succeeded.
+        mockkObject(GeckoSessionManager)
+        var gateOpen = true
+        every { GeckoSessionManager.isPlaybackAllowed() } answers { gateOpen }
+        val delegate = stubTransportSession()
+
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+        module.mediaPlay("session-a", promise)
+        // Driving starts while the command is in flight to the UI thread.
+        gateOpen = false
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify(exactly = 1) {
+            promise.reject(eq(GeckoSessionManager.PLAYBACK_RESTRICTED), any<String>())
+        }
+        verify(exactly = 0) { delegate.executeTransportControl(any()) }
+    }
+
+    @Test
+    fun `transport received while allowed executes when the gate stays open`() {
+        // Positive control for the race regression: an unrestricted command
+        // must still execute and resolve — the execution-time check can't
+        // reject everything.
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.isPlaybackAllowed() } returns true
+        val delegate = stubTransportSession()
+
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+        module.mediaPlay("session-a", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify(exactly = 1) { delegate.executeTransportControl(any()) }
+        verify(exactly = 1) { promise.resolve(any()) }
+        verify(exactly = 0) { promise.reject(eq(GeckoSessionManager.PLAYBACK_RESTRICTED), any<String>()) }
     }
 
     // ========== sendEvent / sendViewEvent ==========

@@ -361,6 +361,37 @@ An intercepted command never executes by default. Use this when the transport me
 
 `handleAudioFocus` (see Session Management) interacts with the media bridge as expected: focus loss pauses playing media at the GeckoView layer, ducking mutes instead of pausing, and the platform session's state reflects the pause so lock-screen and launcher surfaces stay truthful. The library never auto-resumes after a focus loss — resumption is the page's or the host's explicit choice, matching the no-auto-resume rule of the AAOS playback gate.
 
+### Vehicle UX restrictions (automotive)
+
+On devices with `FEATURE_AUTOMOTIVE`, **playback starts disallowed** — a driver-distraction safety default. Enforcement is pause-preserve:
+
+- Active media pauses when restriction activates; media that starts or resumes while restricted is paused straight back, through the same `MediaSession` control the transport commands use. Nothing injected, nothing evaluated.
+- **Only playback is restricted.** Navigation, session binding, page load, eval, snapshots — all unaffected. Pages render normally; the frozen last frame is a static image. Sessions never close, views never unbind, no remount dance.
+- Transport commands while restricted: platform-inbound (media keys, launcher) is swallowed; the imperative methods reject `PLAYBACK_RESTRICTED`.
+- Lifting never auto-resumes. Compose the change event with `mediaPlay` if your deployment wants it.
+- Enforcement is best-effort cooperative compliance: a page fighting the pause in a re-play loop wins eventually. WebAudio (`AudioContext`) has no media-session representation and is outside enforcement reach. **Muted inline video is too**: Gecko does not register inline video that started muted and stayed muted as a media session outside fullscreen or picture-in-picture, so the autoplay-muted pattern common on video-heavy pages has nothing for enforcement to pause. Visual distraction from muted moving content is your distraction-optimization certification domain (and the platform's activity-obscuring domain for non-DO apps), not the library's; video that later unmutes crosses into coverage the moment it becomes audible.
+
+**The host contract**: on automotive, *you* wire the vehicle's UX-restriction state into the gate. Listening to `CarUxRestrictionsManager` is unprivileged; never read raw driving state — the restriction mapping varies by OEM and market. The example app is the reference integration (`CarUxRestrictionWiring.kt`): compile-time-only `useLibrary 'android.car'`, manifest `required="false"`, playback allowed exactly when distraction optimization is not required. Note AAOS already obscures non-distraction-optimized activities while driving — the gate is the content-level backstop for apps that remain visible, not the first line of defense.
+
+```kotlin
+// Native wiring (the normal deployment shape):
+GeckoSessionManager.setPlaybackAllowed(allowed, GeckoSessionManager.SOURCE_HOST_NATIVE)
+```
+
+```typescript
+// Or from JS — writes are attributed `host-js`:
+import { setPlaybackAllowed, isPlaybackAllowed, addPlaybackRestrictionListener } from 'react-native-geckoview';
+
+setPlaybackAllowed(true);
+const allowed = await isPlaybackAllowed();
+const unsubscribe = addPlaybackRestrictionListener(({ allowed, source }) => {
+    // `source` attributes the write: 'host-native' | 'host-js' — the event
+    // exists primarily so JS can react to native car wiring it didn't write.
+});
+```
+
+The failure-honesty guarantee: when enforcement pauses media or swallows a transport command, a throttled release-visible warning logs — blank-white-silence is impossible by construction (pages render even while restricted). Per-display restriction policy (rear-seat screens unrestricted while the driver display restricts) is **not supported**: the gate is runtime-global, documented as a v1.x evaluation.
+
 ---
 
 ## 5. Performance Optimization
