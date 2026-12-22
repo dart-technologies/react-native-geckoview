@@ -73,6 +73,37 @@ Witness assertions: no duration on the platform surface, seek commands
 absent, position advancing. This fixture is the verification substrate
 for both leg-2 fixes and the leg-3 pin.
 
+### Empirical correction (D3 witness, e2e/live.test.ts)
+
+The fixture's actual shape surprised the design's premise: gecko does not
+report `Infinity` for sentinel-sized streaming WAV — it derives a
+**huge-finite** duration (~268435s = the 0xffffffff sentinel size divided
+by the container bitrate). The Infinity/NaN path of the leg-2 sanitization
+is real but unreachable through this fixture shape; it stays Kotlin-pinned.
+What the witness verifies end-to-end instead:
+
+- `seekable` empty at the element — the stream's non-seekable truth
+- position advancing in real time on the unbounded source
+- raw huge duration rendered transparently at the JS contract surface
+- **ACTION_SEEK_TO absent from the platform session's legacy action
+  projection** (actions=128 during live playback), with the positive
+  control that the same capture against the seekable fixture projects it
+  (actions=1019) — absence-of-evidence made meaningful
+
+A residual design gap the witness surfaced, recorded honestly rather than
+solved silently: a huge-finite duration still *displays* on launcher
+surfaces even with the scrubber correctly hidden — a live stream wearing a
+74-hour duration. The distinguishing signal exists (seekability, not
+magnitude) but suppressing duration for non-seekable streams is new
+semantics, not C3's contract — candidate for a future workstream, not a
+silent ride-along.
+
+Harness finding recorded in the witness file: mid-suite chrome navigation
+does not commit during/after media playback (neither espresso nor real
+keyevents fire the submit; suite-start navigation is unaffected) — the
+witness navigates mid-suite through eval, and the chrome-submission swallow
+is a separate open observation.
+
 ## Sequencing
 
 Implementation order: leg-2 finite-only publishing + clamping (small,
