@@ -27,6 +27,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   android.car, parked → playback allowed) — the integration automotive
   hosts copy. On the AAOS emulator the lane now passes as correct behavior.
 
+### Focus-independent D-pad/rotary media transport
+
+- New opt-in `transportKeyMap` prop: named keys map to transport verbs
+  (`togglePlayPause`, `play`, `pause`, `stop`, `seekForward`, `seekBack`,
+  `nextTrack`, `previousTrack`) and drive media regardless of where
+  Android focus sits — the TV/automotive input reality where web content
+  is never the focus owner. Interception gates on activated media,
+  consumes symmetric down/up pairs when it fires, and falls through
+  completely when it doesn't.
+- Key vocabulary covers the AOSP rotary mapping: `navigateNext`/
+  `navigatePrevious` (rotation), `nudgeUp/Down/Left/Right`, center.
+  Device-verified exact on AAOS — keycode-injected rotation seeks at
+  exactly ±10 s. Platform delivery is configuration-dependent: stock AAOS
+  consumes rotation for rotary focus navigation rather than delivering
+  keyevents — see docs/DESIGN-dpad-transport.md.
+- Repeat policy: hold-to-seek steps per key repeat; every other verb
+  treats a held key as one press.
+- Relative seeks execute over absolute seekTo with pause-aware position
+  anchoring — correct across long playback, pause/resume cycles, and
+  hold-to-seek repetition even when GeckoView's position-state
+  republication lags. The imperative mediaSeekBy(deltaMs) contract now
+  honors its magnitude exactly rather than re-expanding to the default
+  increment.
+- Example app: transport toggle + reference keymap + activity-level
+  forwarding for chrome-layout apps where focus never enters the
+  GeckoView — the integration hosts copy. See docs/ADVANCED.md and
+  docs/DESIGN-dpad-transport.md.
+
 ### Media session platform bridge
 
 - Bridge the page's Media Session API both ways. Page state flows out to

@@ -156,6 +156,20 @@ instant, and fresh snapshots refresh both. GeckoView's republish cadence
 on transitions is gecko-internal and not contractual, so correctness
 cannot rest on it in either direction.
 
+**Duplicate-play guard and commanded-seek anchoring (scan round 3).**
+Two findings in the anchor machinery, same defect class: the re-anchor
+at play transitions originally fired for any onPlay, but a duplicate
+play event while already playing carries no position guarantee —
+re-anchoring then discards elapsed playback the extrapolation had
+legitimately counted. It now fires only on a genuine halt-to-playing
+transition. And seeks commanded through the delegate now update the
+anchor to the commanded target: key-repeat hold-to-seek fires faster
+than gecko's post-seek republication, and measuring every repeat from
+the same pre-seek anchor would target the same position over and over —
+a held key that never advances. The commanded target is where the
+element is moving by definition; page-side deviation corrects at the
+next publish.
+
 A fourth finding — the example's transport toggle being unreachable by
 remote while media plays, since center/enter are intercepted — is the
 documented host tradeoff, not a defect: interception is total by design,
@@ -163,6 +177,25 @@ and which keys a host surrenders is exactly the product decision the
 keymap exists to express. The composition guidance already steers real
 hosts (map center only, leave directions to spatial navigation); the
 example keeps the full cluster precisely to demonstrate the feature.
+
+### Rotary delivery is platform-configured, not platform-guaranteed (B2 device evidence)
+
+The rotary keymap entries verified exact on device (AAOS 35):
+KEYCODE_NAVIGATE_NEXT/PREVIOUS injected into the input pipeline seek at
+exactly ±10.00 s through the standard interception chain — pause-latched
+activation, verb resolution, and execution all firing. But stock AAOS
+never delivers rotation as those keyevents: the car RotaryController
+consumes rotary input for accessibility focus navigation (observed in
+logcat moving its focused node across the example's WebView rather than
+injecting keys). The keymap is correct for platforms whose input
+configuration delivers rotation as keyevents — the AOSP keycode mapping
+exists for exactly that configuration. Integrating rotation on stock
+AAOS needs a different seam — composing with rotary focus navigation or
+the car rotary direct-manipulation mode — which is integration design
+beyond this feature's scope. The honest capability statement: this
+feature transports rotary-mapped keys correctly end to end; whether
+rotation produces those keys is the vehicle platform's input
+configuration, not the library's.
 
 ### First-press absorption is platform reality, not a defect
 

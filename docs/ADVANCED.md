@@ -112,8 +112,11 @@ center stays the page's activation affordance exactly when it should.
 
 **Keys** (semantic names — Android keycodes never cross the bridge):
 `dpadCenter`, `enter`, `dpadUp`/`Down`/`Left`/`Right`, `navigateNext`/
-`navigatePrevious` (rotary rotation), `nudgeUp`/`Down`/`Left`/`Right`
-(rotary nudges). **Verbs**: `togglePlayPause`, `play`, `pause`, `stop`,
+`navigatePrevious` (rotary rotation keycodes), `nudgeUp`/`Down`/`Left`/`Right`
+(rotary nudges). Rotary note: the keycodes are correct and device-verified,
+but whether rotation *delivers* them depends on the platform's input
+configuration — stock AAOS consumes rotation for rotary focus navigation
+rather than emitting keyevents. See `docs/DESIGN-dpad-transport.md`. **Verbs**: `togglePlayPause`, `play`, `pause`, `stop`,
 `seekForward`, `seekBack`, `nextTrack`, `previousTrack`. Unknown keys or
 verbs are dropped with a warning — a malformed map degrades to fewer
 interceptions, never a crash. Empty/absent map disables the feature
@@ -123,8 +126,10 @@ entirely.
 current position (the TV-platform convention). They are implemented over
 the absolute-seek primitive because Gecko's native relative-seek dispatch
 is a dead end — page-specific increments and chapter semantics are
-unreachable through Gecko, and seek quality tracks how freshly the page
-publishes position state. See `docs/DESIGN-dpad-transport.md` §2a.
+unreachable through Gecko. Execution extrapolates the published position
+with pause-aware anchoring, so seeks stay correct across long playback,
+pause/resume cycles, and hold-to-seek repetition even when GeckoView's
+position-state republication lags. See `docs/DESIGN-dpad-transport.md` §2a.
 
 **Focus requirements — read this before it "doesn't work".** Interception
 lives in the view's key dispatch, so keys must *reach* the view. In the
