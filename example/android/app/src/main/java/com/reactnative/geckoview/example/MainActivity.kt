@@ -37,14 +37,50 @@ class MainActivity : ReactActivity() {
    * is a library-surface conversation, not a copy-paste of a test seam.
    */
   private fun applyHarnessPrefs() {
+    // The pref channel answers through the runtime's event listeners —
+    // dispatching before they register is a silent no-op (the result never
+    // completes, so no handler fires at all). Force creation first;
+    // getRuntime is the library's own lazily-initialized entry point and
+    // creation is legal here because onCreate runs on the UI thread. Native
+    // bootstrap is still asynchronous after create() returns, so the write
+    // retries on a bounded loop until gecko confirms it in the result map.
+    com.reactnative.geckoview.GeckoRuntimeManager.getRuntime(applicationContext)
+    attemptHarnessPrefWrite(HARNESS_PREF_ATTEMPTS)
+  }
+
+  @Volatile private var harnessPrefConfirmed = false
+
+  /**
+   * Writes are idempotent, so the loop schedules the next attempt up front
+   * and stops once gecko confirms — crucially it does NOT wait on the result
+   * to schedule, because a dispatch that lands before the runtime's
+   * listeners register never completes either way, and handler-driven
+   * retry would die with it.
+   */
+  private fun attemptHarnessPrefWrite(attemptsLeft: Int) {
+    if (harnessPrefConfirmed || attemptsLeft < 1) return
+    if (attemptsLeft > 1) {
+      android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+        { attemptHarnessPrefWrite(attemptsLeft - 1) },
+        HARNESS_PREF_RETRY_DELAY_MS,
+      )
+    }
+    val prefName = "full-screen-api.allow-trusted-requests-only"
     try {
       val pref = org.mozilla.geckoview.GeckoPreferenceController.SetGeckoPreference.setBoolPref(
-        "full-screen-api.allow-trusted-requests-only",
+        prefName,
         false,
         org.mozilla.geckoview.GeckoPreferenceController.PREF_BRANCH_DEFAULT,
       )
       org.mozilla.geckoview.GeckoPreferenceController.setGeckoPrefs(listOf(pref)).accept(
-        { },
+        { result ->
+          android.util.Log.i("MainActivity", "harness pref write result: $result")
+          if (result?.get(prefName) == true) {
+            harnessPrefConfirmed = true
+          } else if (attemptsLeft <= 1) {
+            android.util.Log.w("MainActivity", "harness pref never confirmed after $HARNESS_PREF_ATTEMPTS attempts")
+          }
+        },
         { e -> android.util.Log.w("MainActivity", "harness pref rejected", e) },
       )
     } catch (e: Throwable) {
@@ -75,6 +111,8 @@ class MainActivity : ReactActivity() {
   }
 
   companion object {
+    const val HARNESS_PREF_ATTEMPTS = 10
+    const val HARNESS_PREF_RETRY_DELAY_MS = 500L
     const val REFERENCE_ARTWORK_FILENAME = "reference-artwork.png"
     // 32x32 solid-color PNG — valid image bytes, deliberately plain: the
     // reference demonstrates the supply contract, not graphic design.
