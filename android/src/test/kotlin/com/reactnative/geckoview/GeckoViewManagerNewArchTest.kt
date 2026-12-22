@@ -97,6 +97,7 @@ class GeckoViewManagerNewArchTest {
         "contentBlockingEnabled" to "boolean",
         "cookieBannerMode" to "String",
         "desktopMode" to "boolean",
+        "interceptedMediaCommands" to "Array",
     )
 
     /** Exports only the props every SimpleViewManager does. */

@@ -22,7 +22,11 @@ class MediaDelegate(
     context: Context,
     module: GeckoViewModule,
     handleAudioFocus: Boolean = false,
-    viewId: Int = 0
+    viewId: Int = 0,
+    // Null disables the platform bridge. Injectable because Robolectric
+    // cannot construct framework media sessions — production always takes
+    // the default.
+    private val platformSessionFactory: ((Context, GeckoMediaPlayer) -> androidx.media3.session.MediaSession)? = DEFAULT_PLATFORM_SESSION_FACTORY
 ) : MediaSession.Delegate {
 
     // The application's AudioManager, not one scoped to the view's Activity:
@@ -50,6 +54,89 @@ class MediaDelegate(
     // active.
     private val activatedMediaSessions = mutableSetOf<MediaSession>()
     private var focusRequest: AudioFocusRequest? = null
+
+    /**
+     * Per-media-session state consumed from the full delegate surface.
+     * Keyed by [MediaSession] so one deactivating element cannot hide
+     * another's state — the same correctness rule as playback tracking.
+     */
+    internal data class MediaSessionState(
+        var features: Long = 0,
+        var positionState: MediaSession.PositionState? = null,
+        var fullscreen: Boolean = false,
+        var elementMetadata: MediaSession.ElementMetadata? = null,
+        var audioSessionType: String? = null,
+        var metadataTitle: String? = null,
+        var metadataArtist: String? = null,
+        var metadataAlbum: String? = null
+    )
+
+    // Lives until the media session deactivates or the owning GeckoSession
+    // closes: pause and stop are position-preserving transitions, not the end
+    // of the element's capabilities or metadata.
+    internal val mediaSessionStates = mutableMapOf<MediaSession, MediaSessionState>()
+
+    private fun stateFor(mediaSession: MediaSession): MediaSessionState =
+        mediaSessionStates.getOrPut(mediaSession) { MediaSessionState() }
+
+    // Monotonic play counter backing active-session selection (A5): the
+    // platform session reflects the element whose playback started most
+    // recently — the same recency rule the OS applies across apps.
+    private var playSequence: Long = 0
+    private val playSequences = mutableMapOf<MediaSession, Long>()
+    private var activationSequence: Long = 0
+    private val activationSequences = mutableMapOf<MediaSession, Long>()
+
+    /** The media session the platform surface reflects, or null when none play. */
+    internal fun activeMediaSession(): MediaSession? {
+        // Most recently started audible playback wins; among paused/none
+        // playing, fall back to the most recently activated so the surface
+        // follows the element the user most recently brought up.
+        val playing = playingMediaSessions.maxByOrNull { playSequences[it] ?: 0L }
+        if (playing != null) return playing
+        return activatedMediaSessions.maxByOrNull { activationSequences[it] ?: 0L }
+    }
+
+    internal fun isAnythingPlaying(): Boolean = playingMediaSessions.isNotEmpty()
+    internal fun hasActivatedMedia(): Boolean = activatedMediaSessions.isNotEmpty()
+
+    // The platform bridge: lazily created on first activation so sessions
+    // without media never publish one, released with [release]. Both fields
+    // are UI-thread confined like the rest of the delegate.
+    internal var platformPlayer: GeckoMediaPlayer? = null
+    internal var platformSession: androidx.media3.session.MediaSession? = null
+    private val applicationContext: Context = context.applicationContext
+
+    private fun ensurePlatformBridge() {
+        if (platformSession != null) return
+        val factory = platformSessionFactory ?: return
+        try {
+            val player = GeckoMediaPlayer(Looper.getMainLooper(), this)
+            platformPlayer = player
+            platformSession = factory(applicationContext, player)
+            GeckoLog.d(TAG, "Platform media session published")
+        } catch (t: Throwable) {
+            // The platform bridge is additive: media playback, events, and
+            // the imperative API must survive its absence. Publication can
+            // fail on OEMs with broken media session services, when the
+            // process exceeds session limits — and in Robolectric, where
+            // MediaSessionManager does not exist. Bridgeless operation
+            // degrades remote-control input and lock-screen presence, never
+            // in-page playback.
+            platformPlayer = null
+            platformSession = null
+            GeckoLog.w(TAG, "Platform media session unavailable — continuing bridgeless", t)
+        }
+    }
+
+    private fun invalidatePlatformState() {
+        // Unconditional: the transition into EMPTY is exactly the update that
+        // clears ended media from the launcher — the player's state already
+        // degrades to IDLE for an empty registry, so skipping this once the
+        // last item deactivates would strand the stale track on the platform
+        // surface until new media or session death (review round 1).
+        platformPlayer?.onDelegateStateChanged()
+    }
 
     // Internal so tests can deliver focus changes.
     internal val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
@@ -87,6 +174,8 @@ class MediaDelegate(
         // additional media element would interrupt other audio for nothing.
         val wasEmpty = playingMediaSessions.isEmpty()
         playingMediaSessions.add(mediaSession)
+        playSequences[mediaSession] = ++playSequence
+        invalidatePlatformState()
         // A duck in progress covers everything playing, including media that
         // only starts or resumes now: otherwise it would blast at full volume
         // over whatever the user is being ducked for.
@@ -108,6 +197,7 @@ class MediaDelegate(
     override fun onPause(session: GeckoSession, mediaSession: MediaSession) {
         GeckoLog.d(TAG, "onPause called for MediaSession")
         unplay(mediaSession)
+        invalidatePlatformState()
 
         if (handleAudioFocus && playingMediaSessions.isEmpty()) {
             abandonAudioFocus()
@@ -122,6 +212,7 @@ class MediaDelegate(
     override fun onStop(session: GeckoSession, mediaSession: MediaSession) {
         GeckoLog.d(TAG, "onStop called for MediaSession")
         unplay(mediaSession)
+        invalidatePlatformState()
 
         if (handleAudioFocus && playingMediaSessions.isEmpty()) {
             abandonAudioFocus()
@@ -139,6 +230,11 @@ class MediaDelegate(
         // session would be told its media is active.
         if (!session.isOpen) return
         activatedMediaSessions.add(mediaSession)
+        activationSequences[mediaSession] = ++activationSequence
+        // First media in the session: publish the platform surface. Never
+        // earlier — a session without media keeps the launcher clean.
+        ensurePlatformBridge()
+        invalidatePlatformState()
         // Don't request focus on activation, wait for actual play event
         val params = Arguments.createMap().apply {
             putString("action", "activated")
@@ -150,6 +246,10 @@ class MediaDelegate(
         GeckoLog.d(TAG, "onDeactivated called for MediaSession")
         unplay(mediaSession)
         activatedMediaSessions.remove(mediaSession)
+        mediaSessionStates.remove(mediaSession)
+        playSequences.remove(mediaSession)
+        activationSequences.remove(mediaSession)
+        invalidatePlatformState()
 
         if (handleAudioFocus && playingMediaSessions.isEmpty()) {
             abandonAudioFocus()
@@ -167,6 +267,23 @@ class MediaDelegate(
         meta: MediaSession.Metadata
     ) {
         GeckoLog.d(TAG, "onMetadata called")
+        // Text metadata only. Page-published artwork is deliberately never
+        // decoded: GeckoView's Image.getBitmap fetches the artwork URL with
+        // the system principal — outside the page's network and local-resource
+        // restrictions — so a playing page could use it as a confused deputy
+        // for privileged loads (review round 1, critical). The decode is also
+        // the only inspection the Image API offers, which makes even the
+        // availability signal unimplementable honestly: GeckoView constructs
+        // the artwork wrapper unconditionally, so `artwork != null` cannot
+        // distinguish real artwork from an empty collection. The artwork
+        // story is host-supplied override (trusted input), deferred until
+        // that surface exists.
+        stateFor(mediaSession).apply {
+            metadataTitle = meta.title
+            metadataArtist = meta.artist
+            metadataAlbum = meta.album
+        }
+        invalidatePlatformState()
         val params = Arguments.createMap().apply {
             putString("action", "metadata")
             putString("title", meta.title)
@@ -174,6 +291,68 @@ class MediaDelegate(
             putString("album", meta.album)
         }
         module?.sendViewEvent(viewId, "onMediaSessionAction", params)
+    }
+
+    override fun onPositionState(
+        session: GeckoSession,
+        mediaSession: MediaSession,
+        positionState: MediaSession.PositionState
+    ) {
+        // Evented, never polled: GeckoView emits on transitions, so position
+        // reporting carries no idle cost (PRD F3).
+        stateFor(mediaSession).positionState = positionState
+        invalidatePlatformState()
+        val params = Arguments.createMap().apply {
+            putString("action", "positionstate")
+            putDouble("position", positionState.position)
+            putDouble("duration", positionState.duration)
+            putDouble("playbackRate", positionState.playbackRate)
+        }
+        module?.sendViewEvent(viewId, "onMediaSessionAction", params)
+    }
+
+    override fun onFeatures(session: GeckoSession, mediaSession: MediaSession, features: Long) {
+        stateFor(mediaSession).features = features
+        invalidatePlatformState()
+        // Decoded into booleans so hosts never touch the bitmask; the raw
+        // mask rides along for forward compatibility with future features.
+        val params = Arguments.createMap().apply {
+            putString("action", "features")
+            putDouble("features", features.toDouble())
+            putBoolean("canPlay", features and MediaSession.Feature.PLAY != 0L)
+            putBoolean("canPause", features and MediaSession.Feature.PAUSE != 0L)
+            putBoolean("canStop", features and MediaSession.Feature.STOP != 0L)
+            putBoolean("canSeekTo", features and MediaSession.Feature.SEEK_TO != 0L)
+            putBoolean("canSeekForward", features and MediaSession.Feature.SEEK_FORWARD != 0L)
+            putBoolean("canSeekBackward", features and MediaSession.Feature.SEEK_BACKWARD != 0L)
+            putBoolean("canSkipAd", features and MediaSession.Feature.SKIP_AD != 0L)
+            putBoolean("canNextTrack", features and MediaSession.Feature.NEXT_TRACK != 0L)
+            putBoolean("canPreviousTrack", features and MediaSession.Feature.PREVIOUS_TRACK != 0L)
+        }
+        module?.sendViewEvent(viewId, "onMediaSessionAction", params)
+    }
+
+    override fun onFullscreen(
+        session: GeckoSession,
+        mediaSession: MediaSession,
+        fullscreen: Boolean,
+        elementMetadata: MediaSession.ElementMetadata?
+    ) {
+        // Consumed internally for now: the fullscreen surface design is v0.4
+        // scope, and emitting a premature event shape would lock it in.
+        stateFor(mediaSession).apply {
+            this.fullscreen = fullscreen
+            this.elementMetadata = elementMetadata
+        }
+    }
+
+    override fun onAudioSessionTypeChanged(
+        session: GeckoSession,
+        mediaSession: MediaSession,
+        audioSessionType: String
+    ) {
+        // Likewise internal-only: focus-policy refinement is v0.4 scope.
+        stateFor(mediaSession).audioSessionType = audioSessionType
     }
 
     /**
@@ -187,6 +366,15 @@ class MediaDelegate(
         playingMediaSessions.clear()
         duckedMediaSessions.clear()
         activatedMediaSessions.clear()
+        mediaSessionStates.clear()
+        playSequences.clear()
+        activationSequences.clear()
+        // The platform surface dies with the GeckoSession — the launcher
+        // stops presenting playback within a frame of the gate closing or
+        // the session going away (A7).
+        platformSession?.release()
+        platformSession = null
+        platformPlayer = null
         if (handleAudioFocus) {
             abandonAudioFocus()
         }
@@ -214,6 +402,12 @@ class MediaDelegate(
      */
     fun detachFromView() {
         module = null
+        // Interception is view-scoped — gone with the view, as documented at
+        // the field. Leaving it in place after unmount would suppress the
+        // default execution of intercepted keys while the host that was
+        // supposed to handle them no longer exists: the keys would be
+        // swallowed entirely (review round 1).
+        interceptedCommands = emptySet()
     }
 
     /**
@@ -319,8 +513,102 @@ class MediaDelegate(
         }
     }
 
+    /**
+     * Inbound transport dispatch (A6/A7): every platform-originated command
+     * arrives here. The order of operations is the host-override contract:
+     * emit to the host first, then execute the default mapping — unless the
+     * command is gated off by the page-declared feature bitmask, in which
+     * case it is never dispatched into the page at all. Playback-gate
+     * closure is enforced upstream: a closed session has no platform
+     * session to route commands through.
+     */
+    internal fun dispatchTransportCommand(command: TransportCommand) {
+        val active = activeMediaSession() ?: return
+
+        val params = Arguments.createMap().apply {
+            putString("action", "transportcommand")
+            putString("command", command.wireName)
+            command.positionMs?.let { putDouble("positionMs", it.toDouble()) }
+        }
+        module?.sendViewEvent(viewId, "onMediaSessionAction", params)
+
+        // Host interception (B3): a command the host registered for is
+        // emitted but never executed by default — the host drives the
+        // imperative API, which rides the identical control path.
+        if (interceptedCommands.contains(command.wireName)) {
+            GeckoLog.d(TAG, "Transport command ${command.wireName} intercepted by host")
+            return
+        }
+        executeTransportControl(command)
+    }
+
+    /**
+     * Execute a transport command against the active media session, gated
+     * by the page-declared feature bitmask. Shared by platform-inbound
+     * dispatch and the host imperative API, so kiosk/remote-management
+     * hosts drive paths identical to physical keys. Returns false when the
+     * page has not declared the capability.
+     */
+    internal fun executeTransportControl(command: TransportCommand): Boolean {
+        val active = activeMediaSession() ?: return false
+        val features = mediaSessionStates[active]?.features ?: 0L
+
+        val allowed = when (command.kind) {
+            TransportCommandKind.PLAY -> features and MediaSession.Feature.PLAY != 0L
+            TransportCommandKind.PAUSE -> features and MediaSession.Feature.PAUSE != 0L
+            TransportCommandKind.STOP -> features and MediaSession.Feature.STOP != 0L
+            TransportCommandKind.SEEK_FORWARD -> features and MediaSession.Feature.SEEK_FORWARD != 0L
+            TransportCommandKind.SEEK_BACK -> features and MediaSession.Feature.SEEK_BACKWARD != 0L
+            TransportCommandKind.NEXT_TRACK -> features and MediaSession.Feature.NEXT_TRACK != 0L
+            TransportCommandKind.PREVIOUS_TRACK -> features and MediaSession.Feature.PREVIOUS_TRACK != 0L
+            TransportCommandKind.SEEK_TO -> features and MediaSession.Feature.SEEK_TO != 0L
+        }
+        if (!allowed) {
+            GeckoLog.d(TAG, "Transport command ${command.wireName} gated off by page features")
+            return false
+        }
+        when (command.kind) {
+            TransportCommandKind.PLAY -> active.play()
+            TransportCommandKind.PAUSE -> active.pause()
+            TransportCommandKind.STOP -> active.stop()
+            TransportCommandKind.SEEK_FORWARD -> active.seekForward()
+            TransportCommandKind.SEEK_BACK -> active.seekBackward()
+            TransportCommandKind.NEXT_TRACK -> active.nextTrack()
+            TransportCommandKind.PREVIOUS_TRACK -> active.previousTrack()
+            // Exact, never fast: a one-shot absolute seek is the user naming
+            // a position — pages honoring the fast flag may land at a nearby
+            // keyframe instead of the requested time (review round 1). The
+            // platform's own seek-back/forward increments are the relative
+            // shape; absolute scrubs pay for precision.
+            TransportCommandKind.SEEK_TO -> active.seekTo((command.positionMs ?: 0L) / 1000.0, false)
+        }
+        return true
+    }
+
+    // Commands the bound view's host intercepts (wire names). View-scoped
+    // like handleAudioFocus: applied on bind, gone with the view. The
+    // platform surface reads this set when computing available commands,
+    // so every mutation invalidates — otherwise a prop change mid-playback
+    // would leave the launcher showing the stale command set until the
+    // next media event happened to arrive (review round 2).
+    internal var interceptedCommands: Set<String> = emptySet()
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidatePlatformState()
+        }
+
     companion object {
         private const val TAG = "MediaDelegate"
+
+        // Media3 enforces process-wide unique session IDs: each GeckoSession's
+        // surface gets its own, or the second page with media would crash the
+        // bridge on creation.
+        private val DEFAULT_PLATFORM_SESSION_FACTORY: (Context, GeckoMediaPlayer) -> androidx.media3.session.MediaSession = { ctx, player ->
+            androidx.media3.session.MediaSession.Builder(ctx, player)
+                .setId("geckoview-" + java.util.UUID.randomUUID().toString())
+                .build()
+        }
 
         /**
          * GeckoView closed [session] itself because its content process died;

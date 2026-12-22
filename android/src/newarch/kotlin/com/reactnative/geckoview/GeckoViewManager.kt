@@ -51,6 +51,10 @@ class GeckoViewManager :
     override fun setHandleAudioFocus(view: GeckoView, handleAudioFocus: Boolean) =
         impl.setHandleAudioFocus(view, handleAudioFocus)
 
+    @ReactProp(name = "interceptedMediaCommands")
+    override fun setInterceptedMediaCommands(view: GeckoView, commands: com.facebook.react.bridge.ReadableArray?) =
+        impl.setInterceptedMediaCommands(view, commands)
+
     @ReactProp(name = "contentBlockingEnabled")
     override fun setContentBlockingEnabled(view: GeckoView, value: Boolean) =
         impl.setContentBlockingEnabled(view, value)

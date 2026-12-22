@@ -25,6 +25,13 @@ export interface GeckoViewModuleMock {
     setEnhancedTrackingProtectionLevel: jest.Mock;
     setCookieBannerMode: jest.Mock;
     captureSnapshot: jest.Mock;
+    mediaPlay: jest.Mock;
+    mediaPause: jest.Mock;
+    mediaStop: jest.Mock;
+    mediaSeekTo: jest.Mock;
+    mediaSeekBy: jest.Mock;
+    mediaNextTrack: jest.Mock;
+    mediaPreviousTrack: jest.Mock;
     loadUrl: jest.Mock;
     setUserAgent: jest.Mock;
 }
@@ -52,6 +59,13 @@ export const createGeckoViewModuleMock = (): GeckoViewModuleMock => ({
     captureSnapshot: jest.fn().mockResolvedValue('/tmp/snapshot.png'),
     loadUrl: jest.fn(),
     setUserAgent: jest.fn(),
+    mediaPlay: jest.fn().mockResolvedValue(undefined),
+    mediaPause: jest.fn().mockResolvedValue(undefined),
+    mediaStop: jest.fn().mockResolvedValue(undefined),
+    mediaSeekTo: jest.fn().mockResolvedValue(undefined),
+    mediaSeekBy: jest.fn().mockResolvedValue(undefined),
+    mediaNextTrack: jest.fn().mockResolvedValue(undefined),
+    mediaPreviousTrack: jest.fn().mockResolvedValue(undefined),
 });
 
 /**

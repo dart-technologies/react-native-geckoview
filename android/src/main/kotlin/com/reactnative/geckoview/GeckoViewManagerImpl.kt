@@ -13,6 +13,7 @@ import java.util.WeakHashMap
 
 class GeckoViewManagerImpl {
     private val audioFocusMap = WeakHashMap<GeckoView, Boolean>()
+    private val interceptedCommandsMap = WeakHashMap<GeckoView, Set<String>>()
     private val pendingUris = WeakHashMap<GeckoView, String>()
     // Default true preserves the prior hardcoded desktop UA/viewport behavior.
     private val desktopModeMap = WeakHashMap<GeckoView, Boolean>()
@@ -120,6 +121,16 @@ class GeckoViewManagerImpl {
         audioFocusMap[view] = handleAudioFocus
     }
 
+    fun setInterceptedMediaCommands(view: GeckoView, commands: com.facebook.react.bridge.ReadableArray?) {
+        val wireNames = mutableSetOf<String>()
+        commands?.let {
+            for (i in 0 until it.size()) {
+                it.getString(i)?.let { name -> wireNames.add(name) }
+            }
+        }
+        interceptedCommandsMap[view] = wireNames
+    }
+
     /**
      * After React Native applies a batch of the view's props. It doesn't order
      * the setters, so `handleAudioFocus` can arrive after `sessionKey` bound
@@ -128,8 +139,10 @@ class GeckoViewManagerImpl {
      */
     fun onAfterUpdateTransaction(view: GeckoView) {
         try {
-            (view.session?.mediaSessionDelegate as? MediaDelegate)
-                ?.setHandleAudioFocus(audioFocusMap[view] ?: false)
+            (view.session?.mediaSessionDelegate as? MediaDelegate)?.let { delegate ->
+                delegate.setHandleAudioFocus(audioFocusMap[view] ?: false)
+                interceptedCommandsMap[view]?.let { delegate.interceptedCommands = it }
+            }
         } catch (e: Exception) {
             GeckoLog.w(TAG, "Failed to apply handleAudioFocus", e)
         }
