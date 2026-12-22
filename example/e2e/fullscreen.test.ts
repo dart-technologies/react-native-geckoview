@@ -49,9 +49,14 @@ describe('Fullscreen cooperation (C1)', () => {
     });
 
     it('requestFullscreen hides the host chrome through the cooperation contract', async () => {
-        // The devtools panel is open from establishment — eval input is
-        // already reachable. requestFullscreen returns a promise; the eval
-        // bridge serializes the call itself, not the resolution.
+        // Transient user activation is required for requestFullscreen
+        // (gecko implements the spec) — and only input-pipeline events on
+        // the document count. A detox tap on the webview is exactly that:
+        // espresso injects through instrumentation, which is real input as
+        // far as isTrusted is concerned. The eval-driving taps afterwards
+        // hit RN chrome, not the document, so they don't consume it — the
+        // activation survives until the request eval consumes it.
+        await element(by.id('geckoview')).tap();
         const out = await evalOnce(
             "(document.getElementById('player').requestFullscreen(), 'requested')"
         );
