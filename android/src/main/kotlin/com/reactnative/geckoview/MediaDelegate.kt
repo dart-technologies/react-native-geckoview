@@ -67,11 +67,16 @@ class MediaDelegate(
     internal data class MediaSessionState(
         var features: Long = 0,
         var positionState: MediaSession.PositionState? = null,
-        // Wall-clock reception time of that snapshot (elapsedRealtime). The
-        // snapshot alone is a lagging position: extrapolating without it
-        // makes long-playback forward seeks land behind the element — a
-        // forward seek that rewinds (scan round 1).
-        var positionStateRealtimeMs: Long = 0,
+        // Extrapolation anchor: a position the element verifiably occupied,
+        // and the wall-clock time it occupied it. Seeks measure their delta
+        // from the anchor advanced through playing time only — the snapshot
+        // alone is a lagging position (scan round 1), and wall time spent
+        // paused is not playback (scan round 2). GeckoView's republish
+        // cadence on transitions is not contractual, so the anchor is
+        // maintained correct-by-construction at every transition the
+        // delegate can see rather than assumed fresh.
+        var anchorPositionS: Double = 0.0,
+        var anchorRealtimeMs: Long = 0,
         var fullscreen: Boolean = false,
         var elementMetadata: MediaSession.ElementMetadata? = null,
         var audioSessionType: String? = null,
@@ -231,6 +236,7 @@ class MediaDelegate(
         // additional media element would interrupt other audio for nothing.
         val wasEmpty = playingMediaSessions.isEmpty()
         playingMediaSessions.add(mediaSession)
+        mediaSessionStates[mediaSession]?.let { it.anchorRealtimeMs = clock() }
         playSequences[mediaSession] = ++playSequence
         invalidatePlatformState()
         // A duck in progress covers everything playing, including media that
@@ -364,7 +370,8 @@ class MediaDelegate(
         // Evented, never polled: GeckoView emits on transitions, so position
         // reporting carries no idle cost (PRD F3).
         stateFor(mediaSession).positionState = positionState
-        stateFor(mediaSession).positionStateRealtimeMs = clock()
+        stateFor(mediaSession).anchorPositionS = positionState.position
+        stateFor(mediaSession).anchorRealtimeMs = clock()
         invalidatePlatformState()
         val params = Arguments.createMap().apply {
             putString("action", "positionstate")
@@ -451,7 +458,28 @@ class MediaDelegate(
      * would otherwise survive into its next playback, long after the duck it
      * belonged to.
      */
+    /**
+     * Playback halting is where extrapolation must stop advancing: without
+     * a freeze at the transition, the wall clock keeps counting through
+     * the halted window and a post-resume seek measures its delta from a
+     * position the element never reached — a backward seek that jumps
+     * forward once the halt outlasts the rewind (scan round 2). Frozen
+     * here rather than trusting a fresh snapshot to arrive: the republish
+     * cadence on transitions is gecko-internal and not contractual.
+     */
+    private fun freezePositionAnchor(mediaSession: MediaSession) {
+        val state = mediaSessionStates[mediaSession] ?: return
+        val ps = state.positionState ?: return
+        if (!playingMediaSessions.contains(mediaSession)) return
+        val elapsedS = (clock() - state.anchorRealtimeMs) / 1000.0
+        if (elapsedS > 0) {
+            state.anchorPositionS += elapsedS * ps.playbackRate
+        }
+        state.anchorRealtimeMs = clock()
+    }
+
     private fun unplay(mediaSession: MediaSession) {
+        freezePositionAnchor(mediaSession)
         playingMediaSessions.remove(mediaSession)
         if (duckedMediaSessions.remove(mediaSession)) {
             mediaSession.muteAudio(false)
@@ -688,10 +716,10 @@ class MediaDelegate(
         // stands still — the same anchoring rule GeckoMediaPlayer uses for
         // the launcher scrubber, for the same reason.
         val base = if (playingMediaSessions.contains(active)) {
-            val elapsedS = (clock() - state.positionStateRealtimeMs) / 1000.0
-            ps.position + elapsedS * ps.playbackRate
+            val elapsedS = (clock() - state.anchorRealtimeMs) / 1000.0
+            state.anchorPositionS + elapsedS * ps.playbackRate
         } else {
-            ps.position
+            state.anchorPositionS
         }
         val duration = ps.duration
         var target = base + deltaSeconds

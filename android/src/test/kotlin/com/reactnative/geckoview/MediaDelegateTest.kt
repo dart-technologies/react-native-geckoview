@@ -1053,6 +1053,47 @@ class MediaDelegateTest {
     }
 
     @Test
+    fun `pause-resume without a fresh position report does not count the paused window`() {
+        // Scan round 2: play at position 10, pause at ~12, sit paused a
+        // minute, resume, seek back. The element is at ~13 — the rewind
+        // must land at 3. Counting the paused minute as playback inflates
+        // the base past 70, and the "backward" seek jumps forward.
+        var nowMs = 100_000L
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null) { nowMs }
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_BACKWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 10.0, 1.0))
+        nowMs += 2_000
+        mediaDelegate.onPause(session, mediaSession)
+        nowMs += 60_000
+        mediaDelegate.onPlay(session, mediaSession)
+        nowMs += 1_000
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_BACK)
+
+        verify { mediaSession.seekTo(3.0, false) }
+    }
+
+    @Test
+    fun `paused seeks measure from the frozen position — halting playback halts the anchor`() {
+        var nowMs = 100_000L
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null) { nowMs }
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 10.0, 1.0))
+        nowMs += 2_000
+        mediaDelegate.onPause(session, mediaSession)
+        nowMs += 60_000
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        // Frozen at 12 after 2 s of playback; the paused minute adds nothing.
+        verify { mediaSession.seekTo(22.0, false) }
+    }
+
+    @Test
     fun `seek without published position is a no-op — a baseless relative seek is noise, not input`() {
         mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onActivated(session, mediaSession)
