@@ -16,7 +16,20 @@ class MainActivity : ReactActivity() {
     // state; a no-op everywhere else.
     CarUxRestrictionWiring.install(applicationContext)
     installReferenceArtwork()
-    applyHarnessPrefs()
+    // The harness seam activates only when the launch itself carries the
+    // harness signal — ordinary icon-tap and deep-link launches never get
+    // the fullscreen gate lifted. The threat model is remote web content,
+    // not a local actor who can already launch apps with custom intents.
+    // Detox forwards user launch args as strings inside the intent's nested
+    // "launchArgs" bundle (com.wix.detox.ActivityLaunchHelper); the flat
+    // shapes are accepted too so a direct `am start` invocation works.
+    val nested = intent?.getBundleExtra("launchArgs")?.getString(E2E_HARNESS_EXTRA)
+    val harnessSignaled = nested == "true" ||
+      intent?.getStringExtra(E2E_HARNESS_EXTRA) == "true" ||
+      intent?.getBooleanExtra(E2E_HARNESS_EXTRA, false) == true
+    if (harnessSignaled) {
+      applyHarnessPrefs()
+    }
   }
 
   /**
@@ -111,6 +124,7 @@ class MainActivity : ReactActivity() {
   }
 
   companion object {
+    const val E2E_HARNESS_EXTRA = "e2eHarness"
     const val HARNESS_PREF_ATTEMPTS = 10
     const val HARNESS_PREF_RETRY_DELAY_MS = 500L
     const val REFERENCE_ARTWORK_FILENAME = "reference-artwork.png"

@@ -24,6 +24,18 @@ async function navigateToMedia() {
     await element(by.id('url-input')).clearText();
     await element(by.id('url-input')).typeText(MEDIA_PAGE);
     await element(by.id('url-input')).tapReturnKey();
+    // Settle before any further interaction: opening the devtools panel
+    // mid-navigation interleaves its layout churn with the page's own
+    // load-critical layout, and media-element initialization is measurably
+    // less reliable for it (probe-verified: the same emulator passes
+    // establishment trivially with the settle and fails 10/10 without).
+    await waitFor(element(by.id('url-input'))).toHaveText(MEDIA_PAGE).withTimeout(15000);
+    // The canonical text fires at navigation COMMIT, not load completion —
+    // the page's media element initializes over the following seconds, and
+    // play() evals that land before it exists accomplish nothing. The fixed
+    // settle is the probe-proven form: same emulator, same minute — trivial
+    // establishment with it, 10/10 failure without.
+    await new Promise((r) => setTimeout(r, 4000));
 }
 
 async function chromeVisible(): Promise<boolean> {
@@ -49,30 +61,48 @@ describe('Fullscreen cooperation (C1)', () => {
     });
 
     it('requestFullscreen hides the host chrome through the cooperation contract', async () => {
-        // The request is plain eval-driven: the example's harness pref
-        // (MainActivity.applyHarnessPrefs — example-scope, documented
-        // there) removes gecko's transient-activation gate, which synthetic
-        // input can never satisfy — measured empirically, neither espresso
-        // nor adb-input taps register in gecko's activation model at all.
-        // The gate is gecko's spec behavior, not the contract under test;
-        // everything downstream of it is exactly what this suite verifies.
+        // Two independent spec gates stand between eval-driven script and
+        // fullscreen entry, and the harness answers each on its own terms:
+        //
+        // 1. Transient activation — removed by the example's harness pref
+        //    (MainActivity.applyHarnessPrefs — example-scope, documented
+        //    there), because synthetic input never registers in gecko's
+        //    activation model at all (measured: neither espresso nor
+        //    adb-input taps flip navigator.userActivation). The gate is
+        //    gecko's spec behavior, not the contract under test.
+        // 2. Focused-tab — upstream Document::FullscreenElementReadyCheck
+        //    rejects unless the document is in the focus manager's active
+        //    browsing context, and this suite's own eval bridge defeats it:
+        //    typing into the devtools EditText pulls Android focus off the
+        //    GeckoView, which blurs the document. window.focus() re-arms it
+        //    — measured: document.hasFocus() flips true and stays true
+        //    across subsequent eval interactions. Real users never hit
+        //    this: nothing on a production screen competes with the web
+        //    content for focus the way the harness's own input does.
+        //
         // The request target is the visible #stage container — not the
         // zero-rendered audio element, whose lack of a rendered box is its
         // own refusal class — and the promise is mirrored because
         // fullscreen errors are silent otherwise.
+        // window.focus() rides its own eval ahead of the request: the focus
+        // manager's active-browsing-context update is not guaranteed to land
+        // inside the same task as the call, and the ready-check reads it
+        // asynchronously — inlining both in one script races them. Focus
+        // persists across evals once armed (measured), so sequencing costs
+        // nothing.
+        await evalOnce("(window.focus(), 1)");
         const out = await evalOnce(
             "(window.__fsResult='pending', document.getElementById('stage').requestFullscreen().then(()=>{window.__fsResult='resolved'},(e)=>{window.__fsResult='rejected:'+e.name+':'+e.message}), 'sent')"
         );
         if (!out.includes('sent')) {
             throw new Error(`fullscreen request eval failed: ${out}`);
         }
-        await new Promise((r) => setTimeout(r, 1500));
-        // The promise settles within a frame or two when it settles at all.
-        await new Promise((r) => setTimeout(r, 1500));
-        const verdict = await evalOnce("String(window.__fsResult)");
-        if (!verdict.includes('resolved')) {
-            throw new Error(`requestFullscreen did not resolve: ${verdict}`);
-        }
+        // No promise-verdict readback: a SUCCESSFUL request unmounts the
+        // devtools panel with the rest of the chrome, killing the eval
+        // bridge mid-read — the readback is structurally impossible exactly
+        // when the chain works. It is also unnecessary: chrome-hiding is
+        // itself the emission chain's evidence, because the example only
+        // hides chrome when the native onFullScreen emission arrives.
         // The cooperation chain: compositor state → delegate → emission →
         // example state → chrome unmounts. Device-local but multi-hop.
         const deadline = Date.now() + 8000;

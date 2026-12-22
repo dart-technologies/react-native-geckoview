@@ -18,7 +18,11 @@ import { device, element, by, waitFor } from 'detox';
  * handlers on a cold process.
  */
 export async function launchReady() {
-    await device.launchApp({ newInstance: true });
+    // The e2eHarness launch arg is the harness-only signal MainActivity
+    // keys its fullscreen-gate test seam on (documented there). Ordinary
+    // launches never carry it, so the seam cannot be exercised outside
+    // harness-driven launches.
+    await device.launchApp({ newInstance: true, launchArgs: { e2eHarness: 'true' } });
     await waitFor(element(by.id('url-input'))).toBeVisible().withTimeout(20000);
     // The startup storm ends when the initial navigation's location update
     // lands in the address bar — the last re-layout of startup. Tapping
