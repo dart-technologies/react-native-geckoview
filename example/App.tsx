@@ -1061,6 +1061,12 @@ function BrowserApp(): React.JSX.Element {
                               enter: 'togglePlayPause',
                               dpadLeft: 'seekBack',
                               dpadRight: 'seekForward',
+                              // Rotary rotation (AOSP-grounded): clockwise is
+                              // navigateNext, counterclockwise navigatePrevious.
+                              // Nudges stay unmapped — SYSTEM_NAVIGATION_* are
+                              // the car system's own focus-movement channel.
+                              navigateNext: 'seekForward',
+                              navigatePrevious: 'seekBack',
                           }
                         : undefined
                 }
