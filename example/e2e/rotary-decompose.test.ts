@@ -27,6 +27,14 @@ function shell(cmd: string): string {
     return execSync(`adb -s ${SERIAL} shell ${cmd}`).toString();
 }
 
+function isAutomotive(): boolean {
+    try {
+        return shell('getprop ro.build.characteristics').includes('automotive');
+    } catch {
+        return false;
+    }
+}
+
 
 async function currentTime(): Promise<number> {
     const out = await evalOnce("document.getElementById('player').currentTime");
@@ -44,7 +52,13 @@ async function measureInjected(label: string, injection: () => void): Promise<nu
     return delta;
 }
 
-describe('rotary decomposition probe (B2)', () => {
+// AAOS-only by construction: car-service rotary injection (link B) does not
+// exist on phones — `cmd car_service` errors out, and execSync would throw
+// mid-probe. The AAOS verdict is recorded in
+// docs/VERIFICATION-d2-aaos-media-transport.md.
+const describeAutomotive = isAutomotive() ? describe : describe.skip;
+
+describeAutomotive('rotary decomposition probe (B2)', () => {
     it('separates keyevent transport from car-service delivery', async () => {
         await launchReady();
         // AAOS activation is flaky in both directions of emulator age —

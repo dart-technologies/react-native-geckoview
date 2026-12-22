@@ -168,6 +168,41 @@ The security-hardening fixes are exercised across three layers:
 | JS API contract | Jest with the shared `setupReactNativeMock` from `testUtils.ts` | Ref shape, sessionKey forwarding, native-side error-code propagation (`VIEW_NOT_FOUND`, `SNAPSHOT_TOO_LARGE`, `SNAPSHOT_ERROR`, `INVALID_ASSET_PATH`, `COOKIE_BANNER_SET_FAILED`), multi-instance isolation. |
 | E2E | Detox | Navigation, security indicators, theme toggle, user agent switching, progress bar. The current example app does not surface `captureSnapshot`, `closeSession`, or `setCookieBannerMode` through testable UI affordances, so the snapshot/cookie-banner/prompt-timeout fixes are **not** covered at the Detox layer. Their behavior is fully exercised by the unit + JS layers above. |
 
+## Harness findings (device-verified, December 2026)
+
+These are observed behaviors of the e2e harness/emulator environment that
+cost significant diagnosis time. They are recorded here so future suites
+do not rediscover them.
+
+- **Playback establishment variance is audio-pipeline latency, not logic.**
+  Gecko gates media-session activation on audible-frame flow; the
+  software-rendered emulator's audio HAL delivers late or stuttery, so
+  `establishPlayback` can fail stochastically even when everything is
+  correct. Re-runs convert; a deterministic red across repeats is a real
+  signal. Cold-booting before a full sweep is the reliable procedure
+  because long runs decay the emulator further.
+- **Mid-suite navigation is swallowed while live media plays.** Observed
+  during the live-stream witness (D3): with media active, typing into the
+  URL bar lands correctly but submit never navigates — even real adb
+  keyevents through the platform input pipeline. Not the
+  same-url-stale-closure theory; settle delays do not help. Root cause
+  not established (app/focus-level, possibly the media session holding
+  the input path). Workaround used by the live suite: eval-driven
+  `window.location` navigation. Any suite needing mid-playback navigation
+  should use the eval path until this is root-caused.
+- **The eval bridge runs in an isolated world.** `document` is shared but
+  page-script `window` properties are invisible to eval expressions.
+  DOM/element state is the readable oracle; page globals are not.
+- **Espresso input never confers gecko user activation.** Neither
+  `device.tap` coordinates nor element taps produce
+  `navigator.userActivation.hasBeenActive` — fullscreen and other
+  activation-gated paths must use real user-gesture surfaces in the
+  fixture (e.g. a real button the test taps) or the documented pref seam.
+- **Window focus is an oracle input, not a given.** Fresh boots can leave
+  `mCurrentFocus=null` or an ANR dialog holding focus; espresso then
+  fails every interaction with "root of the view hierarchy ... window
+  focus". Verify focus health before attributing failures to the suites.
+
 ## Known Limitations
 
 - Final GeckoView classes (`WebExtension`, `ContentBlocking.Settings`,
