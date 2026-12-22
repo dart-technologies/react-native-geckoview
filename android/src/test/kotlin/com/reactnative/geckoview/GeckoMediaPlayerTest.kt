@@ -205,6 +205,68 @@ class GeckoMediaPlayerTest {
         )
     }
 
+    // --- Round 2: playback-rate sanitization (page-controlled crash vector) ---
+
+    @Test
+    fun `a rate rounding to zero as float does not crash getState`() {
+        activateAndPlay()
+        // Positive as a double, but below the smallest positive float —
+        // conversion rounds it to 0.0, which PlaybackParameters rejects.
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 10.0, 1e-50))
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        // Pre-fix this threw inside getState — the uncaught exception was
+        // the host-crash primitive. The state must build and degrade to
+        // normal speed.
+        assertEquals(1.0f, player.playbackParameters.speed, 0.001f)
+    }
+
+    @Test
+    fun `playback speed sanitization covers every illegal input class`() {
+        // Positive control first: legitimate rates pass through untouched.
+        assertEquals(2.0f, GeckoMediaPlayer.platformPlaybackSpeed(2.0), 0.001f)
+        assertEquals(0.5f, GeckoMediaPlayer.platformPlaybackSpeed(0.5), 0.001f)
+
+        // Every input class that would put an illegal value into
+        // PlaybackParameters degrades to normal speed instead.
+        assertEquals(1.0f, GeckoMediaPlayer.platformPlaybackSpeed(1e-50), 0.001f)  // rounds to +0.0f
+        assertEquals(1.0f, GeckoMediaPlayer.platformPlaybackSpeed(Double.MAX_VALUE), 0.001f)  // rounds to infinity
+        assertEquals(1.0f, GeckoMediaPlayer.platformPlaybackSpeed(Double.NaN), 0.001f)
+        assertEquals(1.0f, GeckoMediaPlayer.platformPlaybackSpeed(0.0), 0.001f)
+        assertEquals(1.0f, GeckoMediaPlayer.platformPlaybackSpeed(-2.0), 0.001f)
+        assertEquals(1.0f, GeckoMediaPlayer.platformPlaybackSpeed(Double.POSITIVE_INFINITY), 0.001f)
+    }
+
+    // --- Round 2: interception changes refresh the platform surface ---
+
+    @Test
+    fun `assigning interception mid-playback refreshes available commands without a media event`() {
+        // The bridged delegate: interception must refresh its internal
+        // player, not a detached test instance.
+        mediaDelegate = delegateWithPlatformBridge()
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, 0L)
+        val player = mediaDelegate.platformPlayer!!
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(
+            "positive control: nothing declared, nothing intercepted — next hidden",
+            player.availableCommands.contains(Player.COMMAND_SEEK_TO_NEXT)
+        )
+
+        // The prop batch arrives while media is active. No media event
+        // follows — invalidation must come from the assignment itself.
+        mediaDelegate.interceptedCommands = setOf("nexttrack")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(
+            "interception assignment must refresh the platform command set",
+            player.availableCommands.contains(Player.COMMAND_SEEK_TO_NEXT)
+        )
+    }
+
     // --- F3: host interception widens command availability ---
 
     @Test

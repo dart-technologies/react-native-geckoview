@@ -85,7 +85,7 @@ class GeckoMediaPlayer(
                     // (resuming) so paused time never counts as played.
                     val frozen = extrapolatedPositionMs(
                         positionAnchorMs, positionAnchorRealtimeMs,
-                        durationMs, pos.playbackRate, anchoredPlaying
+                        durationMs, platformPlaybackSpeed(pos.playbackRate).toDouble(), anchoredPlaying
                     )
                     positionAnchorMs = frozen
                     positionAnchorRealtimeMs = clock()
@@ -185,7 +185,10 @@ class GeckoMediaPlayer(
         val basePositionMs = positionAnchorMs
         val baseRealtimeMs = positionAnchorRealtimeMs
         val durationMs = pos?.let { if (it.duration > 0) (it.duration * 1000).toLong() else 0L } ?: 0L
-        val rate = pos?.playbackRate ?: 1.0
+        // One sanitization, both consumers: the scrubber and the supplier
+        // must agree on the rate or their positions diverge for degenerate
+        // input — sanitizing here keeps the snapshot internally consistent.
+        val rate = pos?.let { platformPlaybackSpeed(it.playbackRate).toDouble() } ?: 1.0
 
         return State.Builder()
             .setAvailableCommands(commands.build())
@@ -196,8 +199,13 @@ class GeckoMediaPlayer(
             // The scrubber advances at the rate the page actually plays at —
             // left at the 1x default, a 2x page would drag the launcher
             // position behind at half speed between updates (review round 1).
+            // The check runs on the CONVERTED float, not the source double:
+            // a positive double small enough to round to 0.0f (or large
+            // enough to round to infinity) would put an illegal speed into
+            // PlaybackParameters and throw inside getState — a page-controlled
+            // crash primitive, since playbackRate is page input (round 2).
             .setPlaybackParameters(
-                androidx.media3.common.PlaybackParameters(if (rate > 0.0) rate.toFloat() else 1.0f)
+                androidx.media3.common.PlaybackParameters(platformPlaybackSpeed(rate))
             )
             .setPlaylist(listOf(mediaItemData))
             .setPlaylistMetadata(metadataBuilder.build())
@@ -238,6 +246,18 @@ class GeckoMediaPlayer(
 
     companion object {
         const val SEEK_INCREMENT_MS = 10_000L
+
+        /**
+         * Sanitize a page-reported playback rate for Media3: positive finite
+         * floats pass through, everything else degrades to normal speed.
+         * Zero, negative, NaN, and non-finite input is illegal in
+         * PlaybackParameters — and a positive double can still land there
+         * after conversion rounds it to zero or infinity.
+         */
+        internal fun platformPlaybackSpeed(rate: Double): Float {
+            val speed = rate.toFloat()
+            return if (speed > 0.0f && speed.isFinite()) speed else 1.0f
+        }
     }
 }
 
