@@ -6,6 +6,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Media session platform bridge
+
+- Bridge the page's Media Session API both ways. Page state flows out to
+  JavaScript and to a platform media session (lock screen, launcher widgets,
+  voice transport); platform transport flows back in, feature-gated by what
+  the page declares. `onMediaSessionAction` reports `activated`/`deactivated`,
+  `play`/`pause`/`stop`, `metadata` (title/artist/album), `positionstate`
+  (position/duration/playbackRate, evented — never polled), `features`
+  (capability bitmask decoded to booleans), and `transportcommand` for
+  platform-originated keys. State is tracked per media session inside the
+  page: one element pausing can't hide another's state.
+- Seven imperative methods — `mediaPlay/mediaPause/mediaStop`,
+  `mediaSeekTo(positionMs)`, `mediaSeekBy(deltaMs)`,
+  `mediaNextTrack/mediaPreviousTrack` — ride the identical feature-gated
+  control path as physical media keys, so kiosk and remote-management hosts
+  can't diverge from physical input. Absolute seeks are exact.
+- `interceptedMediaCommands` view prop: host-registered transport commands
+  are emitted to the host but their default execution is suppressed — the
+  host drives the imperative API instead. Intercepted commands stay available
+  on the platform surface even when the page never declares the feature, so
+  host-managed playlists work on any page. Interception is view-scoped and
+  dies with the view.
+- The platform projection extrapolates position from the latest report at
+  the page's real playback rate, re-anchoring only on new position reports
+  and playback transitions — unrelated events never drag the scrubber, page
+  seeks reach the launcher, and paused time never counts as playback.
+- Artwork is deliberately not bridged: GeckoView decodes page-published
+  artwork with the system principal — outside the page's network and
+  local-resource restrictions — and that decode is the only inspection the
+  API offers, so no honest availability signal exists either. Hosts should
+  source artwork from their own catalog keyed by the text metadata. See
+  `docs/ADVANCED.md` section 4.
+- Page-reported playback rates are sanitized before reaching platform
+  media code: values that would be illegal there (including tiny positive
+  rates that round to zero in conversion) degrade to normal speed instead
+  of throwing.
+
 ### SDK 58 / AAOS modernization
 
 - Align the library and independently buildable example with React Native
