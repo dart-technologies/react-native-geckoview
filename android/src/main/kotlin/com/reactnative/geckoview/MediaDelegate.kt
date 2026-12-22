@@ -90,6 +90,106 @@ class MediaDelegate(
     // of the element's capabilities or metadata.
     internal val mediaSessionStates = mutableMapOf<MediaSession, MediaSessionState>()
 
+    // --- Host-supplied artwork (A2 — docs/DESIGN-artwork-override.md) ---
+
+    /**
+     * Optional identity constraint attached to a supply: every non-null
+     * field must exact-match (case-sensitive) the metadata it is evaluated
+     * against, or the artwork is not applied. Mismatch always fails to
+     * no-artwork — brittleness against publisher-controlled strings is a
+     * cosmetic cost, never a wrong-artwork risk. An all-null guard is no
+     * constraint at all, indistinguishable from unguarded supply.
+     */
+    internal data class ArtworkGuard(
+        val title: String? = null,
+        val artist: String? = null,
+        val album: String? = null
+    ) {
+        fun matches(title: String?, artist: String?, album: String?): Boolean =
+            (this.title == null || this.title == title) &&
+                (this.artist == null || this.artist == artist) &&
+                (this.album == null || this.album == album)
+    }
+
+    internal data class ArtworkSupply(
+        val bytes: ByteArray,
+        val guard: ArtworkGuard?
+    ) {
+        override fun equals(other: Any?): Boolean =
+            other is ArtworkSupply && bytes.contentEquals(other.bytes) && guard == other.guard
+        override fun hashCode(): Int = bytes.contentHashCode() * 31 + (guard?.hashCode() ?: 0)
+    }
+
+    // One supply slot — latest supply wins, replacing applied and pending
+    // alike. [artworkApplied] distinguishes the two states of the slot:
+    // applied means the platform surface carries the bytes now; pending
+    // means the guard did not match at supply time and the supply waits
+    // for exactly one metadata event (the pre-supply flow: a launcher host
+    // driving its own catalog knows the upcoming track's identity before
+    // the publisher's metadata event lands). Pending never survives its
+    // one evaluation — a supply held across unbounded events would be a
+    // wrong-artwork risk keyed to coincidence.
+    private var artworkSupply: ArtworkSupply? = null
+    private var artworkApplied: Boolean = false
+
+    /**
+     * Records a host artwork supply and evaluates it immediately against
+     * the active session's current metadata. Returns true when the artwork
+     * applied (is displayed from this invalidation onward), false when it
+     * is pending its one metadata event. Unguarded supply always applies
+     * here — the module rejects unguarded supply while nothing is active,
+     * so applying-to-nothing is unreachable from the public surface.
+     * UI-thread confined with the rest of the delegate state.
+     */
+    internal fun setMediaArtwork(bytes: ByteArray, guard: ArtworkGuard?): Boolean {
+        artworkSupply = ArtworkSupply(bytes, guard)
+        artworkApplied = guard == null || activeMetadataMatches(guard)
+        invalidatePlatformState()
+        return artworkApplied
+    }
+
+    internal fun clearMediaArtwork() {
+        artworkSupply = null
+        artworkApplied = false
+        invalidatePlatformState()
+    }
+
+    /** The bytes the platform surface should carry, or null — the only
+     * read the player needs. Never applied means never displayed. */
+    internal fun currentArtwork(): ByteArray? =
+        if (artworkApplied) artworkSupply?.bytes else null
+
+    private fun activeMetadataMatches(guard: ArtworkGuard): Boolean {
+        val active = activeMediaSession() ?: return false
+        val state = mediaSessionStates[active] ?: return false
+        return guard.matches(state.metadataTitle, state.metadataArtist, state.metadataAlbum)
+    }
+
+    /** Invariant A maintenance at track-context boundaries. Every metadata
+     * event, activation, and deactivation drops applied artwork
+     * unconditionally — no latching, because publisher strings cannot be
+     * diffed honestly and the host re-supply rides the same event stream.
+     * Pending supply instead gets its one evaluation at metadata events:
+     * match promotes to applied, mismatch drops the supply entirely. */
+    private fun onArtworkTrackBoundary(
+        eventTitle: String? = null,
+        eventArtist: String? = null,
+        eventAlbum: String? = null,
+        metadataEvent: Boolean = false
+    ) {
+        val supply = artworkSupply ?: return
+        if (artworkApplied) {
+            artworkSupply = null
+            artworkApplied = false
+        } else if (metadataEvent) {
+            if (supply.guard?.matches(eventTitle, eventArtist, eventAlbum) == true) {
+                artworkApplied = true
+            } else {
+                artworkSupply = null
+            }
+        }
+    }
+
     private fun stateFor(mediaSession: MediaSession): MediaSessionState =
         mediaSessionStates.getOrPut(mediaSession) { MediaSessionState() }
 
@@ -310,6 +410,7 @@ class MediaDelegate(
         // First media in the session: publish the platform surface. Never
         // earlier — a session without media keeps the launcher clean.
         ensurePlatformBridge()
+        onArtworkTrackBoundary()
         invalidatePlatformState()
         // Don't request focus on activation, wait for actual play event
         val params = Arguments.createMap().apply {
@@ -325,6 +426,7 @@ class MediaDelegate(
         mediaSessionStates.remove(mediaSession)
         playSequences.remove(mediaSession)
         activationSequences.remove(mediaSession)
+        onArtworkTrackBoundary()
         invalidatePlatformState()
 
         if (handleAudioFocus && playingMediaSessions.isEmpty()) {
@@ -359,6 +461,7 @@ class MediaDelegate(
             metadataArtist = meta.artist
             metadataAlbum = meta.album
         }
+        onArtworkTrackBoundary(meta.title, meta.artist, meta.album, metadataEvent = true)
         invalidatePlatformState()
         val params = Arguments.createMap().apply {
             putString("action", "metadata")

@@ -160,9 +160,12 @@ class GeckoMediaPlayer(
             .setTitle(state?.metadataTitle)
             .setArtist(state?.metadataArtist)
             .setAlbumTitle(state?.metadataAlbum)
-        // No artwork is ever set here: decoding page-published artwork is a
-        // privileged load (see MediaDelegate.onMetadata). Host-supplied
-        // artwork is the trusted path, deferred to the override surface.
+        // Page-published artwork is never decoded (privileged load — see
+        // MediaDelegate.onMetadata). The only artwork the surface carries is
+        // the host's trusted supply, and only while applied: invariant A
+        // drops it at every track-context boundary, so a stale supply can
+        // never display against the wrong track.
+        delegate.currentArtwork()?.let { metadataBuilder.setArtworkData(it) }
         pos?.let {
             if (it.duration > 0) metadataBuilder.setDurationMs((it.duration * 1000).toLong())
         }
