@@ -8,6 +8,8 @@ import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.events.Event
 import java.util.Collections
+import org.json.JSONException
+import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 
@@ -592,6 +594,20 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         // WebExtension.Port is @UiThread in GeckoView, and React invokes this
         // on the native-modules thread. The promise settles inside the hop.
         UiThreadUtil.runOnUiThread {
+            // Payload validation is attributed before the port lookup: a
+            // malformed payload is a host bug with its own honest error,
+            // not a phantom connectivity problem. The port transports JSON
+            // objects only, so anything that does not parse as one can
+            // never be delivered.
+            try {
+                JSONObject(message)
+            } catch (e: JSONException) {
+                promise.reject(
+                    "INVALID_WEB_EXTENSION_MESSAGE",
+                    "Message must be a JSON object string — the WebExtension port cannot transport other shapes"
+                )
+                return@runOnUiThread
+            }
             val sent = GeckoRuntimeManager.getWebExtensionController()
                 ?.sendMessage(sessionKey, extensionId, message) ?: false
             if (sent) {

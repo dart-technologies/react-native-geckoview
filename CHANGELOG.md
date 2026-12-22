@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### WebExtension messaging contract alignment (spatial-navigation 3.2.0)
+
+- **Fixed**: `sendWebExtensionMessage` wrapped every payload in an
+  undocumented `{type:"hostMessage", message:<string>}` envelope that no
+  known extension consumes — including the spatial-navigation extension,
+  whose strict inbound schema validation (3.2.0) silently drops it. The
+  host's payload is now posted as the JSON object itself, matching the
+  documented contract that an extension's `port.onMessage` observes what
+  the host sent. This makes the spatial-navigation runtime-configuration
+  channel (`configUpdate`) actually reachable from hosts.
+- Payloads must be JSON objects — the only shape
+  `WebExtension.Port.postMessage` can transport. Non-object payloads are
+  rejected with `INVALID_WEB_EXTENSION_MESSAGE` at the module boundary,
+  distinct from `WEB_EXTENSION_PORT_UNAVAILABLE` connectivity failures.
+- ADVANCED.md pins spatial-navigation **3.2.0** (security hardening:
+  bounded DOM scans, IPC schema validation, trusted-click hardening) and
+  documents the no-injection runtime-configuration path.
+
+
 ### Fullscreen cooperation contract
 
 - New state emission: `onFullScreen` fires on enter and exit with

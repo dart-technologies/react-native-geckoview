@@ -159,7 +159,12 @@ product decision only the host can make.
 For Android TV, Automotive (AAOS), and other D-pad-driven surfaces, the
 `@dart-technologies/spatial-navigation-geckoview` extension provides
 focus management, directional navigation, and D-pad-center activation
-inside the rendered page. Use extension **3.1.0**.
+inside the rendered page. Use extension **3.2.0** — a security-hardening
+release: budget-bounded DOM scans everywhere (no unbounded
+`querySelectorAll` on page-controlled DOM), runtime schema validation of
+the native IPC boundary, and the native-messaging content script limited
+to top-level frames. Older pins expose exactly the attack surface a
+hostile page would reach for.
 
 **Bundling.** Place the extension's `manifest.json`, `spatial_navigation.js`,
 and `background.js` under the host app's
@@ -190,15 +195,33 @@ messages work out of the box with no glue code:
 />
 ```
 
-**3.0.x → 3.1.0 migration.** In 3.1.0, `boundaryScrollBehavior` defaults to
-`'scroll'` (it was `'exit'` in 3.0.x). If you relied on boundary `onFocusExit`
-events to hand focus back to native UI, restore the old behavior by setting
-the config before the extension's script runs (e.g. via an injected page
-script):
+**Runtime configuration without page injection.** Hosts configure the
+extension at runtime over the trusted native-messaging channel — the same
+channel `simulateClick`/`focusExit` arrive on — rather than by injecting
+page scripts. Send a `configUpdate` through the library's extension-message
+API once the extension is installed:
 
 ```javascript
-window.spatialNavConfig = { boundaryScrollBehavior: 'exit' };
+await geckoRef.current?.sendWebExtensionMessage(
+  'spatial-navigation@geckoview.dev', // the extension's manifest id, not the asset path
+  JSON.stringify({
+    type: 'configUpdate',
+    config: { boundaryScrollBehavior: 'exit' },
+  }),
+);
 ```
+
+Payloads are revalidated, deep-merged one level for nested objects, and
+scan-affecting keys trigger a bounded focusables rescan, so updates take
+effect immediately — there is no ordering race against page scripts,
+because no page script is involved. This is the supported path;
+`window.spatialNavConfig` injection remains only for pre-extension
+initialization ordering edge cases described in the extension's own docs.
+
+**3.0.x → 3.1.0 migration.** In 3.1.0, `boundaryScrollBehavior` defaults to
+`'scroll'` (it was `'exit'` in 3.0.x). If you relied on boundary `onFocusExit`
+events to hand focus back to native UI, restore the old behavior with a
+`configUpdate` as above.
 
 **Legacy title signal (pre-3.x extensions only).** spatial-navigation 3.x
 signals focus exit over the trusted native-messaging channel above. Extensions

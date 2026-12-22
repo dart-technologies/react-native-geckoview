@@ -898,10 +898,64 @@ class WebExtensionTest {
         verify(exactly = 0) { port.postMessage(any()) }
 
         // Positive control: the session-agnostic relay path still routes.
-        assert(controller.sendMessage("session-a", WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "hello")) {
+        assert(
+            controller.sendMessage(
+                "session-a",
+                WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID,
+                """{"type":"ping"}""",
+            ),
+        ) {
             "session-agnostic messaging must still use the null-key port"
         }
         verify { port.postMessage(any()) }
+    }
+
+    @Test
+    fun `sendMessage delivers the host payload as the posted object itself`() {
+        // Integration contract pin (spatial-navigation alignment): the
+        // extension's `port.onMessage` must observe exactly what the host
+        // sent — no envelope, no double-encoding. The spatial-navigation
+        // extension validates inbound messages strictly (`configUpdate` /
+        // `navigate` / `refresh` with typed fields); any wrapping dies in
+        // its schema check and the message is dropped as malformed.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, _) = mockPort("spatial-navigation@geckoview.dev", null)
+        val captured = slot<JSONObject>()
+        every { port.postMessage(capture(captured)) } returns Unit
+        controller.connectPortForTest(port)
+
+        val payload = """{"type":"configUpdate","config":{"boundaryScrollBehavior":"exit"}}"""
+        assert(controller.sendMessage("session-a", "spatial-navigation@geckoview.dev", payload))
+
+        assert(captured.isCaptured) { "payload must reach the port" }
+        assert(captured.captured.getString("type") == "configUpdate") {
+            "the extension must observe the host's type at top level; got: ${captured.captured}"
+        }
+        val config = captured.captured.getJSONObject("config")
+        assert(config.getString("boundaryScrollBehavior") == "exit")
+        assert(!captured.captured.has("message")) {
+            "no envelope key may survive — the payload IS the message"
+        }
+    }
+
+    @Test
+    fun `sendMessage refuses payloads that cannot cross the object-only transport`() {
+        // `WebExtension.Port.postMessage` accepts JSONObject only — arrays,
+        // scalars, and malformed JSON physically cannot be delivered. They
+        // are refused at the boundary rather than delivered mangled.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, _) = mockPort("spatial-navigation@geckoview.dev", null)
+        every { port.postMessage(any()) } returns Unit
+        controller.connectPortForTest(port)
+
+        for (bad in listOf("hello", "not json", "[1,2,3]", "\"scalar\"", "42", "true", "")) {
+            assert(!controller.sendMessage("session-a", "spatial-navigation@geckoview.dev", bad)) {
+                "non-object payload must be refused: $bad"
+            }
+        }
+        verify(exactly = 0) { port.postMessage(any()) }
     }
 
     @Test
@@ -960,7 +1014,7 @@ class WebExtensionTest {
         val (port, _) = mockPort("ext@geckoview.dev", "session-a")
 
         controller.connectPortForTest(port)
-        val sent = controller.sendMessage("session-a", "ext@geckoview.dev", "hello")
+        val sent = controller.sendMessage("session-a", "ext@geckoview.dev", """{"type":"hello"}""")
 
         assert(sent)
         verify { port.postMessage(any()) }
@@ -1207,7 +1261,7 @@ class WebExtensionTest {
         every { port.postMessage(any()) } throws RuntimeException("port closed")
 
         controller.connectPortForTest(port)
-        val sent = controller.sendMessage("session-a", "ext@geckoview.dev", "hello")
+        val sent = controller.sendMessage("session-a", "ext@geckoview.dev", """{"type":"hello"}""")
 
         assert(!sent) { "a throwing postMessage must surface as a false send" }
     }

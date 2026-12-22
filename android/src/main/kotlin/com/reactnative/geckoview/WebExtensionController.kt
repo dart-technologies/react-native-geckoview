@@ -7,6 +7,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
+import org.json.JSONException
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.GeckoResult
@@ -148,11 +149,20 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
     fun sendMessage(sessionKey: String, extensionId: String, message: String): Boolean {
         val port = resolvePort(extensionId, sessionKey, allowSessionAgnostic = true)
             ?: return false
+        // The port transports JSON objects — nothing else. The host's payload
+        // is posted as the object itself, exactly as the documented contract
+        // (`port.onMessage` in the extension observes what the host sent).
+        // Payloads that are not JSON objects cannot cross the transport at
+        // all, so they are refused here rather than silently mangled into an
+        // envelope no extension is documented to unwrap.
+        val payload = try {
+            JSONObject(message)
+        } catch (e: JSONException) {
+            GeckoLog.w(TAG, "Refusing non-object WebExtension message payload")
+            return false
+        }
         return try {
-            port.postMessage(JSONObject().apply {
-                put("type", HOST_MESSAGE_TYPE)
-                put("message", message)
-            })
+            port.postMessage(payload)
             true
         } catch (e: Exception) {
             GeckoLog.e(TAG, "Failed to send WebExtension message", e)
@@ -577,7 +587,6 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
         internal val NATIVE_APP_IDS = arrayOf(NATIVE_APP_ID, SPATIAL_NATIVE_APP_ID)
         internal const val INTERNAL_BRIDGE_EXTENSION_ID = "react-native-geckoview-bridge@geckoview.dev"
         internal const val INTERNAL_BRIDGE_ASSET_PATH = "react_native_geckoview_bridge"
-        private const val HOST_MESSAGE_TYPE = "hostMessage"
         internal const val EVAL_REQUEST_TYPE = "reactNativeGeckoViewEval"
         internal const val EVAL_RESULT_TYPE = "reactNativeGeckoViewEvalResult"
         private const val EVAL_TIMEOUT_MS = 10_000L
