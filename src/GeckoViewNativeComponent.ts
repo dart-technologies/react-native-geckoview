@@ -129,6 +129,9 @@ interface NativeProps extends ViewProps {
     onTitleChange?: CodegenTypes.DirectEventHandler<{
         title: string;
     }>;
+    onFullScreen?: CodegenTypes.DirectEventHandler<{
+        fullscreen: boolean;
+    }>;
     onContextMenu?: CodegenTypes.DirectEventHandler<{
         x: CodegenTypes.Int32;
         y: CodegenTypes.Int32;

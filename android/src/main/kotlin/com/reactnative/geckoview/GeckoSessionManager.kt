@@ -80,7 +80,28 @@ object GeckoSessionManager {
             } catch (e: Exception) {
                 GeckoLog.w(TAG, "Failed to pause media for restriction", e)
             }
+            // Exit-on-gate-close (design: fullscreen-cooperation §4): the
+            // host hid chrome because the content owned the screen, and
+            // enforcement just ended that ownership — leaving a frozen
+            // fullscreen surface up strands the user without any way to
+            // interact. Unconditional and blind: exitFullScreen on a
+            // non-fullscreen session is a harmless no-op, so no state
+            // tracking is needed anywhere.
+            try {
+                exitFullscreenIfOpen(session)
+            } catch (e: Exception) {
+                GeckoLog.w(TAG, "Failed to exit fullscreen for restriction", e)
+            }
         }
+    }
+
+    /**
+     * Exit fullscreen on [session] when open — the per-session half of
+     * exit-on-gate-close, extracted so the guard is unit-pinnable (only an
+     * open session can be fullscreen: presentation requires a compositor).
+     */
+    internal fun exitFullscreenIfOpen(session: GeckoSession) {
+        if (session.isOpen) session.exitFullScreen()
     }
 
     private fun notifyPlaybackRestrictionChanged(allowed: Boolean, source: String) {

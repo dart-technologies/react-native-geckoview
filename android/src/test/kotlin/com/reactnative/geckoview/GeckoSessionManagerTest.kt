@@ -441,6 +441,27 @@ class GeckoSessionManagerTest {
         val stranger: GeckoSession = mockk(relaxed = true)
         assertEquals(null, GeckoSessionManager.getSessionKey(stranger))
     }
+
+    @Test
+    fun `exitFullscreenIfOpen exits an open session — gate-close guard`() {
+        val session: GeckoSession = mockk(relaxed = true)
+        io.mockk.every { session.isOpen } returns true
+        GeckoSessionManager.exitFullscreenIfOpen(session)
+        io.mockk.verify { session.exitFullScreen() }
+    }
+
+    @Test
+    fun `exitFullscreenIfOpen never touches a closed session`() {
+        // Only an open session can be fullscreen (presentation requires a
+        // compositor) — and GeckoView's session methods throw or corrupt
+        // state on closed sessions, so the guard is load-bearing, not
+        // decorative.
+        val session: GeckoSession = mockk(relaxed = true)
+        io.mockk.every { session.isOpen } returns false
+        GeckoSessionManager.exitFullscreenIfOpen(session)
+        io.mockk.verify(exactly = 0) { session.exitFullScreen() }
+    }
+
     @Test
     fun `restriction preserves sessions — pause-preserve, never destructive close`() {
         GeckoSessionManager.getOrCreateSession("playing-browser")

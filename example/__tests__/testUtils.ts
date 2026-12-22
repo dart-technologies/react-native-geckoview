@@ -11,6 +11,7 @@
 // Type for the GeckoViewModule mock
 export interface GeckoViewModuleMock {
     reload: jest.Mock;
+    exitFullscreen: jest.Mock;
     configureSecurity: jest.Mock;
     goBack: jest.Mock;
     goForward: jest.Mock;
@@ -47,6 +48,7 @@ export interface GeckoViewModuleMock {
  */
 export const createGeckoViewModuleMock = (): GeckoViewModuleMock => ({
     reload: jest.fn(),
+    exitFullscreen: jest.fn(),
     configureSecurity: jest.fn().mockResolvedValue(undefined),
     goBack: jest.fn(),
     goForward: jest.fn(),

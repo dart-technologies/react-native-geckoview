@@ -138,6 +138,21 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         UiThreadUtil.runOnUiThread { openSession(sessionKey)?.goForward() }
     }
 
+    /**
+     * Host-initiated fullscreen exit — the imperative half of the
+     * cooperation contract (design: fullscreen-cooperation §3). Hosts wire
+     * BACK and any product-specific exit input here; the library
+     * deliberately does not consume BACK itself because that key is host
+     * navigation chrome. Exit rides gecko's own callback back out, so the
+     * emission pair completes through the same channel regardless of who
+     * initiated — no split brain for the host to track. A no-op when the
+     * session is not fullscreen.
+     */
+    @ReactMethod
+    fun exitFullscreen(sessionKey: String) {
+        UiThreadUtil.runOnUiThread { openSession(sessionKey)?.exitFullScreen() }
+    }
+
     // --- Media transport control (v0.3.0 B2) ---
     // Every method resolves the pooled session by key — deliberately not the
     // view: background/pooled playback must stay controllable when no view

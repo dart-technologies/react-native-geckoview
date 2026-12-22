@@ -6,6 +6,7 @@
 
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import {
+    BackHandler,
     StyleSheet,
     Text,
     View,
@@ -383,6 +384,12 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
     // host, not the page); the toggle lets e2e enable it and verify
     // emit-suppress-resume through real keyevents.
     const [interceptMedia, setInterceptMedia] = useState<boolean>(false);
+    // C1 reference cooperation: the fullscreen state pair. The library
+    // cannot resize itself in an RN hierarchy — the host hides chrome and
+    // the flex layout expands the view naturally (see
+    // docs/DESIGN-fullscreen-cooperation.md). BACK exits fullscreen before
+    // any other back behavior — the Android/AAOS convention.
+    const [fullscreenActive, setFullscreenActive] = useState<boolean>(false);
     // Eleven toolbar buttons at 40dp plus gaps and padding exceed a narrow
     // phone's width before the address field gets any — on screens under
     // 640dp the action buttons move to a second row so the field stays
@@ -391,6 +398,17 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
     // needs at least ~124dp. The count moves with the toolbar: when a
     // button arrives or leaves, this arithmetic is wrong until updated.
     const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+
+    useEffect(() => {
+        const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+            if (fullscreenActive) {
+                geckoRef.current?.exitFullscreen();
+                return true;
+            }
+            return false;
+        });
+        return () => sub.remove();
+    }, [fullscreenActive]);
     const narrowLayout = windowWidth < 640;
     const [eventLog, setEventLog] = useState<string[]>([]);
     const [evalInput, setEvalInput] = useState<string>('1+1');
@@ -1024,6 +1042,10 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
             />
 
             {/* Browser App Bar */}
+            {/* Fullscreen cooperation: chrome hides while the page owns
+                the screen; the flex layout expands the GeckoView naturally.
+                testID lets the e2e assert cooperation directly. */}
+            {!fullscreenActive && (
             <BrowserAppBar theme={theme}>
                 <View style={styles.appBarContent}>
                     {/* Navigation Buttons */}
@@ -1066,6 +1088,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                     </View>
                 )}
             </BrowserAppBar>
+            )}
 
             {/* Progress Bar */}
             <ProgressBar testID="progress-bar" progress={progress} theme={theme} visible={loading} />
@@ -1081,7 +1104,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
             )}
 
             {/* Media Info Bar + transport controls (imperative media API surface) */}
-            {mediaAction && mediaAction !== 'deactivated' && (
+            {!fullscreenActive && mediaAction && mediaAction !== 'deactivated' && (
                 <View style={[styles.mediaBar, { backgroundColor: theme.colors.accent }]}>
                     <Text style={styles.mediaText} testID="media-info-text">
                         🎵 {mediaAction.toUpperCase()}
@@ -1129,6 +1152,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                 onGeckoAuth={handleAuth}
                 onGeckoBeforeUnload={handleBeforeUnload}
                 onTitleChange={handleTitleChange}
+                onFullScreen={(e) => setFullscreenActive(e.nativeEvent.fullscreen)}
                 onFocusExit={handleFocusExit}
                 onContentProcessGone={handleContentProcessGone}
                 onContextMenu={handleContextMenu}
@@ -1163,7 +1187,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
             />
 
             {/* Dev Tools Panel — the e2e assertion surface */}
-            {devtoolsVisible && (
+            {!fullscreenActive && devtoolsVisible && (
                 <View testID="devtools-panel" style={[styles.devPanel, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
                     <ScrollView style={styles.devPanelScroll}>
                         <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>Event Log</Text>
