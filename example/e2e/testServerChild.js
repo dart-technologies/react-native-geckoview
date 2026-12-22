@@ -100,7 +100,22 @@ if ('mediaSession' in navigator) {
 // Autoplay attempt on load: blocked by policy, which routes an autoplay
 // permission request to the host — auto-granted for this hermetic origin
 // in the example app, so playback starts without test choreography.
-player.play().catch((e) => { probe.events.push('playRejected:' + e.name); });
+// The grant round-trip races gecko's one-shot play() rejection: under
+// instrumentation load the rejection lands first and playback never
+// recovers. Retrying briefly is what real media pages do (and what makes
+// establishment a prerequisite rather than the test subject — the gate
+// itself is covered by the enforcement suite, where denial still fails
+// every retry identically).
+let playAttempts = 0;
+const tryPlay = () => {
+    if (!player.paused || playAttempts >= 20) return;
+    playAttempts++;
+    player.play().catch((e) => {
+        probe.events.push('playRejected:' + e.name);
+        setTimeout(tryPlay, 300);
+    });
+};
+tryPlay();
 <\/script></body></html>`;
 
 http.createServer((req, res) => {
