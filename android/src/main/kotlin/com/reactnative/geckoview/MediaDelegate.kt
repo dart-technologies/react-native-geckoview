@@ -586,8 +586,17 @@ class MediaDelegate(
     }
 
     // Commands the bound view's host intercepts (wire names). View-scoped
-    // like handleAudioFocus: applied on bind, gone with the view.
+    // like handleAudioFocus: applied on bind, gone with the view. The
+    // platform surface reads this set when computing available commands,
+    // so every mutation invalidates — otherwise a prop change mid-playback
+    // would leave the launcher showing the stale command set until the
+    // next media event happened to arrive (review round 2).
     internal var interceptedCommands: Set<String> = emptySet()
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidatePlatformState()
+        }
 
     companion object {
         private const val TAG = "MediaDelegate"
