@@ -18,6 +18,7 @@ import type {
     ProgressChangePayload,
     SecurityChangePayload,
     TextPromptPayload,
+    FullScreenPayload,
     TitleChangePayload,
     WebExtensionMessagePayload,
 } from './NativeEventPayloads';
@@ -229,6 +230,16 @@ export interface GeckoViewProps extends ViewProps {
     /** Fired when the document title changes. */
     onTitleChange?: GeckoEventHandler<TitleChangePayload>;
 
+    /**
+     * Fired when the page moves an element into or out of fullscreen
+     * presentation. State pair, not an edge: enter and exit both surface,
+     * so host chrome cooperation (hide on enter, restore on exit) pairs
+     * state to state and a host mounting mid-fullscreen learns the truth
+     * with its next event. The library cannot resize itself — cooperation
+     * is the host's layout decision; see docs/ADVANCED.md.
+     */
+    onFullScreen?: GeckoEventHandler<FullScreenPayload>;
+
     /** Fired on context-menu (long press) requests. */
     onContextMenu?: GeckoEventHandler<ContextMenuPayload>;
 
@@ -262,6 +273,13 @@ export type EvaluateJavaScriptResult = unknown;
 export interface GeckoViewRef {
     /** Reload the current page. */
     reload: () => void;
+    /**
+     * Exit fullscreen presentation. The imperative half of the fullscreen
+     * cooperation contract: hosts wire BACK and product-specific exit input
+     * here. No-op when the session is not fullscreen; the exit event pair
+     * completes through `onFullScreen` regardless of who initiated.
+     */
+    exitFullscreen: () => void;
     /** Navigate back in this session's history (no-op at root). */
     goBack: () => void;
     /** Navigate forward in this session's history (no-op at head). */

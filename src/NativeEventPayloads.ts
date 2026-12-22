@@ -177,6 +177,10 @@ export interface WebExtensionMessage {
     [key: string]: unknown;
 }
 
+export interface FullScreenPayload {
+    fullscreen: boolean;
+}
+
 export interface TitleChangePayload {
     title: string;
 }
