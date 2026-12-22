@@ -149,14 +149,42 @@ export async function ensureEvalInputReachable() {
  * visible with the devtools panel open, so callers can assert it
  * immediately after.
  */
-export async function establishPlayback(maxAttempts = 12): Promise<void> {
+/**
+ * Deterministic playback establishment — the countermeasure for gecko's
+ * autoplay-permission race (play() rejects before the permission
+ * round-trip completes, one-shot, no recovery). Two-stage verification:
+ * the element must be playing AND the media session must have activated.
+ * The second stage is not redundant: observed on device (Dec 2026), the
+ * element can play while the session pipeline never engages — zero
+ * mediaAction events, no bar — because gecko gates session activation on
+ * audible-frame flow, which the software-rendered emulator's audio HAL
+ * delivers late or stuttery. A pause/play cycle re-fires gecko's session
+ * hooks, so the retry loop alternates play verification with a re-priming
+ * cycle rather than hammering play alone. Session evidence is the media
+ * bar: it renders the title text only when mediaAction events flow.
+ */
+export async function establishPlayback(maxAttempts = 10): Promise<void> {
     await openDevtools();
     await ensureEvalInputReachable();
     for (let i = 0; i < maxAttempts; i++) {
         await evalOnce("(document.getElementById('player').play(), 1)");
         await new Promise((r) => setTimeout(r, 700));
         const state = await evalOnce("document.getElementById('player').paused");
-        if (state.includes('false')) return;
+        if (!state.includes('false')) continue;
+        // Element playing — now the session half. Poll briefly: activation
+        // is within a second in healthy runs, and waiting longer per cycle
+        // does nothing a re-priming cycle doesn't do better.
+        for (let probe = 0; probe < 4; probe++) {
+            try {
+                const attrs: any = await element(by.id('media-info-text')).getAttributes();
+                if (typeof attrs.text === 'string' && attrs.text.includes('Hermetic Tone')) return;
+            } catch { /* mid-layout — keep probing */ }
+            await new Promise((r) => setTimeout(r, 400));
+        }
+        // Playing but sessionless — re-prime: pause, let the teardown
+        // settle, then the loop's next play re-fires activation hooks.
+        await evalOnce("(document.getElementById('player').pause(), 1)");
+        await new Promise((r) => setTimeout(r, 400));
     }
     throw new Error('playback never established despite eval-driven attempts');
 }

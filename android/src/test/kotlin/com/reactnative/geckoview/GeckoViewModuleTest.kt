@@ -2349,4 +2349,227 @@ class GeckoViewModuleTest {
         verify(exactly = 0) { promise.resolve(any()) }
         assertTrue("bitmap must still be recycled on the reject path", bitmap.isRecycled)
     }
+
+    // ========== host-supplied artwork — module taxonomy (A2) ==========
+
+    private fun stubArtworkSession(active: Boolean): MediaDelegate {
+        val delegate: MediaDelegate = mockk(relaxed = true)
+        every { delegate.activeMediaSession() } returns
+            (if (active) mockk(relaxed = true) else null)
+        every { delegate.setMediaArtwork(any(), any()) } returns true
+        // The unguarded staleness revalidation defaults to current — the
+        // dedicated pins below override it for the expiry cases, and every
+        // other test exercises the unchanged-track happy path.
+        every { delegate.isArtworkBindingCurrent(any()) } returns true
+        val session: GeckoSession = mockk(relaxed = true)
+        every { session.mediaSessionDelegate } returns delegate
+        every { GeckoSessionManager.getOpenSession("session-a") } returns session
+        return delegate
+    }
+
+    private fun artworkModule(): GeckoViewModule {
+        val ctx: ReactApplicationContext = mockk(relaxed = true)
+        every { ctx.applicationContext } returns ctx
+        return GeckoViewModule(ctx).apply { artworkExecutor = inlineExecutor }
+    }
+
+    @Test
+    fun `setMediaArtwork rejects SESSION_NOT_FOUND for an unknown key`() {
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.getOpenSession("session-a") } returns null
+        val module = artworkModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        module.setMediaArtwork("session-a", JavaOnlyMap.of("uri", "file:///x.png"), promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.reject("SESSION_NOT_FOUND", any<String>()) }
+    }
+
+    @Test
+    fun `setMediaArtwork rejects ARTWORK_INVALID_INPUT without a uri`() {
+        mockkObject(GeckoSessionManager)
+        stubArtworkSession(active = true)
+        val module = artworkModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        module.setMediaArtwork("session-a", JavaOnlyMap(), promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.reject("ARTWORK_INVALID_INPUT", any<String>()) }
+    }
+
+    @Test
+    fun `unguarded setMediaArtwork rejects MEDIA_INACTIVE when nothing is active`() {
+        // Unguarded means "whatever is playing now"; with nothing playing
+        // there is no now — the host's sequencing bug is reported, never
+        // silently parked (design: no-artwork must always be reachable and
+        // honest).
+        mockkObject(GeckoSessionManager)
+        stubArtworkSession(active = false)
+        val module = artworkModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        module.setMediaArtwork("session-a", JavaOnlyMap.of("uri", "file:///x.png"), promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.reject("MEDIA_INACTIVE", any<String>()) }
+    }
+
+    @Test
+    fun `guarded setMediaArtwork is not rejected for inactivity - the pre-supply flow`() {
+        // The catalog host supplies before the element even activates: the
+        // guard carries the binding, so inactivity is normal pending state.
+        mockkObject(GeckoSessionManager)
+        TestHelpers.mockArguments()
+        val delegate = stubArtworkSession(active = false)
+        val module = artworkModule()
+        val promise: Promise = mockk(relaxed = true)
+        val artFile = java.io.File.createTempFile("art", ".png").apply {
+            writeBytes(java.util.Base64.getMimeDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+            deleteOnExit()
+        }
+        val guard = JavaOnlyMap.of("title", "T")
+        val source = JavaOnlyMap.of("uri", "file://" + artFile.absolutePath, "guard", guard)
+
+        module.setMediaArtwork("session-a", source, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify(exactly = 0) { promise.reject(eq("MEDIA_INACTIVE"), any<String>()) }
+        verify { delegate.setMediaArtwork(any(), any()) }
+        verify { promise.resolve(any()) }
+    }
+
+    @Test
+    fun `an all-empty guard is unguarded - MEDIA_INACTIVE applies`() {
+        // Normalization pin: guard {} constrains nothing, so it must share
+        // unguarded semantics exactly — including the active-media
+        // requirement — rather than slipping past it on a technicality.
+        mockkObject(GeckoSessionManager)
+        stubArtworkSession(active = false)
+        val module = artworkModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        module.setMediaArtwork(
+            "session-a",
+            JavaOnlyMap.of("uri", "file:///x.png", "guard", JavaOnlyMap()),
+            promise
+        )
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.reject("MEDIA_INACTIVE", any<String>()) }
+    }
+
+    @Test
+    fun `setMediaArtwork resolution failure rejects with the resolver code`() {
+        // A file that does not exist fails honestly at resolution — the pin
+        // rides the real resolver end to end rather than a mocked seam.
+        mockkObject(GeckoSessionManager)
+        stubArtworkSession(active = true)
+        val module = artworkModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        module.setMediaArtwork(
+            "session-a",
+            JavaOnlyMap.of("uri", "file:///definitely/not/here-${java.util.UUID.randomUUID()}.png"),
+            promise
+        )
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.reject("ARTWORK_READ_FAILED", any<String>()) }
+        verify(exactly = 0) { promise.resolve(any()) }
+    }
+
+    @Test
+    fun `unguarded supply expired mid-resolution rejects ARTWORK_STALE`() {
+        // Scan round 1 regression pin: the track context moved while the
+        // bytes were loading — applying now would install the old track's
+        // image on the new one, the one hole in invariant A. The supply
+        // must expire with a typed rejection instead.
+        mockkObject(GeckoSessionManager)
+        TestHelpers.mockArguments()
+        val delegate = stubArtworkSession(active = true)
+        every { delegate.isArtworkBindingCurrent(any()) } returns false
+        val module = artworkModule()
+        val promise: Promise = mockk(relaxed = true)
+        val artFile = java.io.File.createTempFile("art", ".png").apply {
+            writeBytes(java.util.Base64.getMimeDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+            deleteOnExit()
+        }
+
+        module.setMediaArtwork(
+            "session-a", JavaOnlyMap.of("uri", "file://" + artFile.absolutePath), promise
+        )
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.reject(eq("ARTWORK_STALE"), any<String>()) }
+        verify(exactly = 0) { delegate.setMediaArtwork(any(), any()) }
+        verify(exactly = 0) { promise.resolve(any()) }
+    }
+
+    @Test
+    fun `guarded supply skips staleness capture - the guard is the binding`() {
+        // A guarded supply is correct at arbitrary delay by construction:
+        // the guard re-evaluates fresh at apply time. It must not capture or
+        // consult any binding — pinned here because the pre-supply flow
+        // depends on surviving activation boundaries a binding would forbid.
+        mockkObject(GeckoSessionManager)
+        TestHelpers.mockArguments()
+        val delegate = stubArtworkSession(active = true)
+        val module = artworkModule()
+        val promise: Promise = mockk(relaxed = true)
+        val artFile = java.io.File.createTempFile("art", ".png").apply {
+            writeBytes(java.util.Base64.getMimeDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+            deleteOnExit()
+        }
+        val guard = JavaOnlyMap.of("title", "T")
+        val source = JavaOnlyMap.of("uri", "file://" + artFile.absolutePath, "guard", guard)
+
+        module.setMediaArtwork("session-a", source, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify(exactly = 0) { delegate.isArtworkBindingCurrent(any()) }
+        verify { delegate.setMediaArtwork(any(), any()) }
+        verify { promise.resolve(any()) }
+    }
+
+    @Test
+    fun `setMediaArtwork resolves applied state for valid input against active media`() {
+        mockkObject(GeckoSessionManager)
+        TestHelpers.mockArguments()
+        stubArtworkSession(active = true)
+        val module = artworkModule()
+        val promise: Promise = mockk(relaxed = true)
+        val artFile = java.io.File.createTempFile("art", ".png").apply {
+            writeBytes(java.util.Base64.getMimeDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+            deleteOnExit()
+        }
+
+        module.setMediaArtwork(
+            "session-a", JavaOnlyMap.of("uri", "file://" + artFile.absolutePath), promise
+        )
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        val resolved = slot<Any>()
+        verify { promise.resolve(capture(resolved)) }
+        assertTrue(resolved.captured is com.facebook.react.bridge.ReadableMap)
+    }
+
+    @Test
+    fun `clearMediaArtwork invokes the delegate clearer`() {
+        mockkObject(GeckoSessionManager)
+        val delegate = stubArtworkSession(active = true)
+        val module = artworkModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        module.clearMediaArtwork("session-a", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { delegate.clearMediaArtwork() }
+        verify { promise.resolve(any()) }
+    }
 }

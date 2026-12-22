@@ -235,6 +235,121 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     fun mediaPreviousTrack(sessionKey: String, promise: Promise) =
         mediaTransport(sessionKey, TransportCommand.PREVIOUS_TRACK, promise)
 
+    // --- Host-supplied artwork (A2 — docs/DESIGN-artwork-override.md) ---
+    // Resolution (fetch/read/validate) is blocking I/O and runs on a
+    // dedicated executor: never the UI thread, and never the shared
+    // native-modules thread, where one slow artwork fetch would stall every
+    // unrelated module call behind it. Same shape as snapshotExecutor — with
+    // one sharper constraint: the pool stays single-threaded because that is
+    // correctness, not politeness. Latest-supply-wins depends on supplies
+    // applying in submission order; parallel resolution of a slow and a fast
+    // uri could apply them inverted.
+
+    internal var artworkExecutor: java.util.concurrent.Executor = java.util.concurrent.ThreadPoolExecutor(
+        1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+        java.util.concurrent.LinkedBlockingQueue<Runnable>(),
+    ) { runnable -> Thread(runnable, "GeckoViewArtwork").apply { isDaemon = true } }
+
+    @ReactMethod
+    fun setMediaArtwork(sessionKey: String, source: ReadableMap, promise: Promise) {
+        UiThreadUtil.runOnUiThread {
+            val session = GeckoSessionManager.getOpenSession(sessionKey)
+            if (session == null) {
+                promise.reject("SESSION_NOT_FOUND", "No open session for key: $sessionKey")
+                return@runOnUiThread
+            }
+            val delegate = session.mediaSessionDelegate as? MediaDelegate
+            if (delegate == null) {
+                promise.reject("MEDIA_UNAVAILABLE", "Session has no media delegate: $sessionKey")
+                return@runOnUiThread
+            }
+            if (!source.hasKey("uri") || source.isNull("uri")) {
+                promise.reject("ARTWORK_INVALID_INPUT", "source.uri is required")
+                return@runOnUiThread
+            }
+            val uri = source.getString("uri") ?: ""
+            val guard = if (source.hasKey("guard") && !source.isNull("guard")) {
+                val g = source.getMap("guard")
+                MediaDelegate.ArtworkGuard(
+                    title = g?.takeIf { it.hasKey("title") && !it.isNull("title") }?.getString("title"),
+                    artist = g?.takeIf { it.hasKey("artist") && !it.isNull("artist") }?.getString("artist"),
+                    album = g?.takeIf { it.hasKey("album") && !it.isNull("album") }?.getString("album")
+                    // An all-empty guard is no constraint at all — normalize
+                    // to unguarded so the two shapes share one semantics
+                    // (including the active-media requirement below) instead
+                    // of diverging on a technicality.
+                ).takeUnless { it.title == null && it.artist == null && it.album == null }
+            } else null
+            // Unguarded supply is meaningful only against playing-or-active
+            // media: it binds to whatever is current NOW, and with nothing
+            // active there is no now. Guarded supply carries its binding in
+            // the guard, so inactivity is a normal pre-supply state for it.
+            if (guard == null && delegate.activeMediaSession() == null) {
+                promise.reject("MEDIA_INACTIVE", "No active media in session: $sessionKey")
+                return@runOnUiThread
+            }
+            // Resolution is async — network fetches can take seconds while
+            // the track context moves on. Unguarded binding therefore expires:
+            // the context is captured here on the UI thread, and the completion
+            // hop re-validates before applying, so a load that outlives its
+            // track can never install the old track's image on the new one
+            // (scan round 1 — wrong-artwork across the async boundary was the
+            // one hole in invariant A). Guarded supplies skip the capture:
+            // the guard re-evaluates fresh at apply time and is correct at
+            // any delay by construction.
+            val binding = if (guard == null) delegate.activeArtworkBinding() else null
+            artworkExecutor.execute {
+                when (val resolved = ArtworkResolver.resolve(reactApplicationContext, uri)) {
+                    is ArtworkResolver.Result.Failure ->
+                        promise.reject(resolved.code, "Artwork resolution failed: ${resolved.reason}")
+                    is ArtworkResolver.Result.Success ->
+                        UiThreadUtil.runOnUiThread {
+                            if (binding != null && !delegate.isArtworkBindingCurrent(binding)) {
+                                promise.reject(
+                                    "ARTWORK_STALE",
+                                    "Track context changed while the artwork was loading"
+                                )
+                                return@runOnUiThread
+                            }
+                            val applied = delegate.setMediaArtwork(resolved.bytes, guard)
+                            promise.resolve(Arguments.createMap().apply {
+                                putBoolean("applied", applied)
+                            })
+                        }
+                }
+            }
+        }
+    }
+
+    @ReactMethod
+    fun clearMediaArtwork(sessionKey: String, promise: Promise) {
+        UiThreadUtil.runOnUiThread {
+            val session = GeckoSessionManager.getOpenSession(sessionKey)
+            if (session == null) {
+                promise.reject("SESSION_NOT_FOUND", "No open session for key: $sessionKey")
+                return@runOnUiThread
+            }
+            val delegate = session.mediaSessionDelegate as? MediaDelegate
+            if (delegate == null) {
+                promise.reject("MEDIA_UNAVAILABLE", "Session has no media delegate: $sessionKey")
+                return@runOnUiThread
+            }
+            // Serialization matters: a clear that ran straight through on the
+            // UI thread could be overtaken by a still-resolving earlier supply
+            // whose completion hop then re-installs artwork the host already
+            // cleared (scan round 1). Routing through the same single-threaded
+            // executor makes host operations take effect in submission order —
+            // the clear's application strictly follows the completion of every
+            // resolution submitted before it.
+            artworkExecutor.execute {
+                UiThreadUtil.runOnUiThread {
+                    delegate.clearMediaArtwork()
+                    promise.resolve(null)
+                }
+            }
+        }
+    }
+
     // --- Playback restriction control (v0.4 pause-preserve contract) ---
     // The gate is runtime-global, so the honest shapes are module-level.
     // Native car wiring writes GeckoSessionManager directly with

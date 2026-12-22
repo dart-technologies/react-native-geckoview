@@ -328,7 +328,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({ progress, theme, visible, tes
 // Main App Component
 // ============================================================================
 
-function BrowserApp(): React.JSX.Element {
+function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): React.JSX.Element {
     const geckoRef = useRef<GeckoViewRef>(null);
 
     // Theme state
@@ -373,6 +373,12 @@ function BrowserApp(): React.JSX.Element {
     // the e2e suite exercises interception; the toggle exists so the same
     // suite can verify keys pass through when the feature is disabled.
     const [dpadTransport, setDpadTransport] = useState<boolean>(true);
+    // A2 reference wiring: host-supplied artwork. Default ON — the reference
+    // flow re-supplies riding every metadata event with a guard binding the
+    // track identity, the documented catalog-host pattern. The toggle exists
+    // so e2e can verify invariant A (the track-boundary drop) without the
+    // re-supply racing the assertion.
+    const [artworkSupply, setArtworkSupply] = useState<boolean>(true);
     // B3 reference wiring: platform-command interception. Default OFF — the
     // feature is opt-in host behavior (the transport meaning belongs to the
     // host, not the page); the toggle lets e2e enable it and verify
@@ -384,11 +390,11 @@ function BrowserApp(): React.JSX.Element {
     // docs/DESIGN-fullscreen-cooperation.md). BACK exits fullscreen before
     // any other back behavior — the Android/AAOS convention.
     const [fullscreenActive, setFullscreenActive] = useState<boolean>(false);
-    // Ten toolbar buttons at 40dp plus gaps and padding exceed a narrow
+    // Eleven toolbar buttons at 40dp plus gaps and padding exceed a narrow
     // phone's width before the address field gets any — on screens under
-    // 590dp the action buttons move to a second row so the field stays
-    // usable. 590dp is the breakpoint: buttons+gaps+padding+margins measure
-    // ~464dp and a usable container (padding, lock icon, editable text)
+    // 640dp the action buttons move to a second row so the field stays
+    // usable. 640dp is the breakpoint: buttons+gaps+padding+margins measure
+    // ~508dp and a usable container (padding, lock icon, editable text)
     // needs at least ~124dp. The count moves with the toolbar: when a
     // button arrives or leaves, this arithmetic is wrong until updated.
     const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -403,7 +409,7 @@ function BrowserApp(): React.JSX.Element {
         });
         return () => sub.remove();
     }, [fullscreenActive]);
-    const narrowLayout = windowWidth < 590;
+    const narrowLayout = windowWidth < 640;
     const [eventLog, setEventLog] = useState<string[]>([]);
     const [evalInput, setEvalInput] = useState<string>('1+1');
     const [evalResult, setEvalResult] = useState<string>('');
@@ -722,7 +728,7 @@ function BrowserApp(): React.JSX.Element {
     }, [isInputFocused, logEvent]);
 
     const handleMediaAction = useCallback((e: { nativeEvent: MediaSessionActionPayload }) => {
-        const { action, title, artist, position, duration, playbackRate, command } = e.nativeEvent;
+        const { action, title, artist, album, position, duration, playbackRate, command } = e.nativeEvent;
         console.log('🎵 Media action:', action);
         // Positionstate events stream at media cadence; logging each one
         // would flood the ring buffer other suites assert against. The
@@ -737,7 +743,27 @@ function BrowserApp(): React.JSX.Element {
         if (action === 'positionstate' && position != null) {
             setMediaPosition({ position, duration: duration || 0, playbackRate: playbackRate || 1 });
         }
-    }, [logEvent]);
+        // A2 reference host behavior: re-supply artwork riding each metadata
+        // event, guarded by the track identity the event itself carries. The
+        // library drops artwork at the boundary (invariant A) and this supply
+        // lands in the same event turn — the zero-flicker catalog-host flow
+        // the design's guard semantics exist for. Host-controlled input: the
+        // bytes ship with the app; nothing page-derived ever enters this uri.
+        if (action === 'metadata' && artworkSupply && referenceArtworkUri) {
+            geckoRef.current?.setMediaArtwork({
+                uri: referenceArtworkUri,
+                guard: {
+                    ...(title != null ? { title } : {}),
+                    ...(artist != null ? { artist } : {}),
+                    ...(album != null ? { album } : {}),
+                },
+            }).then(({ applied }) => {
+                logEvent(`artwork supplied applied=${applied}`);
+            }).catch((err) => {
+                logEvent(`artwork supply failed ${err?.code ?? 'error'}`);
+            });
+        }
+    }, [logEvent, artworkSupply, referenceArtworkUri]);
 
     // Prompt handlers
     const handleAlert = useCallback((e: { nativeEvent: PromptNativeEvent }) => {
@@ -949,6 +975,15 @@ function BrowserApp(): React.JSX.Element {
                 onPress={() => setDpadTransport(v => !v)}
                 theme={theme}
                 active={dpadTransport}
+            />
+
+            {/* Artwork Supply Toggle (A2) */}
+            <IconButton
+                testID="artwork-supply-button"
+                icon={'\u{1F3A8}'}
+                onPress={() => setArtworkSupply(v => !v)}
+                theme={theme}
+                active={artworkSupply}
             />
 
             {/* Command Interception Toggle (B3) */}
@@ -1674,10 +1709,10 @@ const styles = StyleSheet.create({
  * whole lifetime (the state in which taps on the toolbar die in system
  * UI). The provider must wrap the component that reads the insets.
  */
-export default function App(): React.JSX.Element {
+export default function App({ referenceArtworkUri }: { referenceArtworkUri?: string }): React.JSX.Element {
     return (
         <SafeAreaProvider>
-            <BrowserApp />
+            <BrowserApp referenceArtworkUri={referenceArtworkUri} />
         </SafeAreaProvider>
     );
 }

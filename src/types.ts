@@ -270,6 +270,27 @@ export interface GeckoViewProps extends ViewProps {
 export type EvaluateJavaScriptResult = unknown;
 
 /** Imperative methods exposed via `ref` on a `GeckoView`. */
+/**
+ * Host-supplied artwork input for `setMediaArtwork`. `uri` is `content://`,
+ * `file://`, or `http(s)://` and must be host-controlled — see the trust
+ * clause on the method. Resolution is bounded (1 MiB cap), validated as a
+ * decodable image, and never follows an https→http downgrade redirect;
+ * every failure degrades to no artwork.
+ */
+export interface MediaArtworkSource {
+    uri: string;
+    /**
+     * Optional identity binding: every supplied field must exact-match
+     * (case-sensitive) the current track metadata or the artwork is not
+     * applied. Omit for "whatever is playing now".
+     */
+    guard?: {
+        title?: string;
+        artist?: string;
+        album?: string;
+    };
+}
+
 export interface GeckoViewRef {
     /** Reload the current page. */
     reload: () => void;
@@ -376,6 +397,32 @@ export interface GeckoViewRef {
     mediaNextTrack: () => Promise<void>;
     /** Skip to the previous track where the page declares track support. */
     mediaPreviousTrack: () => Promise<void>;
+    /**
+     * Supply artwork for the active media session's platform surface
+     * (lock screen, launcher, car media center). **Trusted input:** the uri
+     * must be host-controlled — piping page-derived artwork URLs into this
+     * surface reconstructs the confused deputy the page-artwork path was
+     * removed for, now with the host app's principal behind the fetch.
+     *
+     * Binding semantics (docs/DESIGN-artwork-override.md): artwork drops to
+     * none at every track-context boundary — any metadata event, activation,
+     * or deactivation — and the host re-supplies, typically riding the
+     * `metadata` media action event. Pass `guard` to bind by identity:
+     * every supplied field must exact-match the current metadata or the
+     * supply pends for exactly one metadata event (the pre-supply flow for
+     * catalog hosts); a mismatch there drops it. Mismatch always fails to
+     * no artwork, never to wrong artwork.
+     *
+     * Resolves with `{ applied }` — true when the artwork displays from
+     * this point, false when it pends on its guard. Rejects
+     * `SESSION_NOT_FOUND`, `MEDIA_UNAVAILABLE`, `MEDIA_INACTIVE`
+     * (unguarded supply with nothing active), `ARTWORK_INVALID_INPUT`, or
+     * the resolution failures `ARTWORK_INVALID_URI` / `ARTWORK_READ_FAILED`
+     * / `ARTWORK_FETCH_FAILED` / `ARTWORK_TOO_LARGE` / `ARTWORK_NOT_AN_IMAGE`.
+     */
+    setMediaArtwork: (source: MediaArtworkSource) => Promise<{ applied: boolean }>;
+    /** Drop any supplied artwork, applied or pending. */
+    clearMediaArtwork: () => Promise<void>;
     /** Override the user-agent string. Empty string resets to default mobile UA. */
     setUserAgent: (userAgent: string) => void;
 }
