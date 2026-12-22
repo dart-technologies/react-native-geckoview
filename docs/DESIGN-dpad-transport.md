@@ -122,6 +122,34 @@ them anyway — and seek quality tracks how freshly the page publishes
 position state. A page that never publishes position gets no relative
 seek — a baseless relative seek is noise, not input.
 
+### Scan round 1 amendments — three valid findings fixed
+
+**Seek extrapolation.** `seekRelative` originally added the increment to
+the last published position snapshot. GeckoView publishes position state
+on transitions, not continuously, so after long playback the snapshot
+lags real position — a forward seek could land *behind* the element,
+rewinding instead of advancing. Execution now extrapolates the snapshot
+to the present at playbackRate while playing (paused media stands
+still), the same anchoring rule GeckoMediaPlayer uses for the launcher
+scrubber. **Delta honoring.** The imperative `mediaSeekBy(deltaMs)`
+contract dropped its magnitude even before this feature — execution now
+carries the caller's delta through `TransportCommand.seekBy`, so the
+example's ±5 s buttons seek ±5 s; key-driven verbs keep the ±10 s
+default. **Key repeat.** The design's assumption that center/enter do
+not auto-repeat was wrong — DPAD keys repeat when held, and a repeating
+toggle oscillates playback within one press. Repeats are now honored
+only for the seek verbs (hold-to-seek); every other verb consumes but
+does not dispatch repeats, since the initial press was intercepted and
+mid-gesture leakage would be the worse inconsistency.
+
+A fourth finding — the example's transport toggle being unreachable by
+remote while media plays, since center/enter are intercepted — is the
+documented host tradeoff, not a defect: interception is total by design,
+and which keys a host surrenders is exactly the product decision the
+keymap exists to express. The composition guidance already steers real
+hosts (map center only, leave directions to spatial navigation); the
+example keeps the full cluster precisely to demonstrate the feature.
+
 ### First-press absorption is platform reality, not a defect
 
 The first DPAD DOWN after any touch interaction is absorbed by Android's
