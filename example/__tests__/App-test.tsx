@@ -689,7 +689,24 @@ describe('App', () => {
 });
 
 describe('Narrow layout', () => {
-    afterEach(() => {
+    beforeEach(() => {
+        // Mirror the App describe's timer discipline: fake timers keep the
+        // mounted tree's pending effects in the fake queue, where
+        // clearAllTimers can kill them before cleanup — a real-timer cleanup
+        // here hangs on effects that never settle.
+        jest.useFakeTimers({ advanceTimers: true });
+    });
+
+    afterEach(async () => {
+        // This describe is top-level, so the App describe's cleanup does not
+        // cover it — without unmounting, the rendered instances' pending
+        // effects (initial-load chain, theme hook) schedule renders that fire
+        // after Jest's environment teardown, where react-native's lazy
+        // useWindowDimensions getter throws on a dead module registry and the
+        // uncaught error fails the process despite green tests.
+        jest.clearAllTimers();
+        await cleanup();
+        jest.useRealTimers();
         jest.restoreAllMocks();
     });
 
