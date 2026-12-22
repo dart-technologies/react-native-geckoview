@@ -376,10 +376,72 @@ class GeckoMediaPlayerTest {
         val player = newPlayer()
         player.onDelegateStateChanged()
 
-        // The pipeline was removed, so this is compile-time enforced — the
-        // positive control is what makes it non-vacuous: text metadata does
-        // flow, proving the projection itself is wired.
+        // Nothing page-published can reach this field — page artwork never
+        // enters the delegate at all. The positive control is what makes it
+        // non-vacuous: host-supplied artwork below does flow, proving the
+        // projection itself is wired.
         assertEquals(null, player.playlistMetadata.artworkData)
         assertEquals(Player.STATE_READY, player.playbackState)
+    }
+
+    @Test
+    fun `platform metadata carries host-supplied artwork while applied`() {
+        // The trusted-input path end to end: a host supply applied against
+        // active media reaches the platform surface as artworkData — bytes,
+        // never a uri, so remote surfaces (car media center, SystemUI) need
+        // no grants and no network back into the host process.
+        activateAndPlay()
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", "A", "Al"))
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        mediaDelegate.setMediaArtwork(bytes, null)
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        assertTrue(bytes.contentEquals(player.playlistMetadata.artworkData))
+    }
+
+    @Test
+    fun `player advertises COMMAND_GET_METADATA so controllers see metadata`() {
+        // Scan round 1 regression pin — the defect this prevents is total:
+        // media3 gates controller-visible metadata behind this command
+        // (PlayerWrapper.getMediaMetadataWithCommandCheck), so without it the
+        // framework bridge stripped everything before looking for artwork —
+        // artworkData decoded inside the player but reached no controller,
+        // and even title/artist stayed invisible. The projection tests above
+        // read the raw State and are blind to the gate; this pin guards the
+        // advertisement itself.
+        activateAndPlay()
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+        assertTrue(player.availableCommands.contains(Player.COMMAND_GET_METADATA))
+    }
+
+    @Test
+    fun `platform metadata drops artwork at the track boundary`() {
+        // Invariant A visible at the surface the user sees: the metadata
+        // event clears the artwork from the very next state build — the
+        // wrong-artwork window is structurally zero.
+        activateAndPlay()
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        mediaDelegate.setMediaArtwork(bytes, null)
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+        assertTrue(bytes.contentEquals(player.playlistMetadata.artworkData))
+
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T2", "A2", "Al2"))
+        player.onDelegateStateChanged()
+        assertEquals(null, player.playlistMetadata.artworkData)
+    }
+
+    private fun artworkMetadata(
+        title: String?, artist: String?, album: String?
+    ): MediaSession.Metadata {
+        val ctor = Class.forName("org.mozilla.geckoview.MediaSession\$Metadata")
+            .getDeclaredConstructor(
+                String::class.java, String::class.java, String::class.java,
+                Class.forName("org.mozilla.geckoview.Image")
+            )
+        ctor.isAccessible = true
+        return ctor.newInstance(title, artist, album, null) as MediaSession.Metadata
     }
 }

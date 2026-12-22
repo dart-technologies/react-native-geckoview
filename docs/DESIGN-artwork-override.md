@@ -1,6 +1,15 @@
 # Design: host-supplied artwork override (A1)
 
-**Status: design for review — shapes the v1.0 freeze surface.**
+**Status: implemented (A2/A3) — the contract below is the shipped behavior.**
+Implementation notes where the build refined the design: pending supply is
+one-shot at its first metadata event (the design's "applies the instant it
+does" made precise — unbounded pending would be wrong-artwork by
+coincidence); activation/deactivation drop applied artwork but pending
+survives them (the pre-supply flow spans element activation by
+construction); base64 `data` input is deferred per Q1; unguarded supply
+with nothing active rejects `MEDIA_INACTIVE` rather than binding to
+nothing. Media3 carries the bytes without a mime type, so validation is
+decodability (bounds-probe), not format labeling.
 Sprint v0.4.0 workstream A1. Completes the artwork story the v0.3.0 review
 rounds left deliberately empty: page-published artwork is never decoded
 (system-principal confused deputy — the decode is the only inspection the
@@ -138,3 +147,61 @@ even when a host override exists** (the review-round pinning test,
 carried forward). E2e: example app supplies artwork for the hermetic
 tone page; platform session dump carries artworkData; track-change
 drops it.
+
+
+## 7. Implementation review round 1 — findings and dispositions
+
+The A2+A3 implementation review (PR #16 scan round 1) surfaced five
+findings; four valid, one adjudicated as the designed contract:
+
+1. **`COMMAND_GET_METADATA` never advertised — valid, critical.** media3
+   gates controller-visible metadata behind this command
+   (`PlayerWrapper.getMediaMetadataWithCommandCheck`): without it the
+   framework bridge strips metadata before ever looking at artwork, so
+   correctly-supplied bytes decoded inside the player but reached no
+   controller — and even title/artist stayed invisible. The dumpsys
+   blindness recorded during implementation ("media3's framework-compat
+   layer is deliberately sparse") was a misdiagnosis of exactly this
+   gate. Fixed by unconditional advertisement; the pin guards the
+   advertisement itself since the raw-State projections are blind to it.
+
+2. **Async resolution outlives track context — valid.** Resolution is
+   async; an unguarded load that finished after a track change would
+   have installed the old track's image on the new one — the one hole
+   in invariant A, across the async boundary. Fixed by capture-and-
+   revalidate: the binding context (session identity + metadata triple)
+   is captured at supply time on the UI thread and re-validated on the
+   completion hop; expiry rejects with `ARTWORK_STALE`. Guarded supplies
+   need no binding — the guard re-evaluates fresh at apply time and is
+   correct at arbitrary delay by construction; pinning that distinction
+   because the pre-supply flow depends on it. The same round's ordering
+   hole — a clear overtaken by a still-loading earlier supply — is
+   closed by routing clears through the resolution executor, making host
+   operations take effect in submission order.
+
+3. **Failed replacement leaves previous artwork — adjudicated: the
+   designed contract, now explicit.** A failed supply is a no-op, not a
+   clear. In the re-supply flow a transient failure must not strip
+   working artwork, and wrong-artwork is impossible in the fail-sticky
+   state because invariant A governs track boundaries regardless. The
+   host can compose fail-empty policy with `clearMediaArtwork` — the
+   library provides the primitive. Documented in ADVANCED.md.
+
+4. **Corrupt pixels passed validation — valid hardening.** Bounds-only
+   decoding reads header dimensions without parsing pixel data, so
+   truncated/corrupt bodies passed as "successes" the platform could
+   never render. Fixed with a two-pass probe: bounds decode gates a
+   sampled full decode (ordering matters — full-decoding unvalidated
+   dimensions would be the decompression-bomb vector itself), and a
+   2048px dimension cap bounds the worst validated decode both in the
+   resolver and every downstream surface. The probe seam now reports
+   facts (`decodable`, `maxDimension`) so the policy layer is pure and
+   unit-pinnable; `ARTWORK_DIMENSION_EXCEEDED` joins the typed
+   rejections.
+
+5. **Reference artwork path user-zero-hardcoded — valid, minor.** The
+   example's compile-time `/data/data/...` constant points at user
+   zero's files for every secondary user. Fixed by passing the
+   runtime-derived path through launch options as an initial prop — no
+   new native surface for a reference value, and the bad pattern stops
+   being the thing hosts copy.

@@ -32,6 +32,8 @@ export interface GeckoViewModuleMock {
     mediaSeekBy: jest.Mock;
     mediaNextTrack: jest.Mock;
     mediaPreviousTrack: jest.Mock;
+    setMediaArtwork: jest.Mock;
+    clearMediaArtwork: jest.Mock;
     loadUrl: jest.Mock;
     setUserAgent: jest.Mock;
     setPlaybackAllowed: jest.Mock;
@@ -68,6 +70,8 @@ export const createGeckoViewModuleMock = (): GeckoViewModuleMock => ({
     mediaSeekBy: jest.fn().mockResolvedValue(undefined),
     mediaNextTrack: jest.fn().mockResolvedValue(undefined),
     mediaPreviousTrack: jest.fn().mockResolvedValue(undefined),
+    setMediaArtwork: jest.fn().mockResolvedValue({ applied: true }),
+    clearMediaArtwork: jest.fn().mockResolvedValue(undefined),
     setPlaybackAllowed: jest.fn(),
     isPlaybackAllowed: jest.fn().mockResolvedValue(true),
 });

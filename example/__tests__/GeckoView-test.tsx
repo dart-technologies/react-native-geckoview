@@ -106,4 +106,23 @@ describe('GeckoView Component', () => {
         // wrappers must surface the native promise rather than swallow it.
         expect(ref.current!.mediaPlay()).toBeInstanceOf(Promise);
     });
+
+    it('routes artwork methods to the native module with the session key', async () => {
+        const ref = React.createRef<GeckoViewRef>();
+        renderer.act(() => {
+            renderer.create(<GeckoView ref={ref} sessionKey={fixtures.sessionKeys.default} />);
+        });
+
+        const geckoModule = NativeModules.GeckoViewModule as GeckoViewModuleMock;
+
+        const source = { uri: 'file:///catalog/art.png', guard: { title: 'Track', artist: 'Artist' } };
+        await ref.current!.setMediaArtwork(source);
+        expect(geckoModule.setMediaArtwork).toHaveBeenCalledWith(fixtures.sessionKeys.default, source);
+
+        await ref.current!.clearMediaArtwork();
+        expect(geckoModule.clearMediaArtwork).toHaveBeenCalledWith(fixtures.sessionKeys.default);
+
+        // Same promise-surfacing contract as the transport methods.
+        expect(ref.current!.setMediaArtwork({ uri: 'file:///x.png' })).toBeInstanceOf(Promise);
+    });
 });
