@@ -33,7 +33,43 @@ class GeckoTransportView(context: Context) : GeckoView(context) {
      */
     internal var transportKeyCodes: Map<Int, String>? = null
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        registerForForwarding()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        synchronized(activeViews) {
+            activeViews.removeAll { it.get() == null || it.get() === this }
+        }
+    }
+
+    /** The real registration logic behind the attach trigger, internal so
+     *  tests can exercise it — Robolectric does not propagate window attach
+     *  to content views, so the trigger itself is untestable thin plumbing. */
+    internal fun registerForForwarding() {
+        synchronized(activeViews) {
+            if (activeViews.none { it.get() === this }) {
+                activeViews.add(java.lang.ref.WeakReference(this))
+            }
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (dispatchTransportKeyEvent(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    /**
+     * The interception half of key dispatch, factored out so activity-level
+     * forwarding evaluates exactly this and nothing more: a forward must
+     * never become a second path into page content for unconsumed keys.
+     * Returns true only when the key was consumed as transport (or its
+     * paired release), false otherwise — callers then proceed with normal
+     * dispatch exactly as if interception did not exist.
+     */
+    internal fun dispatchTransportKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             // Key-repeat is deliberately not filtered: direction keys repeat
             // when held, and each repeat dispatching another seek-step is the
@@ -55,7 +91,7 @@ class GeckoTransportView(context: Context) : GeckoView(context) {
                 if (delegate != null && delegate.hasActivatedMedia()) return true
             }
         }
-        return super.dispatchKeyEvent(event)
+        return false
     }
 
     private fun transportKeyMapLookup(keyCode: Int): String? = transportKeyCodes?.get(keyCode)
@@ -111,5 +147,53 @@ class GeckoTransportView(context: Context) : GeckoView(context) {
             "togglePlayPause", "play", "pause", "stop",
             "seekForward", "seekBack", "nextTrack", "previousTrack"
         )
+
+        /**
+         * Live instances, weakest-link bookkeeping: registered on attach,
+         * removed on detach, nulls pruned on every interaction. UI-thread
+         * confined in practice but guarded since input dispatch correctness
+         * matters more than the cost of a monitor.
+         */
+        private val activeViews = mutableListOf<java.lang.ref.WeakReference<GeckoTransportView>>()
+
+        /**
+         * Activity-level forwarding entry point — the documented answer for
+         * hosts whose chrome layout keeps Android focus off the browser
+         * surface (docs/DESIGN-dpad-transport.md §2). In the dominant TV/AAOS
+         * embedding the view holds focus and keys arrive naturally; hosts
+         * with complex layouts forward instead:
+         *
+         *     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+         *         if (GeckoTransportView.dispatchKeyEventToActiveView(event)) return true
+         *         return super.dispatchKeyEvent(event)
+         *     }
+         *
+         * Ordering honesty: an unconsumed forward (no active media, unmapped
+         * key, feature disabled) falls through to normal dispatch unchanged,
+         * so page keys are never eaten a second time. A key the view would
+         * also see through the natural focus chain is evaluated twice only
+         * when both evaluations are already no-ops.
+         */
+        /** Test-only registry reset — static state must not leak across
+         *  test methods, and detach timing is not test-controlled. */
+        internal fun clearActiveViewsForTesting() {
+            synchronized(activeViews) { activeViews.clear() }
+        }
+
+        @JvmStatic
+        fun dispatchKeyEventToActiveView(event: KeyEvent): Boolean {
+            val views = synchronized(activeViews) {
+                activeViews.removeAll { it.get() == null }
+                activeViews.mapNotNull { it.get() }
+            }
+            for (view in views) {
+                if (view.transportKeyCodes.isNullOrEmpty()) continue
+                // Interception only — never the view's full dispatch, or
+                // unconsumed keys would gain a second path into page content
+                // through the forward. Unconsumed means untouched, always.
+                if (view.dispatchTransportKeyEvent(event)) return true
+            }
+            return false
+        }
     }
 }

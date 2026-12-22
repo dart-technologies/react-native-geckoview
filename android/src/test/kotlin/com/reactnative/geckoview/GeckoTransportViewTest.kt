@@ -49,6 +49,7 @@ class GeckoTransportViewTest {
 
     @After
     fun tearDown() {
+        GeckoTransportView.clearActiveViewsForTesting()
         unmockkAll()
     }
 
@@ -218,4 +219,68 @@ class GeckoTransportViewTest {
         manager.setTransportKeyMap(view, null)
         assertTrue(view.transportKeyCodes == null)
     }
+
+    @Test
+    fun `forwarding returns false when no views are registered`() {
+        assertFalse(
+            GeckoTransportView.dispatchKeyEventToActiveView(
+                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
+            )
+        )
+    }
+
+    @Test
+    fun `forwarded key reaches interception on an attached view`() {
+        // The chrome-layout contract: keys the activity forwards are
+        // evaluated for transport exactly as if they had arrived through
+        // the focus chain.
+        bindSession()
+        every { delegate.hasActivatedMedia() } returns true
+        every { delegate.isAnythingPlaying() } returns true
+        view.transportKeyCodes = mapOf(KeyEvent.KEYCODE_DPAD_CENTER to "togglePlayPause")
+        view.registerForForwarding()
+
+        assertTrue(
+            GeckoTransportView.dispatchKeyEventToActiveView(
+                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
+            )
+        )
+        verify { delegate.dispatchTransportCommand(TransportCommand.PAUSE) }
+    }
+
+    @Test
+    fun `forwarded key with inactive media is untouched — never a second path into content`() {
+        // The load-bearing honesty of the forwarding design: an unconsumed
+        // forward must not deliver the key anywhere — normal dispatch owns
+        // unconsumed keys exactly as if forwarding did not exist. Returning
+        // false is the whole contract; the view's page-facing dispatch is
+        // structurally unreachable because forwarding evaluates only the
+        // interception half.
+        bindSession()
+        every { delegate.hasActivatedMedia() } returns false
+        view.transportKeyCodes = mapOf(KeyEvent.KEYCODE_DPAD_CENTER to "togglePlayPause")
+        view.registerForForwarding()
+
+        assertFalse(
+            GeckoTransportView.dispatchKeyEventToActiveView(
+                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
+            )
+        )
+        verify(exactly = 0) { delegate.dispatchTransportCommand(any()) }
+    }
+
+    @Test
+    fun `forwarding skips views with empty keymaps`() {
+        bindSession()
+        every { delegate.hasActivatedMedia() } returns true
+        view.transportKeyCodes = emptyMap()
+        view.registerForForwarding()
+
+        assertFalse(
+            GeckoTransportView.dispatchKeyEventToActiveView(
+                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
+            )
+        )
+    }
+
 }
