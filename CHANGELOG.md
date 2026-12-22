@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Live-stream platform semantics
+
+- **Fixed**: live/unbounded streams no longer publish gecko's `Infinity`
+  duration to the platform surface — `toLong()` clamped it to
+  `Long.MAX_VALUE`, so launchers and AAOS media surfaces drew a
+  ~292-million-year duration (scrubber included) against a live
+  broadcast. Duration is published finite-positive-only (unknown when
+  unset), positions are clamped to the valid range, and no-seek streams
+  correctly project the absence of `ACTION_SEEK_TO` — device-verified
+  end to end in the live witness suite (`live.test.ts`), including the
+  platform-projection oracle (`actions=128` live vs `actions=1019`
+  seekable control). Gecko empirically reports unbounded duration as a
+  huge finite sentinel (~268435 s), not Infinity — see
+  `docs/DESIGN-live-stream-semantics.md`.
+
 ### WebExtension messaging contract alignment (spatial-navigation 3.2.0)
 
 - **Fixed**: `sendWebExtensionMessage` wrapped every payload in an
