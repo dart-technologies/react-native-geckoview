@@ -92,7 +92,7 @@ D1 starts day 1 — it is the critical path for everything AAOS and pure investi
 | 4 | AAOS navigation root-caused or bounded; media keys verified modulo bound | met | D1 root-caused (`INVESTIGATION-d1`), wiring shipped in #13, uxr-enforcement 5/5 green on the real car service; media-key verification in the D2 verdict |
 | 5 | Fullscreen enter/exit correct with host chrome cooperation | met | fullscreen 3/3 green in the final sweep |
 | 6 | PiP and rate-control verdicts documented | met | `DESIGN-pip-probe-verdict.md` (negative, evidence-based), `DESIGN-playback-rate-control.md` (decision record); C5/C6 records shipped in #14 |
-| 7 | Full sweep green; zero open review findings | met modulo documented variance | final cold-boot sweep: 14 pass / 2 fail / 2 correctly skipped — both failures the establishment prerequisite, never test logic; dpad converted 5/5 on a fresh boot, interception root-caused and fixed (#26). All 15 sprint PRs (#13–#26) merged with converged scans |
+| 7 | Full sweep green; zero open review findings | met modulo documented variance | final cold-boot sweep: 14 pass / 2 fail / 2 correctly skipped — both failures the establishment prerequisite, never test logic; dpad converted 5/5 on a fresh boot, interception root-caused and fixed (#26). All 14 sprint PRs (#13–#26) merged with converged scans |
 
 ### The establishment-variance endgame
 
