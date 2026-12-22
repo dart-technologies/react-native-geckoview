@@ -1,6 +1,6 @@
 import { element, by, waitFor } from 'detox';
 import { execSync } from 'child_process';
-import { launchReady, openDevtools } from './helpers';
+import { launchReady, openDevtools, establishPlayback } from './helpers';
 import { MEDIA_PAGE } from './testServer';
 
 /**
@@ -53,6 +53,9 @@ describe('Media Session', () => {
     it('activates the media session with metadata on playback', async () => {
         await navigateToMedia();
 
+        // Establishment is the prerequisite, not the subject — eval-driven
+        // deterministic convergence, see helpers.establishPlayback.
+        await establishPlayback();
         // The media bar appears when the first media event arrives, and
         // carries the page-published metadata. Content is verified through
         // the rendered text rather than a matcher: detox has no regex
