@@ -183,11 +183,25 @@ describe('App', () => {
             });
         };
 
+        // Errors in reality only exist for navigations the session actually
+        // attempted — and the retry guard judges legitimacy by where the
+        // session IS when the (bridge-delayed) error arrives. Tests model
+        // the attempt with a locationChange first, the in-page-navigation
+        // path; input-driven submission would clear the recovery budget
+        // (userInitiated) and cannot model a hostile page minting failures.
+        const navigateInPage = async (geckoView: any, url: string) => {
+            await fireEvent(geckoView, 'onGeckoLocationChange', {
+                nativeEvent: { url }
+            });
+        };
+
         it('retries a failing https URI once, then surfaces the error', async () => {
             const { getByTestId, queryByText } = await renderApp();
             const geckoView = getByTestId('geckoview');
             mockGeckoViewRef.loadUrl.mockClear();
 
+            await navigateInPage(geckoView, 'https://flaky.example/');
+            mockGeckoViewRef.loadUrl.mockClear();
             await fireError(geckoView, 'https://flaky.example/');
             // First failure: one automatic recovery attempt reloads the URI.
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
@@ -197,6 +211,49 @@ describe('App', () => {
             // Second failure: the budget is spent — no further reload, error surfaces.
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
             expect(queryByText(/Network: boom/)).toBeTruthy();
+        });
+
+        it('suppresses the retry when the session has moved on — the hijack regression', async () => {
+            const { getByTestId, queryByText } = await renderApp();
+            const geckoView = getByTestId('geckoview');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            // The e2e-observed failure: startup navigation to a flaky origin
+            // errors, the bridge delivers the event seconds late, and by
+            // then the session has navigated elsewhere. Pre-fix the retry
+            // fired unconditionally and hijacked the live navigation back
+            // to the dead page.
+            await navigateInPage(geckoView, 'https://flaky.example/');
+            await navigateInPage(geckoView, 'https://elsewhere.example/');
+            mockGeckoViewRef.loadUrl.mockClear();
+            await fireError(geckoView, 'https://flaky.example/');
+            // No retry: the session is on elsewhere.example — retrying
+            // flaky.example would steal the live navigation. The error
+            // surfaces honestly instead.
+            expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
+            expect(queryByText(/Network: boom/)).toBeTruthy();
+
+            // Suppression does not spend the budget either — the budget
+            // counts retries actually attempted. When the session genuinely
+            // returns to flaky.example, its first failure there still earns
+            // the one automatic retry.
+            await navigateInPage(geckoView, 'https://flaky.example/');
+            mockGeckoViewRef.loadUrl.mockClear();
+            await fireError(geckoView, 'https://flaky.example/');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
+        });
+
+        it('still retries when the error belongs to the page the session is on', async () => {
+            const { getByTestId } = await renderApp();
+            const geckoView = getByTestId('geckoview');
+            mockGeckoViewRef.loadUrl.mockClear();
+
+            // Positive control beside the hijack pin: same error, but the
+            // session never moved — the retry must fire.
+            await navigateInPage(geckoView, 'https://flaky.example/');
+            mockGeckoViewRef.loadUrl.mockClear();
+            await fireError(geckoView, 'https://flaky.example/');
+            expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
         });
 
         it('does not retry non-http(s) error URIs at all', async () => {
@@ -219,6 +276,8 @@ describe('App', () => {
             // Native reports the failing URI in NON-normalized form — no
             // trailing slash. Pre-fix, the raw key and the normalized re-entry
             // key diverged and the reset silently missed.
+            await navigateInPage(geckoView, 'https://flaky.example');
+            mockGeckoViewRef.loadUrl.mockClear();
             await fireError(geckoView, 'https://flaky.example');
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
             await fireError(geckoView, 'https://flaky.example');
@@ -245,6 +304,7 @@ describe('App', () => {
             // A hostile page minting distinct failing URIs: each earns exactly
             // one retry, but the budget must not grow without bound.
             for (let i = 0; i < 105; i++) {
+                await navigateInPage(geckoView, `https://fail-${i}.invalid/`);
                 await fireError(geckoView, `https://fail-${i}.invalid/`);
             }
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(105);
@@ -253,12 +313,14 @@ describe('App', () => {
             // a fresh retry — proof the oldest entries leave the budget rather
             // than accumulating for the component's lifetime.
             mockGeckoViewRef.loadUrl.mockClear();
+            await navigateInPage(geckoView, 'https://fail-0.invalid/');
             await fireError(geckoView, 'https://fail-0.invalid/');
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledTimes(1);
 
             // A still-resident key stays spent: a recent URI gets no retry at
             // all on either re-fire — the budget remembers it.
             mockGeckoViewRef.loadUrl.mockClear();
+            await navigateInPage(geckoView, 'https://fail-104.invalid/');
             await fireError(geckoView, 'https://fail-104.invalid/');
             await fireError(geckoView, 'https://fail-104.invalid/');
             expect(mockGeckoViewRef.loadUrl).not.toHaveBeenCalled();
@@ -293,6 +355,8 @@ describe('App', () => {
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
+            await navigateInPage(geckoView, 'https://flaky.example/');
+            mockGeckoViewRef.loadUrl.mockClear();
             await fireError(geckoView, 'https://flaky.example/');
             await fireError(geckoView, 'https://flaky.example/');
             // Budget spent.
@@ -303,6 +367,12 @@ describe('App', () => {
             await fireEvent.changeText(input, 'flaky example search');
             await fireEvent(input, 'submitEditing');
 
+            // The user ends up back on the failing page (in-page navigation,
+            // a redirect chain, history traversal) — only then is a retry
+            // legitimate, and it fires only because the search submission
+            // cleared the spent budget. Without the clear this error would
+            // be the third strike on a spent key.
+            await navigateInPage(geckoView, 'https://flaky.example/');
             mockGeckoViewRef.loadUrl.mockClear();
             await fireError(geckoView, 'https://flaky.example/');
             expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://flaky.example/');
