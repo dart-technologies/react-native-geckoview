@@ -40,22 +40,6 @@ class MainActivity : ReactActivity() {
     }
   }
 
-  /**
-   * The artwork path reaches JS as an initial prop rather than a hardcoded
-   * constant: filesDir is per-user on multi-user devices, so a compile-time
-   * /data/data path points at user zero's files for every secondary user
-   * (scan round 1). Initial props ride the standard launch-options channel —
-   * no extra native surface for a reference value.
-   */
-  override fun getLaunchOptions(): Bundle {
-    return Bundle().apply {
-      putString(
-        "referenceArtworkUri",
-        "file://" + java.io.File(filesDir, REFERENCE_ARTWORK_FILENAME).absolutePath
-      )
-    }
-  }
-
   companion object {
     const val REFERENCE_ARTWORK_FILENAME = "reference-artwork.png"
     // 32x32 solid-color PNG — valid image bytes, deliberately plain: the
@@ -76,7 +60,21 @@ class MainActivity : ReactActivity() {
    * which allows you to enable New Architecture with a single boolean flags [fabricEnabled]
    */
   override fun createReactActivityDelegate(): ReactActivityDelegate =
-      DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled = true)
+      object : DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled = true) {
+        // The artwork path reaches JS as an initial prop rather than a
+        // hardcoded constant: filesDir is per-user on multi-user devices,
+        // so a compile-time /data/data path points at user zero's files
+        // for every secondary user (scan round 1). Initial props ride the
+        // standard launch-options channel — no extra native surface.
+        override fun getLaunchOptions(): Bundle {
+          return Bundle().apply {
+            putString(
+              "referenceArtworkUri",
+              "file://" + java.io.File(this@MainActivity.filesDir, REFERENCE_ARTWORK_FILENAME).absolutePath
+            )
+          }
+        }
+      }
 
   /**
    * Reference integration for focus-independent transport in a chrome-heavy
