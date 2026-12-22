@@ -273,12 +273,29 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
                 promise.reject("MEDIA_INACTIVE", "No active media in session: $sessionKey")
                 return@runOnUiThread
             }
+            // Resolution is async — network fetches can take seconds while
+            // the track context moves on. Unguarded binding therefore expires:
+            // the context is captured here on the UI thread, and the completion
+            // hop re-validates before applying, so a load that outlives its
+            // track can never install the old track's image on the new one
+            // (scan round 1 — wrong-artwork across the async boundary was the
+            // one hole in invariant A). Guarded supplies skip the capture:
+            // the guard re-evaluates fresh at apply time and is correct at
+            // any delay by construction.
+            val binding = if (guard == null) delegate.activeArtworkBinding() else null
             artworkExecutor.execute {
                 when (val resolved = ArtworkResolver.resolve(reactApplicationContext, uri)) {
                     is ArtworkResolver.Result.Failure ->
                         promise.reject(resolved.code, "Artwork resolution failed: ${resolved.reason}")
                     is ArtworkResolver.Result.Success ->
                         UiThreadUtil.runOnUiThread {
+                            if (binding != null && !delegate.isArtworkBindingCurrent(binding)) {
+                                promise.reject(
+                                    "ARTWORK_STALE",
+                                    "Track context changed while the artwork was loading"
+                                )
+                                return@runOnUiThread
+                            }
                             val applied = delegate.setMediaArtwork(resolved.bytes, guard)
                             promise.resolve(Arguments.createMap().apply {
                                 putBoolean("applied", applied)
@@ -302,8 +319,19 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
                 promise.reject("MEDIA_UNAVAILABLE", "Session has no media delegate: $sessionKey")
                 return@runOnUiThread
             }
-            delegate.clearMediaArtwork()
-            promise.resolve(null)
+            // Serialization matters: a clear that ran straight through on the
+            // UI thread could be overtaken by a still-resolving earlier supply
+            // whose completion hop then re-installs artwork the host already
+            // cleared (scan round 1). Routing through the same single-threaded
+            // executor makes host operations take effect in submission order —
+            // the clear's application strictly follows the completion of every
+            // resolution submitted before it.
+            artworkExecutor.execute {
+                UiThreadUtil.runOnUiThread {
+                    delegate.clearMediaArtwork()
+                    promise.resolve(null)
+                }
+            }
         }
     }
 

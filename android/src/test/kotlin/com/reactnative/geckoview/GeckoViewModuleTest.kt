@@ -2332,6 +2332,10 @@ class GeckoViewModuleTest {
         every { delegate.activeMediaSession() } returns
             (if (active) mockk(relaxed = true) else null)
         every { delegate.setMediaArtwork(any(), any()) } returns true
+        // The unguarded staleness revalidation defaults to current — the
+        // dedicated pins below override it for the expiry cases, and every
+        // other test exercises the unchanged-track happy path.
+        every { delegate.isArtworkBindingCurrent(any()) } returns true
         val session: GeckoSession = mockk(relaxed = true)
         every { session.mediaSessionDelegate } returns delegate
         every { GeckoSessionManager.getOpenSession("session-a") } returns session
@@ -2450,6 +2454,61 @@ class GeckoViewModuleTest {
 
         verify { promise.reject("ARTWORK_READ_FAILED", any<String>()) }
         verify(exactly = 0) { promise.resolve(any()) }
+    }
+
+    @Test
+    fun `unguarded supply expired mid-resolution rejects ARTWORK_STALE`() {
+        // Scan round 1 regression pin: the track context moved while the
+        // bytes were loading — applying now would install the old track's
+        // image on the new one, the one hole in invariant A. The supply
+        // must expire with a typed rejection instead.
+        mockkObject(GeckoSessionManager)
+        TestHelpers.mockArguments()
+        val delegate = stubArtworkSession(active = true)
+        every { delegate.isArtworkBindingCurrent(any()) } returns false
+        val module = artworkModule()
+        val promise: Promise = mockk(relaxed = true)
+        val artFile = java.io.File.createTempFile("art", ".png").apply {
+            writeBytes(java.util.Base64.getMimeDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+            deleteOnExit()
+        }
+
+        module.setMediaArtwork(
+            "session-a", JavaOnlyMap.of("uri", "file://" + artFile.absolutePath), promise
+        )
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.reject(eq("ARTWORK_STALE"), any<String>()) }
+        verify(exactly = 0) { delegate.setMediaArtwork(any(), any()) }
+        verify(exactly = 0) { promise.resolve(any()) }
+    }
+
+    @Test
+    fun `guarded supply skips staleness capture - the guard is the binding`() {
+        // A guarded supply is correct at arbitrary delay by construction:
+        // the guard re-evaluates fresh at apply time. It must not capture or
+        // consult any binding — pinned here because the pre-supply flow
+        // depends on surviving activation boundaries a binding would forbid.
+        mockkObject(GeckoSessionManager)
+        TestHelpers.mockArguments()
+        val delegate = stubArtworkSession(active = true)
+        val module = artworkModule()
+        val promise: Promise = mockk(relaxed = true)
+        val artFile = java.io.File.createTempFile("art", ".png").apply {
+            writeBytes(java.util.Base64.getMimeDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+            deleteOnExit()
+        }
+        val guard = JavaOnlyMap.of("title", "T")
+        val source = JavaOnlyMap.of("uri", "file://" + artFile.absolutePath, "guard", guard)
+
+        module.setMediaArtwork("session-a", source, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify(exactly = 0) { delegate.isArtworkBindingCurrent(any()) }
+        verify { delegate.setMediaArtwork(any(), any()) }
+        verify { promise.resolve(any()) }
     }
 
     @Test

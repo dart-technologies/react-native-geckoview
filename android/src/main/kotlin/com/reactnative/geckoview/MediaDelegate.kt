@@ -133,6 +133,43 @@ class MediaDelegate(
     private var artworkApplied: Boolean = false
 
     /**
+     * Identity of the track an unguarded supply binds to at supply time:
+     * the active session plus its metadata triple. Unguarded semantics are
+     * "whatever is current NOW", and NOW ends the moment the track context
+     * moves — a resolution that outlives the context must not apply, or
+     * invariant A is silently violated across the async boundary (scan
+     * round 1). Session identity is part of the equality so a session
+     * swap can never coincide into a false match. Guarded supply needs no
+     * binding: the guard is re-evaluated fresh at apply time and carries
+     * its own correctness across arbitrary delays.
+     */
+    internal data class ArtworkBinding(
+        val session: MediaSession,
+        val title: String?,
+        val artist: String?,
+        val album: String?
+    )
+
+    /** The current binding context, or null when nothing is active. */
+    internal fun activeArtworkBinding(): ArtworkBinding? {
+        val active = activeMediaSession() ?: return null
+        val state = mediaSessionStates[active]
+        return ArtworkBinding(
+            active,
+            state?.metadataTitle,
+            state?.metadataArtist,
+            state?.metadataAlbum
+        )
+    }
+
+    /** True while the captured binding still describes the live context.
+     * Checked on the completion hop immediately before application — both
+     * run inside the same UI-thread task, so check-and-apply are atomic
+     * with respect to every track-boundary mutation. */
+    internal fun isArtworkBindingCurrent(binding: ArtworkBinding): Boolean =
+        activeArtworkBinding() == binding
+
+    /**
      * Records a host artwork supply and evaluates it immediately against
      * the active session's current metadata. Returns true when the artwork
      * applied (is displayed from this invalidation onward), false when it
