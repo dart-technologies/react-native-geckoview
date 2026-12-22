@@ -1,0 +1,320 @@
+package com.reactnative.geckoview
+
+import android.content.Context
+import android.media.AudioManager
+import android.os.Looper
+import androidx.media3.common.Player
+import com.facebook.react.uimanager.ThemedReactContext
+import io.mockk.every
+import io.mockk.mockk
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.MediaSession
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/**
+ * Tests for [GeckoMediaPlayer] — the platform projection's position
+ * extrapolation, command availability, and invalidation behavior.
+ * Regression coverage for review round 1: each test pairs the finding's
+ * failure shape with a positive control that must keep working.
+ *
+ * The clock seam controls extrapolation time: SystemClock is not
+ * controllable under Robolectric, and position assertions across a
+ * playback session are exactly the cost-only territory where vacuous
+ * tests hide — every position assertion is discriminating against the
+ * pre-fix anchor logic.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class GeckoMediaPlayerTest {
+
+    private lateinit var context: ThemedReactContext
+    private val module: GeckoViewModule = mockk(relaxed = true)
+    private val session: GeckoSession = mockk(relaxed = true)
+    private val audioManager: AudioManager = mockk(relaxed = true)
+    private val mediaSession: MediaSession = mockk(relaxed = true)
+
+    private lateinit var mediaDelegate: MediaDelegate
+
+    // The controlled clock: tests advance it explicitly. Starts non-zero
+    // so a zero-elapsed extrapolation can never alias the anchor.
+    private var nowMs = 1_000_000L
+    private val clock: () -> Long = { nowMs }
+
+    private class TestPositionState(duration: Double, position: Double, playbackRate: Double) :
+        MediaSession.PositionState(duration, position, playbackRate)
+
+    @Before
+    fun setUp() {
+        TestHelpers.mockArguments()
+        context = mockk(relaxed = true)
+        every { context.getSystemService(Context.AUDIO_SERVICE) } returns audioManager
+        every { context.applicationContext } returns context
+        every { session.isOpen } returns true
+        mediaDelegate = MediaDelegate(context, module, false, 0, null)
+    }
+
+    @After
+    fun tearDown() {
+        TestHelpers.unmockArguments()
+    }
+
+    private fun activateAndPlay(features: Long = MediaSession.Feature.PLAY or MediaSession.Feature.PAUSE) {
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, features)
+    }
+
+    private fun newPlayer(): GeckoMediaPlayer =
+        GeckoMediaPlayer(Looper.getMainLooper(), mediaDelegate, clock)
+
+    // --- F9: launcher scrubber must follow the page's playback rate ---
+
+    @Test
+    fun `playback parameters follow the page playback rate`() {
+        activateAndPlay()
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 10.0, 2.0))
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        assertEquals(2.0f, player.playbackParameters.speed, 0.001f)
+    }
+
+    @Test
+    fun `playback parameters default to normal speed without a position state`() {
+        activateAndPlay()
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        // Positive control: the rate override is the position state's doing,
+        // not an unconditional constant.
+        assertEquals(1.0f, player.playbackParameters.speed, 0.001f)
+    }
+
+    // --- F6: unrelated invalidations must not drag the position backwards ---
+
+    @Test
+    fun `metadata invalidation does not drag the extrapolated position backwards`() {
+        activateAndPlay()
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 10.0, 1.0))
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        // Playing at 1x for 30 wall-clock seconds: the platform position
+        // advances to ~40s.
+        nowMs += 30_000L
+        val beforeUnrelatedEvent = player.contentPosition
+        assertTrue(
+            "extrapolation advances while playing (was $beforeUnrelatedEvent)",
+            beforeUnrelatedEvent >= 39_000L
+        )
+
+        // A metadata/feature/artwork invalidation carries no new position
+        // report — the position object in the registry is the same instance.
+        // Re-anchoring it at the current time would snap the launcher back
+        // to 10s (the pre-fix defect).
+        player.onDelegateStateChanged()
+        nowMs += 2_000L
+        val afterUnrelatedEvent = player.contentPosition
+        assertTrue(
+            "unrelated invalidation must not move the position backwards " +
+                "(before=$beforeUnrelatedEvent after=$afterUnrelatedEvent)",
+            afterUnrelatedEvent >= beforeUnrelatedEvent
+        )
+    }
+
+    // --- F7: page seeks must reach the platform surface ---
+
+    @Test
+    fun `a page seek re-anchors the platform position`() {
+        activateAndPlay()
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 10.0, 1.0))
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        nowMs += 30_000L // extrapolated to ~40s
+        // The page seeks to 50s: GeckoView reports it as a NEW PositionState
+        // instance, and the platform surface must follow. The forward mirrors
+        // the production wiring one-for-one: the delegate's invalidation
+        // reaches the player as onDelegateStateChanged.
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 50.0, 1.0))
+        player.onDelegateStateChanged()
+        nowMs += 1_000L
+        val afterSeek = player.contentPosition
+        assertTrue(
+            "page seek must reach the platform position (was $afterSeek)",
+            afterSeek >= 50_000L
+        )
+    }
+
+    @Test
+    fun `paused playback does not extrapolate`() {
+        activateAndPlay()
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 10.0, 1.0))
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+        mediaDelegate.onPause(session, mediaSession)
+        player.onDelegateStateChanged()
+
+        nowMs += 30_000L
+        val position = player.contentPosition
+        // Positive control for the playing-case tests above: the advancing
+        // positions there are playback-driven, not uncontrolled clock noise.
+        assertEquals(10_000L, position)
+    }
+
+    @Test
+    fun `resume after a long pause does not extrapolate across the paused duration`() {
+        activateAndPlay()
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 10.0, 1.0))
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        // Play for 10s (position now ~20s), pause, sit paused for a minute.
+        nowMs += 10_000L
+        mediaDelegate.onPause(session, mediaSession)
+        player.onDelegateStateChanged()
+        nowMs += 60_000L
+        val pausedPosition = player.contentPosition
+
+        // Resume: GeckoView is not contracted to emit a fresh positionstate
+        // on resume — the registry object is unchanged — so the anchor must
+        // restart the clock here rather than count the paused minute as
+        // playback.
+        mediaDelegate.onPlay(session, mediaSession)
+        player.onDelegateStateChanged()
+        nowMs += 2_000L
+        val resumedPosition = player.contentPosition
+
+        assertTrue(
+            "paused minute must not count as playback (paused=$pausedPosition resumed=$resumedPosition)",
+            resumedPosition < pausedPosition + 10_000L
+        )
+        // Positive control: playback after resume still advances.
+        assertTrue(
+            "playback must advance after resume (paused=$pausedPosition resumed=$resumedPosition)",
+            resumedPosition > pausedPosition
+        )
+    }
+
+    // --- F3: host interception widens command availability ---
+
+    @Test
+    fun `host-intercepted command is available even when the page lacks the feature`() {
+        activateAndPlay(features = 0L) // the page declares nothing
+        mediaDelegate.interceptedCommands = setOf("nexttrack")
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        assertTrue(
+            "intercepted nexttrack must be offered to the platform",
+            player.availableCommands.contains(Player.COMMAND_SEEK_TO_NEXT)
+        )
+        // Positive control: commands neither declared nor intercepted stay
+        // hidden — availability is widened per intercepted command, not
+        // wholesale.
+        assertFalse(
+            player.availableCommands.contains(Player.COMMAND_SEEK_TO_PREVIOUS)
+        )
+    }
+
+    @Test
+    fun `page-declared commands stay available without interception`() {
+        activateAndPlay(features = MediaSession.Feature.NEXT_TRACK)
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        // Positive control for the interception test: the feature-driven
+        // path is unaffected by the widening.
+        assertTrue(player.availableCommands.contains(Player.COMMAND_SEEK_TO_NEXT))
+    }
+
+    // --- F5: the empty transition must reach the platform surface ---
+    // These two drive the production wiring end to end: the delegate builds
+    // its own player through the injected factory, and every invalidation
+    // propagates internally — exactly what the pre-fix guard skipped.
+
+    private fun delegateWithPlatformBridge(): MediaDelegate {
+        val platformSession: androidx.media3.session.MediaSession = mockk(relaxed = true)
+        val factory: (android.content.Context, GeckoMediaPlayer) -> androidx.media3.session.MediaSession = { _, _ -> platformSession }
+        return MediaDelegate(context, module, false, 0, factory)
+    }
+
+    @Test
+    fun `deactivating the last media invalidates the platform surface`() {
+        mediaDelegate = delegateWithPlatformBridge()
+        activateAndPlay()
+        val player = mediaDelegate.platformPlayer!!
+        // The activation invalidation may still be in flight on the player
+        // looper; flush so listener bookkeeping starts from a clean count.
+        shadowOf(Looper.getMainLooper()).idle()
+
+        var invalidations = 0
+        player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                invalidations++
+            }
+        })
+
+        // Positive control first: a mid-playback invalidation (pause) must
+        // reach the listener, proving the observation path itself works.
+        mediaDelegate.onPause(session, mediaSession)
+        shadowOf(Looper.getMainLooper()).idle()
+        val afterPause = invalidations
+        assertTrue(
+            "pause invalidation must reach the listener (positive control)",
+            afterPause > 0
+        )
+
+        mediaDelegate.onDeactivated(session, mediaSession)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // Before the fix, the empty-registry transition was exactly the one
+        // invalidatePlatformState skipped — the ended media stranded on the
+        // launcher.
+        assertTrue(
+            "deactivating the last media must invalidate the platform surface " +
+                "(invalidations=$invalidations afterPause=$afterPause)",
+            invalidations > afterPause
+        )
+    }
+
+    @Test
+    fun `empty registry degrades the platform surface to idle`() {
+        mediaDelegate = delegateWithPlatformBridge()
+        activateAndPlay()
+        val player = mediaDelegate.platformPlayer!!
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(Player.STATE_READY, player.playbackState)
+
+        mediaDelegate.onDeactivated(session, mediaSession)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // The user-facing end of F5: once nothing is activated, the surface
+        // presents nothing — the launcher drops the ended item.
+        assertEquals(Player.STATE_IDLE, player.playbackState)
+    }
+
+    // --- F1 construction invariant: nothing page-published reaches artwork ---
+
+    @Test
+    fun `platform metadata never carries artwork data`() {
+        activateAndPlay()
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        // The pipeline was removed, so this is compile-time enforced — the
+        // positive control is what makes it non-vacuous: text metadata does
+        // flow, proving the projection itself is wired.
+        assertEquals(null, player.playlistMetadata.artworkData)
+        assertEquals(Player.STATE_READY, player.playbackState)
+    }
+}

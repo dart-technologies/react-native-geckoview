@@ -8,8 +8,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.facebook.react.bridge.Arguments
-import com.facebook.react.bridge.UiThreadUtil
-import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.MediaSession
 
@@ -65,17 +63,12 @@ class MediaDelegate(
     internal data class MediaSessionState(
         var features: Long = 0,
         var positionState: MediaSession.PositionState? = null,
-        var artworkAvailable: Boolean = false,
         var fullscreen: Boolean = false,
         var elementMetadata: MediaSession.ElementMetadata? = null,
         var audioSessionType: String? = null,
         var metadataTitle: String? = null,
         var metadataArtist: String? = null,
-        var metadataAlbum: String? = null,
-        // PNG-encoded artwork for the platform session, converted off the UI
-        // thread. Null until conversion completes (or when the page publishes
-        // no artwork) — never blocks state publishing.
-        var artworkData: ByteArray? = null
+        var metadataAlbum: String? = null
     )
 
     // Lives until the media session deactivates or the owning GeckoSession
@@ -137,9 +130,12 @@ class MediaDelegate(
     }
 
     private fun invalidatePlatformState() {
-        if (activatedMediaSessions.isNotEmpty()) {
-            platformPlayer?.onDelegateStateChanged()
-        }
+        // Unconditional: the transition into EMPTY is exactly the update that
+        // clears ended media from the launcher — the player's state already
+        // degrades to IDLE for an empty registry, so skipping this once the
+        // last item deactivates would strand the stale track on the platform
+        // surface until new media or session death (review round 1).
+        platformPlayer?.onDelegateStateChanged()
     }
 
     // Internal so tests can deliver focus changes.
@@ -271,36 +267,21 @@ class MediaDelegate(
         meta: MediaSession.Metadata
     ) {
         GeckoLog.d(TAG, "onMetadata called")
-        // D2: the host is told whether the page published artwork rather than
-        // left to guess from missing fields. The artwork image itself is not
-        // bridged — conversion and transport are the artwork pipeline's job.
+        // Text metadata only. Page-published artwork is deliberately never
+        // decoded: GeckoView's Image.getBitmap fetches the artwork URL with
+        // the system principal — outside the page's network and local-resource
+        // restrictions — so a playing page could use it as a confused deputy
+        // for privileged loads (review round 1, critical). The decode is also
+        // the only inspection the Image API offers, which makes even the
+        // availability signal unimplementable honestly: GeckoView constructs
+        // the artwork wrapper unconditionally, so `artwork != null` cannot
+        // distinguish real artwork from an empty collection. The artwork
+        // story is host-supplied override (trusted input), deferred until
+        // that surface exists.
         stateFor(mediaSession).apply {
-            artworkAvailable = meta.artwork != null
             metadataTitle = meta.title
             metadataArtist = meta.artist
             metadataAlbum = meta.album
-        }
-        // Artwork conversion off the UI thread (A4): GeckoResult composition
-        // never blocks publishing — metadata flows without the image until
-        // conversion lands, then a re-invalidation picks it up.
-        meta.artwork?.let { image ->
-            image.getBitmap(ARTWORK_SIZE_PX).then { bitmap ->
-                if (bitmap != null) {
-                    // PNG encode off the UI thread, matching the snapshot
-                    // pipeline's discipline — a 512px encode is still too
-                    // slow for the thread input and rendering share.
-                    artworkExecutor.execute {
-                        val stream = java.io.ByteArrayOutputStream()
-                        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
-                        val bytes = stream.toByteArray()
-                        UiThreadUtil.runOnUiThread {
-                            stateFor(mediaSession).artworkData = bytes
-                            invalidatePlatformState()
-                        }
-                    }
-                }
-                GeckoResult.fromValue(null)
-            }
         }
         invalidatePlatformState()
         val params = Arguments.createMap().apply {
@@ -308,7 +289,6 @@ class MediaDelegate(
             putString("title", meta.title)
             putString("artist", meta.artist)
             putString("album", meta.album)
-            putBoolean("artworkAvailable", meta.artwork != null)
         }
         module?.sendViewEvent(viewId, "onMediaSessionAction", params)
     }
@@ -422,6 +402,12 @@ class MediaDelegate(
      */
     fun detachFromView() {
         module = null
+        // Interception is view-scoped — gone with the view, as documented at
+        // the field. Leaving it in place after unmount would suppress the
+        // default execution of intercepted keys while the host that was
+        // supposed to handle them no longer exists: the keys would be
+        // swallowed entirely (review round 1).
+        interceptedCommands = emptySet()
     }
 
     /**
@@ -589,7 +575,12 @@ class MediaDelegate(
             TransportCommandKind.SEEK_BACK -> active.seekBackward()
             TransportCommandKind.NEXT_TRACK -> active.nextTrack()
             TransportCommandKind.PREVIOUS_TRACK -> active.previousTrack()
-            TransportCommandKind.SEEK_TO -> active.seekTo((command.positionMs ?: 0L) / 1000.0, true)
+            // Exact, never fast: a one-shot absolute seek is the user naming
+            // a position — pages honoring the fast flag may land at a nearby
+            // keyframe instead of the requested time (review round 1). The
+            // platform's own seek-back/forward increments are the relative
+            // shape; absolute scrubs pay for precision.
+            TransportCommandKind.SEEK_TO -> active.seekTo((command.positionMs ?: 0L) / 1000.0, false)
         }
         return true
     }
@@ -600,7 +591,6 @@ class MediaDelegate(
 
     companion object {
         private const val TAG = "MediaDelegate"
-        private const val ARTWORK_SIZE_PX = 512
 
         // Media3 enforces process-wide unique session IDs: each GeckoSession's
         // surface gets its own, or the second page with media would crash the
@@ -609,12 +599,6 @@ class MediaDelegate(
             androidx.media3.session.MediaSession.Builder(ctx, player)
                 .setId("geckoview-" + java.util.UUID.randomUUID().toString())
                 .build()
-        }
-
-        // Shared low-priority encoder lane: artwork conversion is rare
-        // (track transitions) and must never queue-jump playback work.
-        private val artworkExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-            Thread(r, "gecko-artwork").apply { priority = Thread.MIN_PRIORITY }
         }
 
         /**

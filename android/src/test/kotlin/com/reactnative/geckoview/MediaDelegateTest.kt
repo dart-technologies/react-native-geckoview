@@ -979,7 +979,10 @@ class MediaDelegateTest {
 
         mediaDelegate.dispatchTransportCommand(TransportCommand.seekTo(90_000L))
 
-        verify { mediaSession.seekTo(90.0, true) }
+        // Exact, never approximate: a one-shot absolute seek names a
+        // position — the fast flag would let pages land at a nearby
+        // keyframe instead (review round 1).
+        verify { mediaSession.seekTo(90.0, false) }
     }
 
     @Test
@@ -990,5 +993,52 @@ class MediaDelegateTest {
 
         verify(exactly = 0) { mediaSession.play() }
         verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
+    }
+
+    // --- Host interception lifecycle (review round 1, F4) ---
+
+    @Test
+    fun `intercepted command is emitted but never executed by default`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PAUSE)
+        mediaDelegate.interceptedCommands = setOf("pause")
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.PAUSE)
+
+        // Positive control: the emission half of interception works — the
+        // host hears the key — while the default execution is suppressed.
+        verify {
+            module.sendViewEvent(
+                testViewId,
+                "onMediaSessionAction",
+                match<WritableMap> {
+                    it.getString("action") == "transportcommand" &&
+                        it.getString("command") == "pause"
+                },
+            )
+        }
+        verify(exactly = 0) { mediaSession.pause() }
+    }
+
+    @Test
+    fun `detachFromView clears interception so keys execute by default again`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PAUSE)
+        mediaDelegate.interceptedCommands = setOf("pause")
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.PAUSE)
+        verify(exactly = 0) { mediaSession.pause() }
+
+        mediaDelegate.detachFromView()
+        // Interception is view-scoped: with the view gone there is no host
+        // to handle the key, so suppressing the default would swallow it.
+        assertEquals(emptySet<String>(), mediaDelegate.interceptedCommands)
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.PAUSE)
+        verify { mediaSession.pause() }
     }
 }
