@@ -63,6 +63,9 @@ describe('GeckoView Component', () => {
         ref.current!.reload();
         expect(geckoModule.reload).toHaveBeenCalledWith(fixtures.sessionKeys.default);
 
+        ref.current!.exitFullscreen();
+        expect(geckoModule.exitFullscreen).toHaveBeenCalledWith(fixtures.sessionKeys.default);
+
         ref.current!.resolvePrompt('prompt-id', true, 'text', 'user');
         expect(geckoModule.resolvePrompt).toHaveBeenCalledWith('prompt-id', true, 'text', 'user', undefined);
 

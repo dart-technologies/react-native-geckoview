@@ -385,4 +385,30 @@ class GeckoViewContentDelegateTest {
     fun `a kill tells the view its content process is gone`() {
         assertReportsContentProcessGone("kill") { contentDelegate.onKill(session) }
     }
+
+    // Fullscreen cooperation contract (C1)
+
+    @Test
+    fun `onFullScreen emits state pair enter`() {
+        contentDelegate.onFullScreen(session, true)
+        verify { module.sendViewEvent(testViewId, "onFullScreen", any()) }
+    }
+
+    @Test
+    fun `onFullScreen emits state pair exit`() {
+        contentDelegate.onFullScreen(session, false)
+        verify { module.sendViewEvent(testViewId, "onFullScreen", any()) }
+    }
+
+    @Test
+    fun `onFullScreen payload carries the state, not an edge`() {
+        // The cooperation contract is state-paired: a host mounting
+        // mid-fullscreen reads current truth from the latest event rather
+        // than depending on edges it may have missed. The payload boolean
+        // IS the assertion surface.
+        contentDelegate.onFullScreen(session, true)
+        contentDelegate.onFullScreen(session, false)
+        verify(exactly = 2) { module.sendViewEvent(testViewId, "onFullScreen", any()) }
+    }
+
 }

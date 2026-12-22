@@ -45,6 +45,7 @@ class GeckoViewManagerNewArchTest {
         "topContextMenu" to "onContextMenu",
         "topFocusExit" to "onFocusExit",
         "topContentProcessGone" to "onContentProcessGone",
+        "topFullScreen" to "onFullScreen",
     )
 
     @Test
@@ -53,9 +54,9 @@ class GeckoViewManagerNewArchTest {
     }
 
     @Test
-    fun `exported direct events expose all 20 registrations`() {
+    fun `exported direct events expose all 21 registrations`() {
         val events = GeckoViewManager().getExportedCustomDirectEventTypeConstants()
-        assertEquals("expected exactly 20 direct events", 20, events.size)
+        assertEquals("expected exactly 21 direct events", 21, events.size)
         assertEquals(expectedEvents.keys, events.keys)
     }
 
