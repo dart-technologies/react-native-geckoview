@@ -372,6 +372,11 @@ function BrowserApp(): React.JSX.Element {
     // the e2e suite exercises interception; the toggle exists so the same
     // suite can verify keys pass through when the feature is disabled.
     const [dpadTransport, setDpadTransport] = useState<boolean>(true);
+    // B3 reference wiring: platform-command interception. Default OFF — the
+    // feature is opt-in host behavior (the transport meaning belongs to the
+    // host, not the page); the toggle lets e2e enable it and verify
+    // emit-suppress-resume through real keyevents.
+    const [interceptMedia, setInterceptMedia] = useState<boolean>(false);
     // Eight toolbar buttons at 40dp plus gaps and padding exceed a narrow
     // phone's width before the address field gets any — on screens under
     // 500dp the action buttons move to a second row so the field stays
@@ -926,6 +931,15 @@ function BrowserApp(): React.JSX.Element {
                 active={dpadTransport}
             />
 
+            {/* Command Interception Toggle (B3) */}
+            <IconButton
+                testID="intercept-media-button"
+                icon="\u{1F6C2}"
+                onPress={() => setInterceptMedia(v => !v)}
+                theme={theme}
+                active={interceptMedia}
+            />
+
             {/* Dev Tools Toggle */}
             <IconButton
                 testID="devtools-button"
@@ -1069,6 +1083,16 @@ function BrowserApp(): React.JSX.Element {
                               navigatePrevious: 'seekBack',
                           }
                         : undefined
+                }
+                interceptedMediaCommands={
+                    // The reference interception: track commands are the
+                    // natural host-ownership case (a host playlist deciding
+                    // what "next" means). Intercepted commands emit
+                    // transportcommand and never execute — the example logs
+                    // them and deliberately composes nothing, so the e2e can
+                    // read suppression directly; production hosts compose
+                    // their own behavior in the event handler instead.
+                    interceptMedia ? ['nexttrack', 'previoustrack'] : undefined
                 }
             />
 
