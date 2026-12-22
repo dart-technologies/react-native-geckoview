@@ -368,6 +368,10 @@ function BrowserApp(): React.JSX.Element {
     // The event log is the e2e assertion surface — every native event the
     // library emits lands here as a line the tests can read.
     const [devtoolsVisible, setDevtoolsVisible] = useState<boolean>(false);
+    // B1 reference wiring: focus-independent D-pad transport. Default ON so
+    // the e2e suite exercises interception; the toggle exists so the same
+    // suite can verify keys pass through when the feature is disabled.
+    const [dpadTransport, setDpadTransport] = useState<boolean>(true);
     // Eight toolbar buttons at 40dp plus gaps and padding exceed a narrow
     // phone's width before the address field gets any — on screens under
     // 500dp the action buttons move to a second row so the field stays
@@ -913,6 +917,15 @@ function BrowserApp(): React.JSX.Element {
                 theme={theme}
             />
 
+            {/* D-pad Transport Toggle (B1) */}
+            <IconButton
+                testID="dpad-transport-button"
+                icon="\u{1F3AE}"
+                onPress={() => setDpadTransport(v => !v)}
+                theme={theme}
+                active={dpadTransport}
+            />
+
             {/* Dev Tools Toggle */}
             <IconButton
                 testID="devtools-button"
@@ -1041,6 +1054,16 @@ function BrowserApp(): React.JSX.Element {
                 onContextMenu={handleContextMenu}
                 onPermissionRequest={handlePermissionRequest}
                 onWebExtensionMessage={handleWebExtensionMessage}
+                transportKeyMap={
+                    dpadTransport
+                        ? {
+                              dpadCenter: 'togglePlayPause',
+                              enter: 'togglePlayPause',
+                              dpadLeft: 'seekBack',
+                              dpadRight: 'seekForward',
+                          }
+                        : undefined
+                }
             />
 
             {/* Dev Tools Panel — the e2e assertion surface */}

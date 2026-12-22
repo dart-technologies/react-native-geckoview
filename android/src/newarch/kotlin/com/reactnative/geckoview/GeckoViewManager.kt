@@ -55,6 +55,10 @@ class GeckoViewManager :
     override fun setInterceptedMediaCommands(view: GeckoView, commands: com.facebook.react.bridge.ReadableArray?) =
         impl.setInterceptedMediaCommands(view, commands)
 
+    @ReactProp(name = "transportKeyMap")
+    override fun setTransportKeyMap(view: GeckoView, map: ReadableMap?) =
+        impl.setTransportKeyMap(view, map)
+
     @ReactProp(name = "contentBlockingEnabled")
     override fun setContentBlockingEnabled(view: GeckoView, value: Boolean) =
         impl.setContentBlockingEnabled(view, value)

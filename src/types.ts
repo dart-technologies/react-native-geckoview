@@ -139,6 +139,35 @@ export interface GeckoViewProps extends ViewProps {
      * media keys, launcher widgets, and voice transport.
      */
     interceptedMediaCommands?: string[];
+    /**
+     * Focus-independent D-pad/rotary media transport (B1). Maps semantic key
+     * names to transport verbs; mapped keys are consumed before page dispatch,
+     * but only while media is active in the bound session — otherwise keys
+     * pass through to the page untouched. Empty or omitted disables
+     * interception entirely.
+     *
+     * Verbs: 'togglePlayPause' (resolves against playback state), 'play',
+     * 'pause', 'stop', 'seekForward', 'seekBack', 'nextTrack', 'previousTrack'.
+     *
+     * Composition note: hosts running spatial navigation typically map
+     * `dpadCenter` only and leave the direction keys to focus movement —
+     * the conflict is a product decision, not a library one. See
+     * docs/DESIGN-dpad-transport.md.
+     */
+    transportKeyMap?: {
+        dpadCenter?: string;
+        dpadUp?: string;
+        dpadDown?: string;
+        dpadLeft?: string;
+        dpadRight?: string;
+        enter?: string;
+        navigateNext?: string;
+        navigatePrevious?: string;
+        nudgeUp?: string;
+        nudgeDown?: string;
+        nudgeLeft?: string;
+        nudgeRight?: string;
+    };
     /** Enables Gecko's built-in content blocking (tracking protection). */
     contentBlockingEnabled?: boolean;
     /**

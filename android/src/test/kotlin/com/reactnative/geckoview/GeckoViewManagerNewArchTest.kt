@@ -98,6 +98,7 @@ class GeckoViewManagerNewArchTest {
         "cookieBannerMode" to "String",
         "desktopMode" to "boolean",
         "interceptedMediaCommands" to "Array",
+        "transportKeyMap" to "Map",
     )
 
     /** Exports only the props every SimpleViewManager does. */
