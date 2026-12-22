@@ -7,14 +7,110 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import org.json.JSONTokener
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.WebExtension
 import java.util.Collections
 import java.util.UUID
+
+/**
+ * Host payload validation for the object-only port transport, exact about
+ * what `GeckoBundle.fromJSONObject` can carry without corruption (verified
+ * against the geckoview sources):
+ *
+ * - The payload must be a single JSON object with nothing trailing —
+ *   `JSONObject(String)` alone stops after the first object and would
+ *   silently deliver a truncated payload.
+ * - Arrays must not contain null: the converter *skips* null entries, and
+ *   a skipped slot in a primitive array keeps its zero default — a host's
+ *   `[1, null]` would arrive as `[1, 0]`. Silent corruption is the one
+ *   failure shape a library transport must never produce.
+ * - Arrays must be homogeneous in element kind (numeric / boolean /
+ *   string / object) and non-nested: the converter allocates the Java
+ *   array from the first element's type and `Array.set` throws on
+ *   anything it cannot widen into it.
+ * - Numeric arrays must be uniformly int-kind (org.json `Integer`) or
+ *   uniformly double-kind (every other numeric type — `Long` converts to
+ *   double inside gecko, so it is double-kind regardless of the host's
+ *   intent). Mixed kinds are refused even in the orderings the transport
+ *   could widen — the host-facing contract is uniformity, not a
+ *   first-element type lottery the host cannot even control (org.json
+ *   lexes integral numbers as Integer or Long purely by magnitude).
+ */
+internal object WebExtensionPayloadValidator {
+    internal sealed class PayloadParse {
+        class Valid(val obj: JSONObject) : PayloadParse()
+        class Invalid(val reason: String) : PayloadParse()
+    }
+
+    internal fun parseMessagePayload(message: String): PayloadParse {
+        val tokener = JSONTokener(message)
+        val obj = try {
+            JSONObject(tokener)
+        } catch (e: JSONException) {
+            return PayloadParse.Invalid("not a JSON object: ${e.message}")
+        }
+        // End-of-input is checked by manual consumption rather than
+        // nextClean()/more() whitespace semantics, which differ across
+        // org.json versions: more() is only relied on as position<length
+        // and next() as consume-one — the stable core of every tokener.
+        while (tokener.more()) {
+            val c = tokener.next()
+            if (!c.isWhitespace()) {
+                return PayloadParse.Invalid("trailing content after the closing brace")
+            }
+        }
+        arraySafetyViolation(obj)?.let { return PayloadParse.Invalid(it) }
+        return PayloadParse.Valid(obj)
+    }
+
+    private fun arraySafetyViolation(value: Any?): String? {
+        when (value) {
+            is JSONObject -> {
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    arraySafetyViolation(value.opt(keys.next()))?.let { return it }
+                }
+            }
+            is JSONArray -> {
+                var kind: String? = null
+                var numericKind: String? = null
+                for (i in 0 until value.length()) {
+                    val element = value.opt(i)
+                    if (element == null || element == JSONObject.NULL) {
+                        return "array element $i is null — the transport drops nulls and corrupts primitive arrays"
+                    }
+                    val elementKind = when (element) {
+                        is JSONArray -> return "nested arrays cannot cross the transport"
+                        is JSONObject -> "object"
+                        is Boolean -> "boolean"
+                        is String -> "string"
+                        is Number -> "numeric"
+                        else -> return "array element $i has an untransportable type"
+                    }
+                    if (kind == null) kind = elementKind
+                    if (kind != elementKind) {
+                        return "array mixes $kind and $elementKind elements — the transport cannot widen mixed kinds"
+                    }
+                    if (elementKind == "numeric") {
+                        val elementNumericKind = if (element is Int) "int" else "double"
+                        if (numericKind == null) numericKind = elementNumericKind
+                        if (numericKind != elementNumericKind) {
+                            return "numeric array mixes int-kind and double-kind elements — the transport allocates by first element"
+                        }
+                    }
+                    arraySafetyViolation(element)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+}
 
 class WebExtensionController(private val runtime: GeckoRuntime) {
     private var internalBridge: WebExtension? = null
@@ -152,14 +248,15 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
         // The port transports JSON objects — nothing else. The host's payload
         // is posted as the object itself, exactly as the documented contract
         // (`port.onMessage` in the extension observes what the host sent).
-        // Payloads that are not JSON objects cannot cross the transport at
-        // all, so they are refused here rather than silently mangled into an
-        // envelope no extension is documented to unwrap.
-        val payload = try {
-            JSONObject(message)
-        } catch (e: JSONException) {
-            GeckoLog.w(TAG, "Refusing non-object WebExtension message payload")
-            return false
+        // Payloads that cannot cross the transport losslessly are refused
+        // here rather than silently mangled — see parseMessagePayload for the
+        // exact contract.
+        val payload = when (val parsed = WebExtensionPayloadValidator.parseMessagePayload(message)) {
+            is WebExtensionPayloadValidator.PayloadParse.Valid -> parsed.obj
+            is WebExtensionPayloadValidator.PayloadParse.Invalid -> {
+                GeckoLog.w(TAG, "Refusing WebExtension message payload: ${parsed.reason}")
+                return false
+            }
         }
         return try {
             port.postMessage(payload)
@@ -169,6 +266,7 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
             false
         }
     }
+
 
     fun evaluateJavaScript(sessionKey: String, code: String, promise: Promise): Boolean {
         // Eval targets one specific document, so unlike sendMessage the
@@ -573,6 +671,7 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
     }
 
     companion object {
+
         private const val TAG = "WebExtensionController"
         internal const val NATIVE_APP_ID = "react_native_geckoview"
 

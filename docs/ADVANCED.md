@@ -88,6 +88,25 @@ await geckoRef.current?.sendWebExtensionMessage(
 );
 ```
 
+**Payload contract.** The message must serialize to a single JSON object —
+the extension's `port.onMessage` observes exactly that object. Payloads are
+validated before sending and invalid shapes reject with
+`INVALID_WEB_EXTENSION_MESSAGE`; the constraint exists because GeckoView's
+transport conversion is lossy for exactly these shapes, and the library
+refuses them rather than deliver corrupted data:
+
+- no trailing content after the closing brace (trailing whitespace is fine)
+- arrays must be null-free — the transport *skips* null elements and
+  primitive-array slots keep their zero default (`[1, null]` would arrive
+  as `[1, 0]`: silent corruption)
+- arrays must be homogeneous in element kind (all-numeric, all-boolean,
+  all-string, or all-object) and non-nested
+- numeric arrays must be uniformly integral or uniformly fractional —
+  mixed precision is refused even where the transport could widen it,
+  because which Java type a JSON number lexes to is a magnitude lottery
+  the host cannot control; if you need mixed-precision numeric arrays,
+  send strings and parse in the extension
+
 ### D-pad Media Transport (Android TV / AAOS remote control)
 
 `transportKeyMap` makes remote-control transport keys work regardless of
