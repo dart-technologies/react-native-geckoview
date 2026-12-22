@@ -208,7 +208,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     fun mediaSeekBy(sessionKey: String, deltaMs: Double, promise: Promise) =
         mediaTransport(
             sessionKey,
-            if (deltaMs >= 0) TransportCommand.SEEK_FORWARD else TransportCommand.SEEK_BACK,
+            TransportCommand.seekBy(deltaMs.toLong()),
             promise
         )
 

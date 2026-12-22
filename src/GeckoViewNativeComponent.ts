@@ -18,6 +18,26 @@ interface NativeProps extends ViewProps {
     // (action 'transportcommand') but never executed by default — the host
     // drives the imperative media API, which rides the identical control path.
     interceptedMediaCommands?: ReadonlyArray<string>;
+    // Focus-independent D-pad/rotary transport (B1): semantic key name →
+    // transport verb ('togglePlayPause', 'play', 'pause', 'stop',
+    // 'seekForward', 'seekBack', 'nextTrack', 'previousTrack'). Mapped keys
+    // are consumed before page dispatch — but only while media is active in
+    // the bound session; otherwise keys pass through untouched. Empty/absent
+    // disables interception. See docs/DESIGN-dpad-transport.md.
+    transportKeyMap?: Readonly<{
+        dpadCenter?: string;
+        dpadUp?: string;
+        dpadDown?: string;
+        dpadLeft?: string;
+        dpadRight?: string;
+        enter?: string;
+        navigateNext?: string;
+        navigatePrevious?: string;
+        nudgeUp?: string;
+        nudgeDown?: string;
+        nudgeLeft?: string;
+        nudgeRight?: string;
+    }>;
 
     // Event handlers matching types.ts
     onGeckoPageStart?: CodegenTypes.DirectEventHandler<{

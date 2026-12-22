@@ -24,7 +24,7 @@ class GeckoViewManagerImpl {
 
     fun createViewInstance(context: ThemedReactContext): GeckoView {
         GeckoSessionManager.init(context.applicationContext)
-        return GeckoView(context).apply {
+        return GeckoTransportView(context).apply {
             isFocusable = true
             isFocusableInTouchMode = true
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
@@ -126,6 +126,50 @@ class GeckoViewManagerImpl {
             }
         }
         interceptedCommandsMap[view] = wireNames
+    }
+
+    /**
+     * Apply the `transportKeyMap` prop (B1): semantic key name → transport
+     * verb. Unknown names and verbs are dropped with a warning rather than
+     * failing — a typo'd host config degrades to fewer intercepted keys,
+     * never to a crash or a silent total failure of the feature.
+     */
+    fun setTransportKeyMap(view: GeckoView, map: ReadableMap?) {
+        val transportView = view as? GeckoTransportView ?: return
+        if (map == null) {
+            transportView.transportKeyCodes = null
+            return
+        }
+        val resolved = mutableMapOf<Int, String>()
+        try {
+            val iter = map.keySetIterator()
+            while (iter.hasNextKey()) {
+                val semanticKey = iter.nextKey()
+                val keyCode = GeckoTransportView.SEMANTIC_KEYCODES[semanticKey]
+                if (keyCode == null) {
+                    GeckoLog.w(TAG, "transportKeyMap: unknown semantic key '$semanticKey' — dropped")
+                    continue
+                }
+                // ReadableMap.getString throws on type mismatch — a malformed
+                // host config must degrade to fewer keys, never crash prop
+                // application.
+                val verb = try {
+                    map.getString(semanticKey)
+                } catch (e: Exception) {
+                    null
+                }
+                if (verb == null || verb !in GeckoTransportView.VALID_VERBS) {
+                    GeckoLog.w(TAG, "transportKeyMap: unknown verb '$verb' for '$semanticKey' — dropped")
+                    continue
+                }
+                resolved[keyCode] = verb
+            }
+        } catch (e: Exception) {
+            GeckoLog.w(TAG, "transportKeyMap: malformed prop — no keys intercepted", e)
+            transportView.transportKeyCodes = emptyMap()
+            return
+        }
+        transportView.transportKeyCodes = resolved
     }
 
     /**

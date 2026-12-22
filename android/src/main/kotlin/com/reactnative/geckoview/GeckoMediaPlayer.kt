@@ -266,7 +266,11 @@ enum class TransportCommandKind {
     PLAY, PAUSE, STOP, SEEK_FORWARD, SEEK_BACK, NEXT_TRACK, PREVIOUS_TRACK, SEEK_TO
 }
 
-class TransportCommand private constructor(val kind: TransportCommandKind, val positionMs: Long? = null) {
+class TransportCommand private constructor(
+    val kind: TransportCommandKind,
+    val positionMs: Long? = null,
+    val deltaMs: Long? = null
+) {
     val wireName: String
         get() = when (kind) {
             TransportCommandKind.PLAY -> "play"
@@ -288,5 +292,18 @@ class TransportCommand private constructor(val kind: TransportCommandKind, val p
         val NEXT_TRACK = TransportCommand(TransportCommandKind.NEXT_TRACK)
         val PREVIOUS_TRACK = TransportCommand(TransportCommandKind.PREVIOUS_TRACK)
         fun seekTo(positionMs: Long) = TransportCommand(TransportCommandKind.SEEK_TO, positionMs)
+
+        /**
+         * A relative seek carrying its magnitude: the imperative mediaSeekBy
+         * contract passes the caller's delta through — direction alone would
+         * silently re-expand every request to the default increment (scan
+         * round 1). Key-driven seeks keep using the parameterless constants,
+         * which resolve to the default at execution.
+         */
+        fun seekBy(deltaMs: Long) = TransportCommand(
+            if (deltaMs >= 0) TransportCommandKind.SEEK_FORWARD else TransportCommandKind.SEEK_BACK,
+            null,
+            deltaMs
+        )
     }
 }
