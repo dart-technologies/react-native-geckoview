@@ -2166,6 +2166,61 @@ class GeckoViewModuleTest {
         dir.deleteRecursively()
     }
 
+    // ========== media transport restriction gate — execution-time check ==========
+
+    private fun stubTransportSession(): MediaDelegate {
+        val delegate: MediaDelegate = mockk(relaxed = true)
+        every { delegate.activeMediaSession() } returns mockk(relaxed = true)
+        every { delegate.executeTransportControl(any()) } returns true
+        val session: GeckoSession = mockk(relaxed = true)
+        every { session.mediaSessionDelegate } returns delegate
+        every { GeckoSessionManager.getOpenSession("session-a") } returns session
+        return delegate
+    }
+
+    @Test
+    fun `transport received while allowed is rejected when driving starts before execution`() {
+        // Review-round-1 race regression: the gate must be checked at execution
+        // time on the UI thread, not at receipt — a receipt-time check lets the
+        // command execute unrestricted when driving starts in between, and the
+        // host is told it succeeded.
+        mockkObject(GeckoSessionManager)
+        var gateOpen = true
+        every { GeckoSessionManager.isPlaybackAllowed() } answers { gateOpen }
+        val delegate = stubTransportSession()
+
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+        module.mediaPlay("session-a", promise)
+        // Driving starts while the command is in flight to the UI thread.
+        gateOpen = false
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify(exactly = 1) {
+            promise.reject(eq(GeckoSessionManager.PLAYBACK_RESTRICTED), any<String>())
+        }
+        verify(exactly = 0) { delegate.executeTransportControl(any()) }
+    }
+
+    @Test
+    fun `transport received while allowed executes when the gate stays open`() {
+        // Positive control for the race regression: an unrestricted command
+        // must still execute and resolve — the execution-time check can't
+        // reject everything.
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.isPlaybackAllowed() } returns true
+        val delegate = stubTransportSession()
+
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+        module.mediaPlay("session-a", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify(exactly = 1) { delegate.executeTransportControl(any()) }
+        verify(exactly = 1) { promise.resolve(any()) }
+        verify(exactly = 0) { promise.reject(eq(GeckoSessionManager.PLAYBACK_RESTRICTED), any<String>()) }
+    }
+
     // ========== sendEvent / sendViewEvent ==========
 
     @Test

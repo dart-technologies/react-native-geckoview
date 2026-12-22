@@ -110,9 +110,25 @@ The ratified semantics replace destructive close entirely:
 `org.mozilla.geckoview.MediaSession` exposes `pause()`/`play()`/`stop()` —
 direct playback control of the underlying media element, no injection, no
 eval. Gecko surfaces a MediaSession for playing HTMLMediaElements, so
-enforcement covers arbitrary page video, not just media-session-integrated
-content. Honest limitation: WebAudio (`AudioContext`) has no MediaSession
-representation and is outside enforcement reach — documented.
+enforcement covers arbitrary audible page media, not just
+media-session-integrated content.
+
+**Enforcement scope — honest boundaries** (review round 1 sharpened this):
+the primitive reaches exactly what Gecko represents as a media session.
+- **Muted inline video escapes**: Gecko does not register inline video
+  that started muted and stayed muted for media controls outside
+  fullscreen or picture-in-picture — the autoplay-muted pattern every
+  video-heavy page uses. No MediaSession exists, so there is nothing to
+  pause. The only lever would be page-script injection, which the no-eval
+  posture forbids. This is a hard boundary of the contract, not a bug:
+  the enforceable domain is media-session-governed playback. Visual
+  distraction from muted moving content is the host's
+  distraction-optimization certification domain (app design) and the
+  platform's domain for non-DO apps (activity obscuring), not the
+  library's. Muted video that later unmutes crosses into coverage the
+  moment it becomes audible.
+- **WebAudio** (`AudioContext`) has no MediaSession representation and is
+  outside enforcement reach for the same structural reason.
 
 **Restriction activation**:
 1. Every active/playing MediaSession across every pooled GeckoSession is

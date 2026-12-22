@@ -146,11 +146,20 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     // hosts observe no behavioral split.
 
     private fun mediaTransport(sessionKey: String, command: TransportCommand, promise: Promise) {
-        if (!GeckoSessionManager.isPlaybackAllowed()) {
-            promise.reject(GeckoSessionManager.PLAYBACK_RESTRICTED, GeckoSessionManager.PLAYBACK_RESTRICTED_MESSAGE)
-            return
-        }
         UiThreadUtil.runOnUiThread {
+            // The gate is checked on the UI thread, at execution time — not
+            // at receipt. A receipt-time check races restriction activation:
+            // driving can start while the command is in flight between the
+            // check and this block, and the command would execute unrestricted
+            // (review round 1, "queued seeks ignore driving restrictions").
+            // Check and act are both serialized here, and enforcement pausing
+            // is too, so either ordering of the two is consistent: transport
+            // first means the pause catches whatever started; pause first
+            // means this check rejects.
+            if (!GeckoSessionManager.isPlaybackAllowed()) {
+                promise.reject(GeckoSessionManager.PLAYBACK_RESTRICTED, GeckoSessionManager.PLAYBACK_RESTRICTED_MESSAGE)
+                return@runOnUiThread
+            }
             val session = GeckoSessionManager.getOpenSession(sessionKey)
             if (session == null) {
                 promise.reject("SESSION_NOT_FOUND", "No open session for key: $sessionKey")

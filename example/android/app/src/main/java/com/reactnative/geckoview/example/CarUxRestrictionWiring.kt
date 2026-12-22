@@ -5,6 +5,8 @@ import android.car.drivingstate.CarUxRestrictions
 import android.car.drivingstate.CarUxRestrictionsManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.reactnative.geckoview.GeckoSessionManager
 
@@ -67,13 +69,24 @@ object CarUxRestrictionWiring {
                 Log.w(TAG, "UX restriction service unavailable on this device")
                 return
             }
+            // Listener events and the initial snapshot are funneled onto the
+            // main thread so a snapshot apply can never interleave with a
+            // listener apply: driving can start while wiring is in flight,
+            // and an unserialized snapshot read-then-apply can overwrite the
+            // listener's restricted write with a pre-change parked read —
+            // the gate then stays open until the car reports another change
+            // (review round 1, "stale parked state reopens playback").
+            // Serialized, whichever observation is newer wins; anything the
+            // snapshot misses because its dispatch is still in flight arrives
+            // through the listener moments later.
+            val mainHandler = Handler(Looper.getMainLooper())
             manager.registerListener { restrictions ->
-                applyRestrictions(restrictions)
+                mainHandler.post { applyRestrictions(restrictions) }
             }
             // Registration may not echo the current state on every platform
             // version — apply the snapshot explicitly so the gate is right
             // even if nothing ever changes.
-            applyRestrictions(manager.currentCarUxRestrictions)
+            mainHandler.post { applyRestrictions(manager.currentCarUxRestrictions) }
             Log.i(TAG, "Car UX-restriction listener registered")
         } catch (e: Throwable) {
             Log.w(TAG, "Failed to wire UX restriction listener", e)
