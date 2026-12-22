@@ -147,7 +147,8 @@ class MediaDelegate(
         val session: MediaSession,
         val title: String?,
         val artist: String?,
-        val album: String?
+        val album: String?,
+        val boundaryGeneration: Long
     )
 
     /** The current binding context, or null when nothing is active. */
@@ -158,9 +159,21 @@ class MediaDelegate(
             active,
             state?.metadataTitle,
             state?.metadataArtist,
-            state?.metadataAlbum
+            state?.metadataAlbum,
+            artworkBoundaryGeneration
         )
     }
+
+    // Invariant-A boundary counter. The metadata triple alone cannot
+    // identity a track context: a track change — or a duplicate metadata
+    // event, which invariant A treats as a boundary equally — can carry
+    // metadata identical to what preceded it, and a coincidence-blind
+    // binding would let a late load install artwork the boundary already
+    // invalidated (scan round 2). The counter makes every boundary
+    // visible to the equality regardless of what the publisher strings
+    // happen to be. Guarded supplies never consult it — the guard is
+    // their binding, correct across arbitrary boundaries by design.
+    private var artworkBoundaryGeneration: Long = 0
 
     /** True while the captured binding still describes the live context.
      * Checked on the completion hop immediately before application — both
@@ -214,6 +227,7 @@ class MediaDelegate(
         eventAlbum: String? = null,
         metadataEvent: Boolean = false
     ) {
+        artworkBoundaryGeneration++
         val supply = artworkSupply ?: return
         if (artworkApplied) {
             artworkSupply = null

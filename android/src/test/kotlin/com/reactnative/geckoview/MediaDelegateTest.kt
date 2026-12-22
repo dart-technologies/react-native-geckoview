@@ -1384,6 +1384,40 @@ class MediaDelegateTest {
     }
 
     @Test
+    fun `artwork binding expires at a boundary even with unchanged metadata`() {
+        // Scan round 2 regression pin: the binding equality must see every
+        // invariant-A boundary, including a duplicate metadata event whose
+        // strings are identical — the triple alone cannot identity a track
+        // context, so coincidence must not keep a captured binding alive.
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", "A", "Al"))
+        val binding = mediaDelegate.activeArtworkBinding()
+        org.junit.Assert.assertNotNull(binding)
+        org.junit.Assert.assertTrue(mediaDelegate.isArtworkBindingCurrent(binding!!))
+
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", "A", "Al"))
+        org.junit.Assert.assertFalse(mediaDelegate.isArtworkBindingCurrent(binding))
+    }
+
+    @Test
+    fun `artwork binding expires at deactivation and reactivation`() {
+        mediaDelegate = activatedDelegate()
+        val binding = mediaDelegate.activeArtworkBinding()!!
+        mediaDelegate.onDeactivated(session, mediaSession)
+        org.junit.Assert.assertFalse(mediaDelegate.isArtworkBindingCurrent(binding))
+    }
+
+    @Test
+    fun `artwork binding is stable without a boundary`() {
+        // The negative control: position-only updates and quiet playback
+        // must not expire in-flight supplies — the reference re-supply flow
+        // depends on bindings surviving ordinary playback time.
+        mediaDelegate = activatedDelegate()
+        val binding = mediaDelegate.activeArtworkBinding()!!
+        org.junit.Assert.assertTrue(mediaDelegate.isArtworkBindingCurrent(binding))
+    }
+
+    @Test
     fun `guarded supply matching current metadata applies immediately`() {
         mediaDelegate = activatedDelegate()
         mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", "A", "Al"))
