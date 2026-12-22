@@ -42,6 +42,7 @@ class MediaDelegateTest {
 
     @Before
     fun setUp() {
+        GeckoSessionManager.setPlaybackAllowed(true)
         TestHelpers.mockArguments()
         context = mockk(relaxed = true)
         every { context.getSystemService(Context.AUDIO_SERVICE) } returns audioManager
@@ -53,6 +54,7 @@ class MediaDelegateTest {
 
     @After
     fun tearDown() {
+        GeckoSessionManager.setPlaybackAllowed(true)
         TestHelpers.unmockArguments()
     }
 
@@ -1040,5 +1042,93 @@ class MediaDelegateTest {
 
         mediaDelegate.dispatchTransportCommand(TransportCommand.PAUSE)
         verify { mediaSession.pause() }
+    }
+
+    // --- Vehicle UX restriction enforcement (v0.4 pause-preserve) ---
+
+    @Test
+    fun `play while restricted is paused back and never enters playing bookkeeping`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        GeckoSessionManager.setPlaybackAllowed(false)
+
+        mediaDelegate.onPlay(session, mediaSession)
+
+        // Paused straight back through the MediaSession control primitive.
+        verify { mediaSession.pause() }
+        // No focus taken for a play that never stood — it would never be
+        // returned, since no pause event follows the suppression.
+        verify(exactly = 0) { audioManager.requestAudioFocus(any<AudioFocusRequest>()) }
+        // The host never sees the phantom play.
+        verify(exactly = 0) { module.sendViewEvent(testViewId, "onMediaSessionAction", any()) }
+    }
+
+    @Test
+    fun `activation while restricted enforces pause but keeps activation bookkeeping`() {
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
+        GeckoSessionManager.setPlaybackAllowed(false)
+
+        mediaDelegate.onActivated(session, mediaSession)
+
+        // Autoplaying media can activate already playing — enforce without
+        // reasoning about the race.
+        verify { mediaSession.pause() }
+        // Activation itself is playback-neutral: position and metadata may
+        // still publish for a paused-but-active session, so the host is told.
+        verify { module.sendViewEvent(testViewId, "onMediaSessionAction", any()) }
+    }
+
+    @Test
+    fun `platform transport commands are swallowed while restricted`() {
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
+        GeckoSessionManager.setPlaybackAllowed(false)
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.PLAY)
+
+        // Neither executed nor emitted — the command never happened.
+        verify(exactly = 0) { mediaSession.play() }
+        verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
+    }
+
+    @Test
+    fun `pauseActiveMedia pauses playing and activated sessions`() {
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
+        val other: MediaSession = mockk(relaxed = true)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onActivated(session, other)
+
+        mediaDelegate.pauseActiveMedia()
+
+        verify { mediaSession.pause() }
+        verify { other.pause() }
+    }
+
+    @Test
+    fun `lifting restriction re-arms playback — enforcement positive control`() {
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
+        GeckoSessionManager.setPlaybackAllowed(false)
+        mediaDelegate.onPlay(session, mediaSession)
+        verify { mediaSession.pause() }
+        verify(exactly = 0) { module.sendViewEvent(testViewId, "onMediaSessionAction", any()) }
+
+        GeckoSessionManager.setPlaybackAllowed(true)
+        mediaDelegate.onPlay(session, mediaSession)
+
+        // The same event now flows normally — the suppression was the gate,
+        // not some permanent poisoning of the delegate.
+        verify { module.sendViewEvent(testViewId, "onMediaSessionAction", any()) }
+    }
+
+    @Test
+    fun `non-media module surface stays ungated — regression pin for pause-preserve`() {
+        // Documented by absence: this class drives delegate paths with the
+        // gate closed in the tests above, and navigation/eval/snapshot are
+        // pinned ungated in GeckoViewModuleTest/WebExtensionTest. The pin
+        // here: enforcement touches playback state only, never the session.
+        mediaDelegate = MediaDelegate(context, module, false, testViewId, null)
+        GeckoSessionManager.setPlaybackAllowed(false)
+        mediaDelegate.onPlay(session, mediaSession)
+
+        verify(exactly = 0) { session.close() }
     }
 }

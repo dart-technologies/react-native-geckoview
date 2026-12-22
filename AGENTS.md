@@ -5,7 +5,7 @@ React Native library integrating Mozilla's GeckoView (Firefox's rendering engine
 ## Quick Reference
 
 ```bash
-# JavaScript tests (253 tests)
+# JavaScript tests (295 tests)
 cd example && yarn test
 
 # Kotlin tests (debug and release variants)
@@ -68,6 +68,10 @@ await geckoRef.current?.setEnhancedTrackingProtectionLevel(2); // rejects on inv
 - `installWebExtension(path)`, `sendWebExtensionMessage(extensionId, json)`
 - `resolvePrompt(promptId, confirmed, text, auth)`
 - `captureSnapshot(sessionKey)`
+- `setPlaybackAllowed(allowed)`, `isPlaybackAllowed()` — playback-restriction
+  control (pause-preserve: only playback is gated, never navigation or sessions);
+  `onPlaybackRestrictionChanged` global event with `{allowed, source}`. Full
+  contract in `docs/DESIGN-playback-restriction-contract.md`
 - `mediaPlay/mediaPause/mediaStop(sessionKey)`, `mediaSeekTo(sessionKey, positionMs)`,
   `mediaSeekBy(sessionKey, deltaMs)`, `mediaNextTrack/mediaPreviousTrack(sessionKey)` —
   the imperative media API rides the same feature-gated control path as platform
@@ -103,9 +107,9 @@ you override them, preserve the promise-returning contract or
 
 | Platform | Tests | Est. Coverage |
 |----------|-------|---------------|
-| JavaScript | 285 | ~85% |
-| Kotlin | 608 per variant | ~80% |
-| E2E | 33 across 11 suites | Integration |
+| JavaScript | 295 | ~85% |
+| Kotlin | 633 per variant | ~80% |
+| E2E | 33 across 11 suites on phone, +5 AAOS-only | Integration |
 
 Kotlin suite runs under both `testDebugUnitTest` and `testReleaseUnitTest`;
 the release-variant assertion pass is where the runtime-config regression
@@ -122,6 +126,15 @@ the address bar mid-assertion. Emulator lifecycle: software rendering
 (`-gpu swiftshader_indirect`), one at a time; long runs decay the
 emulator's virtual network stack, so a cold boot before a full sweep is
 the reliable procedure.
+
+`uxr-enforcement.test.ts` is AAOS-only by construction: it injects
+driving state via `adb shell cmd car_service emulate-driving-state
+[drive|park]` (a live emulator capability, undocumented in the machine
+docs) and self-skips through `describe.skip` on devices without the
+automotive characteristic. The AAOS lane requires the example's
+`distractionOptimized` manifest declaration — without it the OS suspends
+the activity the moment driving starts and nothing underneath is
+observable.
 
 ## Documentation
 

@@ -35,9 +35,6 @@ class GeckoViewManagerImpl {
     }
 
     fun setSessionKey(view: GeckoView, sessionKey: String?) {
-        // Dropped, not queued, while playback is restricted: lifting the
-        // restriction never reopens a session, so the host remounts the view.
-        if (!GeckoSessionManager.isPlaybackAllowed()) return
         if (sessionKey == null) return
         try {
             val session = GeckoSessionManager.getOrCreateSession(sessionKey)
@@ -394,12 +391,8 @@ class GeckoViewManagerImpl {
     }
 
     private fun loadUriWithRetry(view: GeckoView, uri: String, retryCount: Int = 0) {
-        // Nothing loads while restricted. Unlike setSessionKey — which drops
-        // outright — a URI already queued for a not-yet-ready session survives
-        // the restriction and loads when the remounted view's session binds:
-        // the navigation gate re-validates it at load time, so deferring the
-        // user's intent is safe and dropping it would just lose navigation.
-        if (!GeckoSessionManager.isPlaybackAllowed()) return
+        // Pause-preserve: pages load while restricted — enforcement reaches
+        // playback only, never navigation (design doc D-a).
         val session = view.session
 
         if (session == null) {

@@ -102,6 +102,17 @@ export interface GeckoSecurityOptions {
 }
 
 /** Props accepted by the {@link GeckoView} component. */
+/**
+ * Playback-restriction transition payload (v0.4 pause-preserve contract).
+ * `source` attributes the write: native car wiring is `host-native`, the JS
+ * setter is `host-js`, `system-init` is reserved for initialization-time
+ * state. See docs/DESIGN-playback-restriction-contract.md.
+ */
+export interface PlaybackRestrictionChangedEvent {
+    allowed: boolean;
+    source: 'host-native' | 'host-js' | 'system-init';
+}
+
 export interface GeckoViewProps extends ViewProps {
     /** Initial URL to load. Changes are reloaded via `loadUrl`. */
     source?: { uri: string };
