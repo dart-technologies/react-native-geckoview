@@ -318,7 +318,13 @@ export interface GeckoViewRef {
     shutdown: () => void;
     /** Install a built-in WebExtension by asset path. */
     installWebExtension: (assetPath: string) => Promise<void>;
-    /** Send a string message to a connected WebExtension port in this session. */
+    /**
+     * Send a message to a connected WebExtension port in this session. The
+     * message must serialize to a single JSON object — the extension's
+     * `port.onMessage` observes exactly that object. Transport-unsafe shapes
+     * (null array elements, mixed-kind arrays, trailing content) reject with
+     * `INVALID_WEB_EXTENSION_MESSAGE`; see docs/ADVANCED.md for the contract.
+     */
     sendWebExtensionMessage: (extensionId: string, message: string) => Promise<void>;
     /** Capture a PNG snapshot of the current page; resolves to a file path. */
     captureSnapshot: () => Promise<string>;
