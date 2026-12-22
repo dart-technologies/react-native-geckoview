@@ -401,6 +401,22 @@ class GeckoMediaPlayerTest {
     }
 
     @Test
+    fun `player advertises COMMAND_GET_METADATA so controllers see metadata`() {
+        // Scan round 1 regression pin — the defect this prevents is total:
+        // media3 gates controller-visible metadata behind this command
+        // (PlayerWrapper.getMediaMetadataWithCommandCheck), so without it the
+        // framework bridge stripped everything before looking for artwork —
+        // artworkData decoded inside the player but reached no controller,
+        // and even title/artist stayed invisible. The projection tests above
+        // read the raw State and are blind to the gate; this pin guards the
+        // advertisement itself.
+        activateAndPlay()
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+        assertTrue(player.availableCommands.contains(Player.COMMAND_GET_METADATA))
+    }
+
+    @Test
     fun `platform metadata drops artwork at the track boundary`() {
         // Invariant A visible at the surface the user sees: the metadata
         // event clears the artwork from the very next state build — the

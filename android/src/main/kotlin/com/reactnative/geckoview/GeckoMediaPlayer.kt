@@ -155,6 +155,15 @@ class GeckoMediaPlayer(
         // transport capabilities.
         commands.add(Player.COMMAND_GET_TIMELINE)
         commands.add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+        // Metadata read access is unconditional: without it media3 strips
+        // metadata (PlayerWrapper.getMediaMetadataWithCommandCheck) before
+        // the framework bridge ever looks at artwork — the host-supplied
+        // bytes would decode inside the player but reach no controller,
+        // and even title/artist would stay invisible to platform consumers
+        // (scan round 1 — the "dumpsys blindness" misattributed to media3
+        // sparseness was this gate). Nothing here is sensitive: the values
+        // are what the publisher already rendered into the page itself.
+        commands.add(Player.COMMAND_GET_METADATA)
 
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(state?.metadataTitle)
