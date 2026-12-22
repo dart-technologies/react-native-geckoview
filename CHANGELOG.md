@@ -6,6 +6,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Host-supplied artwork override
+
+- New imperative surface: `setMediaArtwork({ uri, guard? })` /
+  `clearMediaArtwork()` on the ref — artwork for the platform media surface
+  (lock screen, launcher, car media center) as host-controlled trusted
+  input, completing the artwork story: page-published artwork remains
+  never-bridged (system-principal confused deputy), and the host catalog
+  path is now first-class instead of roadmaped.
+- Binding contract (docs/DESIGN-artwork-override.md): artwork drops to none
+  at every track boundary — any metadata event, activation, or
+  deactivation, no latching — and hosts re-supply riding the `metadata`
+  action event. Optional `guard` binds by track identity: exact-match,
+  case-sensitive, fail-to-none always; a non-matching supply pends for
+  exactly one metadata event, enabling zero-flicker pre-supply for catalog
+  hosts. Unguarded supply requires active media.
+- Resolution is bounded (1 MiB cap), validated as a decodable image,
+  scheme-restricted (content/file/http/https), refuses https→http
+  downgrade redirects, and runs off the UI and native-modules threads;
+  every failure degrades to no artwork with a typed rejection. The
+  platform surface receives bytes (`artworkData`), never a uri, so remote
+  surfaces need no grants and no network path back into the host process.
+- **Trust clause**: the uri must be host-controlled — piping page-derived
+  artwork URLs into this surface reconstructs the confused deputy with the
+  host's principal behind the fetch. Documented in ADVANCED.md §4; the
+  library cannot enforce it and does not pretend otherwise.
+- Example app: reference integration — embedded artwork materialized at
+  startup, re-supplied riding each metadata event guarded by the event's
+  own track identity (the zero-flicker catalog-host flow).
+
 ### Vehicle UX restrictions — pause-preserve contract (breaking)
 
 - **BREAKING for automotive integrators**: the playback gate no longer

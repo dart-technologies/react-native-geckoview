@@ -388,7 +388,40 @@ Every media event arrives on the view's `onMediaSessionAction` with an `action` 
 
 State is tracked per media session inside the page, not per view: a page with several media elements reports each element faithfully, and one element pausing can't hide another's state.
 
-**Artwork is not bridged, and no artwork signal exists — deliberately.** GeckoView decodes page-published artwork through `Image.getBitmap`, which fetches the artwork URL with the *system principal* — outside the page's network and local-resource restrictions. Invoking it would let any playing page use the host as a confused deputy for privileged loads, so the library never calls it. That decode is also the *only* inspection the `Image` API offers, and GeckoView constructs the artwork wrapper even for empty collections — which means no honest availability signal is implementable, and none is reported. Hosts that need artwork should source it from their own catalog, keyed by the text metadata — trusted input, no page-controlled fetch. A host-supplied artwork override surface is roadmaped; page-published artwork will only ever be bridged if GeckoView grows a document-principal fetch.
+**Page-published artwork is never bridged, and no artwork signal exists — deliberately.** GeckoView decodes page-published artwork through `Image.getBitmap`, which fetches the artwork URL with the *system principal* — outside the page's network and local-resource restrictions. Invoking it would let any playing page use the host as a confused deputy for privileged loads, so the library never calls it. That decode is also the *only* inspection the `Image` API offers, and GeckoView constructs the artwork wrapper even for empty collections — which means no honest availability signal is implementable, and none is reported. Page-published artwork will only ever be bridged if GeckoView grows a document-principal fetch. What exists instead is the host-supplied override below.
+
+### Host-supplied artwork — `setMediaArtwork` / `clearMediaArtwork`
+
+Artwork for the platform surface (lock screen, launcher, car media center) is **host-supplied trusted input**:
+
+```typescript
+// Unguarded: applies to whatever is active now.
+const { applied } = await geckoRef.current?.setMediaArtwork({
+    uri: 'file:///path/to/catalog/artwork.png',
+});
+
+// Guarded: binds by track identity — the catalog-host flow.
+await geckoRef.current?.setMediaArtwork({
+    uri: 'https://cdn.myapp.com/art/8721.jpg',
+    guard: { title: 'Track Title', artist: 'Artist' },
+});
+
+await geckoRef.current?.clearMediaArtwork();
+```
+
+**THE TRUST CLAUSE — the entire security posture of the feature: the uri must be host-controlled.** Bytes are fetched and decoded with your app's principal. If you pipe page-derived artwork URLs into this surface you have rebuilt the exact confused deputy the page-artwork path was removed for — with your process's permissions behind the fetch. Source artwork from your own catalog, keyed by the text metadata, the same way you key everything else about the track.
+
+The binding contract (full rationale in `docs/DESIGN-artwork-override.md`):
+
+- **Artwork drops to none at every track boundary** — any `metadata` event, activation, or deactivation, no exceptions and no latching. Wrong artwork is worse than no artwork, and publisher-controlled strings cannot be diffed honestly. The intended flow is to re-supply riding the `metadata` action event, exactly what the example app does — the drop and the re-supply land in the same event turn, so the user never sees the gap.
+- **The guard binds by identity.** Every supplied field must exact-match (case-sensitive) the current metadata or the artwork is not applied. Mismatch never means wrong artwork — it means no artwork.
+- **Guards enable pre-supply.** If the guard doesn't match yet, the supply pends for exactly one metadata event: a catalog host advancing its own playlist can supply the next track's artwork before the publisher's metadata lands, and it applies the instant the matching event arrives — zero flicker. A mismatching event drops the pending supply entirely; supplies never wait longer than one event.
+- **Unguarded supply requires active media** — it binds to "whatever is playing now", and with nothing playing there is no now (`MEDIA_INACTIVE`).
+- **Unguarded supply expires with its track.** Resolution is async and the track context can move while bytes load. An unguarded supply whose track context changed before the load finished rejects with `ARTWORK_STALE` — applying it would install the old track's image on the new one, and wrong artwork is always worse than no artwork. Guarded supplies never expire this way: the guard re-evaluates fresh at apply time and is correct at any delay. In practice the reference re-supply flow is immune — the next `metadata` event is also the next re-supply trigger.
+- **A failed supply is a no-op, never a clear.** If resolution or validation fails, previously applied or pending artwork is untouched — the rejection is the whole effect. This is deliberate: in the re-supply flow a transient network failure must not strip working artwork, and flicker-free failure beats fail-empty fidelity. If your product wants nothing rather than the previous artwork after a rejection, call `clearMediaArtwork()` yourself — the library provides the primitive, the host composes the policy.
+- **Operations apply in submission order.** Supplies and clears serialize through one executor, so a clear can never be overtaken by a still-loading earlier supply — the end state is always what the host's last operation intended.
+- Input is `content://`, `file://`, or `http(s)://`, bounded at 1 MiB compressed, dimension-capped at 2048px, and validated as an image whose pixels actually decode — corrupt or truncated bodies are rejected (`ARTWORK_NOT_AN_IMAGE`), not passed downstream as unrenderable successes. Redirects never follow an https→http downgrade. Every failure degrades to no artwork with a typed rejection (`ARTWORK_INVALID_URI` / `ARTWORK_READ_FAILED` / `ARTWORK_FETCH_FAILED` / `ARTWORK_TOO_LARGE` / `ARTWORK_DIMENSION_EXCEEDED` / `ARTWORK_NOT_AN_IMAGE` / `ARTWORK_STALE`). Resolution runs off both the UI and native-modules threads.
+- The platform surface carries the artwork as **bytes** (`artworkData`), never a uri — car media centers and SystemUI run in other processes, where your content-provider grants don't reach and their fetches are outside your control.
 
 ### Imperative control — the ref API
 

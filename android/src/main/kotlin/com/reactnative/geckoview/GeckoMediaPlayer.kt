@@ -155,14 +155,26 @@ class GeckoMediaPlayer(
         // transport capabilities.
         commands.add(Player.COMMAND_GET_TIMELINE)
         commands.add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+        // Metadata read access is unconditional: without it media3 strips
+        // metadata (PlayerWrapper.getMediaMetadataWithCommandCheck) before
+        // the framework bridge ever looks at artwork — the host-supplied
+        // bytes would decode inside the player but reach no controller,
+        // and even title/artist would stay invisible to platform consumers
+        // (scan round 1 — the "dumpsys blindness" misattributed to media3
+        // sparseness was this gate). Nothing here is sensitive: the values
+        // are what the publisher already rendered into the page itself.
+        commands.add(Player.COMMAND_GET_METADATA)
 
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(state?.metadataTitle)
             .setArtist(state?.metadataArtist)
             .setAlbumTitle(state?.metadataAlbum)
-        // No artwork is ever set here: decoding page-published artwork is a
-        // privileged load (see MediaDelegate.onMetadata). Host-supplied
-        // artwork is the trusted path, deferred to the override surface.
+        // Page-published artwork is never decoded (privileged load — see
+        // MediaDelegate.onMetadata). The only artwork the surface carries is
+        // the host's trusted supply, and only while applied: invariant A
+        // drops it at every track-context boundary, so a stale supply can
+        // never display against the wrong track.
+        delegate.currentArtwork()?.let { metadataBuilder.setArtworkData(it) }
         pos?.let {
             if (it.duration > 0) metadataBuilder.setDurationMs((it.duration * 1000).toLong())
         }
