@@ -85,15 +85,35 @@ object CarUxRestrictionWiring {
             }
             // Registration may not echo the current state on every platform
             // version — apply the snapshot explicitly so the gate is right
-            // even if nothing ever changes.
-            mainHandler.post { applyRestrictions(manager.currentCarUxRestrictions) }
+            // even if nothing ever changes. The read happens inside the
+            // posted runnable and nowhere near the wiring try/catch: the
+            // getter is documented-nullable and can throw when the service
+            // has not published a state yet, and an exception escaping onto
+            // the main-thread queue crashes the host at startup (review
+            // round 2, "missing restrictions snapshot crashes startup").
+            mainHandler.post {
+                val snapshot = try {
+                    manager.currentCarUxRestrictions
+                } catch (e: Throwable) {
+                    Log.w(TAG, "UX restriction snapshot read failed; waiting for the listener", e)
+                    null
+                }
+                applyRestrictions(snapshot)
+            }
             Log.i(TAG, "Car UX-restriction listener registered")
         } catch (e: Throwable) {
             Log.w(TAG, "Failed to wire UX restriction listener", e)
         }
     }
 
-    private fun applyRestrictions(restrictions: CarUxRestrictions) {
+    private fun applyRestrictions(restrictions: CarUxRestrictions?) {
+        if (restrictions == null) {
+            // Null means the car has not published a state — no information,
+            // not permission. The automotive gate starts closed and stays
+            // closed until the listener delivers a real state.
+            Log.i(TAG, "No UX restriction state published yet; gate unchanged")
+            return
+        }
         val allowed = !restrictions.isRequiresDistractionOptimization
         Log.i(
             TAG,
