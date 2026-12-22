@@ -29,13 +29,14 @@ const NativeGeckoView: HostComponent<NativeGeckoViewProps> = (() => {
     }
 })();
 import type {
-    CookieBannerMode,
-    EnhancedTrackingProtectionLevel,
-    EvaluateJavaScriptResult,
-    GeckoViewProps,
-    GeckoViewRef,
-    GeckoSecurityOptions,
-    PlaybackRestrictionChangedEvent,
+  CookieBannerMode,
+  EnhancedTrackingProtectionLevel,
+  EvaluateJavaScriptResult,
+  GeckoViewProps,
+  GeckoViewRef,
+  GeckoSecurityOptions,
+  PlaybackRestrictionChangedEvent,
+  MediaArtworkSource,
 } from './src/types';
 import { hasFabricRuntime } from './src/fabricDetection';
 
@@ -74,6 +75,8 @@ interface NativeGeckoViewModule {
     mediaSeekBy(sessionKey: string, deltaMs: number): Promise<void>;
     mediaNextTrack(sessionKey: string): Promise<void>;
     mediaPreviousTrack(sessionKey: string): Promise<void>;
+    setMediaArtwork(sessionKey: string, source: MediaArtworkSource): Promise<{ applied: boolean }>;
+    clearMediaArtwork(sessionKey: string): Promise<void>;
     setPlaybackAllowed(allowed: boolean): void;
     isPlaybackAllowed(): Promise<boolean>;
 }
@@ -291,6 +294,12 @@ const GeckoView = forwardRef<GeckoViewRef, GeckoViewProps>((props, ref) => {
             mediaSeekBy: (deltaMs) => GeckoViewModule.mediaSeekBy(sessionKey, deltaMs),
             mediaNextTrack: () => GeckoViewModule.mediaNextTrack(sessionKey),
             mediaPreviousTrack: () => GeckoViewModule.mediaPreviousTrack(sessionKey),
+            // Artwork is per-track imperative state, not a prop: there is no
+            // meaningful diffing semantics for input that invalidates at every
+            // track boundary. The contract — including the trusted-input clause
+            // — is documented on the type in src/types.ts.
+            setMediaArtwork: (source) => GeckoViewModule.setMediaArtwork(sessionKey, source),
+            clearMediaArtwork: () => GeckoViewModule.clearMediaArtwork(sessionKey),
         }),
         [sessionKey]
     );
