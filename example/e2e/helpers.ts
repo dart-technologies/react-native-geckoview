@@ -80,3 +80,83 @@ export async function runEvalExpect(script: string, expectedText: string) {
     await element(by.id('eval-run-button')).tap();
     await waitFor(element(by.id('eval-result'))).toHaveText(expectedText).withTimeout(10000);
 }
+
+let evalNonce = 0;
+
+/**
+ * Evaluate an expression in the page and read the result back, verified by
+ * a per-call nonce so a stale read from an earlier eval can never be
+ * mistaken for this one (the result field is a controlled component —
+ * without the nonce, a slow eval looks exactly like a fast one). The eval
+ * bridge runs in page context with xray vision: DOM builtins are readable,
+ * page expandos are not — use element properties, never page globals.
+ */
+export async function evalOnce(expr: string): Promise<string> {
+    const nonce = ++evalNonce;
+    const script = `String(${expr}) + "|" + ${nonce}`;
+    await element(by.id('eval-input')).replaceText(script);
+    for (let attempt = 0; attempt < 4; attempt++) {
+        await element(by.id('eval-run-button')).tap();
+        const deadline = Date.now() + 6000;
+        while (Date.now() < deadline) {
+            try {
+                const attrs: any = await element(by.id('eval-result')).getAttributes();
+                const text: string = attrs.text || '';
+                if (text.endsWith(`|${nonce}"`)) return text;
+                if (text.startsWith('err:')) return text;
+            } catch { /* mid-layout */ }
+            await new Promise((r) => setTimeout(r, 300));
+        }
+    }
+    return 'unreadable';
+}
+
+/**
+ * Scroll the devtools panel until the eval input is interactable. On
+ * landscape/narrow layouts the input starts below the fold; espresso taps
+ * on off-screen elements are no-ops, so reachability must be established
+ * before any eval driving.
+ */
+export async function ensureEvalInputReachable() {
+    for (let i = 0; i < 8; i++) {
+        try {
+            await element(by.id('eval-input')).replaceText('');
+            return;
+        } catch {
+            try { await element(by.id('devtools-panel')).swipe('up', 'fast', 0.6); } catch { /* end */ }
+        }
+    }
+}
+
+/**
+ * Establish playback on the hermetic media page deterministically.
+ *
+ * Why this exists: autoplay establishment is a genuine race — the
+ * permission grant round-trips gecko → delegate → RN event → JS handler →
+ * native resolve → gecko while gecko's one-shot play() promise waits.
+ * Under espresso instrumentation the round trip sometimes loses, the
+ * promise rejects, and the page's single attempt never recovers —
+ * run-level stochastic failure that no amount of emulator hygiene fixes
+ * (diagnosed across the B3 verification session: identical binaries pass
+ * and fail within minutes of each other). Playback establishment is a
+ * PREREQUISITE for the transport/interception suites, not their subject —
+ * the autoplay gate itself is the enforcement suite's subject. So the
+ * suites drive play() through the eval bridge until the element reports
+ * playing, the same convergence pattern the rotary probe proved on AAOS.
+ *
+ * Each iteration is a fresh play() promise with a real time gap; even a
+ * per-attempt loss rate turns into rapid convergence. The media bar stays
+ * visible with the devtools panel open, so callers can assert it
+ * immediately after.
+ */
+export async function establishPlayback(maxAttempts = 12): Promise<void> {
+    await openDevtools();
+    await ensureEvalInputReachable();
+    for (let i = 0; i < maxAttempts; i++) {
+        await evalOnce("(document.getElementById('player').play(), 1)");
+        await new Promise((r) => setTimeout(r, 700));
+        const state = await evalOnce("document.getElementById('player').paused");
+        if (state.includes('false')) return;
+    }
+    throw new Error('playback never established despite eval-driven attempts');
+}

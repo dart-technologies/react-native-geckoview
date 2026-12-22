@@ -1,6 +1,6 @@
 import { element, by, waitFor } from 'detox';
 import { execSync } from 'child_process';
-import { launchReady, openDevtools } from './helpers';
+import { launchReady, openDevtools, establishPlayback } from './helpers';
 import { MEDIA_PAGE } from './testServer';
 
 /**
@@ -46,14 +46,19 @@ async function keyevent(keycode: string) {
 }
 
 async function eventLogHas(marker: string, attempts = 14): Promise<boolean> {
+    // Text matching rather than index scanning: the log accumulates
+    // permission/navigation entries ahead of media ones, and the count is
+    // timing-dependent. by.text matches anywhere in the tree, the same
+    // pattern the media suite's transportcommand assertion uses.
     for (let i = 0; i < attempts; i++) {
-        for (let idx = 0; idx < 12; idx++) {
-            try {
-                const attrs: any = await element(by.id('event-log-entry')).atIndex(idx).getAttributes();
-                if ((attrs.text || '').includes(marker)) return true;
-            } catch { break; }
+        try {
+            await waitFor(element(by.text(marker)).atIndex(0))
+                .toBeVisible()
+                .withTimeout(400);
+            return true;
+        } catch {
+            await new Promise((r) => setTimeout(r, 400));
         }
-        await new Promise((r) => setTimeout(r, 500));
     }
     return false;
 }
@@ -66,9 +71,11 @@ describe('Platform-command interception (B3)', () => {
     it('establishes playback with interception enabled', async () => {
         await element(by.id('intercept-media-button')).tap();
         await navigateToMedia();
-        await waitFor(element(by.id('media-info-text')))
-            .toBeVisible()
-            .withTimeout(20000);
+        // Autoplay races the permission round-trip under instrumentation —
+        // run-level stochastic, proven across the B3 diagnosis. Establishment
+        // is the prerequisite, not the subject: drive play() through the
+        // eval bridge until the element confirms (see helpers).
+        await establishPlayback();
         const deadline = Date.now() + 10000;
         let text = '';
         while (Date.now() < deadline) {
@@ -79,8 +86,6 @@ describe('Platform-command interception (B3)', () => {
         if (!text.includes('Hermetic Tone')) {
             throw new Error(`metadata missing from media bar: "${text}"`);
         }
-        // Playback establishes a moving position before transport input.
-        await new Promise((r) => setTimeout(r, 2500));
     });
 
     it('KEYCODE_MEDIA_NEXT emits transportcommand but never executes', async () => {
