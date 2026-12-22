@@ -63,23 +63,51 @@ internal object ArtworkResolver {
         data class Failure(val code: String, val reason: String) : Result()
     }
 
+    /** What the framework decode reports about a byte payload. [decodable]
+     * means the pixels themselves parse — not just the header — so corrupt
+     * or truncated bodies fail here rather than reaching the platform as
+     * unrenderable "successes" (scan round 1). [maxDimension] is the larger
+     * bounds-decode dimension, zero when the header does not even parse. */
+    internal data class ImageProbeResult(val decodable: Boolean, val maxDimension: Int)
+
     /**
-     * Production image validation: a bounds-only probe decode — positive
-     * dimensions mean the bytes parse as an image. Injectable because
-     * Robolectric's BitmapFactory shadow fabricates dimensions for any
-     * input; unit tests pin the policy around a controlled probe, and the
-     * framework decode itself is device-verified end to end.
+     * Production image validation. Two passes over the bytes: the bounds
+     * decode reads dimensions without allocating pixels, then — only when
+     * the dimensions are inside the cap — a sampled full decode parses the
+     * bitstream for real. The order matters: full-decoding an unbounded
+     * image would be the decompression-bomb vector itself, so the dimension
+     * cap must gate the pixel decode, not follow it. Sampling keeps the
+     * validation allocation a fraction of the real thing while still
+     * walking every scanline, which is where corruption surfaces.
+     * Injectable because Robolectric's BitmapFactory shadow fabricates
+     * results for any input; unit tests pin the policy around controlled
+     * probe outcomes, and the framework decode itself is device-verified
+     * end to end.
      */
-    internal val defaultImageProbe: (ByteArray) -> Boolean = { bytes ->
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        options.outWidth > 0 && options.outHeight > 0
+    internal val defaultImageProbe: (ByteArray) -> ImageProbeResult = { bytes ->
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        when {
+            maxDim <= 0 -> ImageProbeResult(decodable = false, maxDimension = 0)
+            maxDim > MAX_DIMENSION -> ImageProbeResult(decodable = false, maxDimension = maxDim)
+            else -> {
+                val pixels = BitmapFactory.Options().apply { inSampleSize = 8 }
+                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, pixels)
+                ImageProbeResult(decodable = decoded != null, maxDimension = maxDim)
+            }
+        }
     }
+
+    /** Largest accepted artwork edge in pixels — generous for real artwork
+     * (catalog images run 300–1400px) while bounding the worst validated
+     * decode to 2048² pixels both here and in every downstream surface. */
+    const val MAX_DIMENSION = 2048
 
     fun resolve(
         context: Context,
         uriString: String,
-        imageProbe: (ByteArray) -> Boolean = defaultImageProbe
+        imageProbe: (ByteArray) -> ImageProbeResult = defaultImageProbe
     ): Result {
         val uri = try {
             Uri.parse(uriString)
@@ -106,7 +134,7 @@ internal object ArtworkResolver {
     private fun resolveHttp(
         urlString: String,
         redirectsLeft: Int,
-        imageProbe: (ByteArray) -> Boolean
+        imageProbe: (ByteArray) -> ImageProbeResult
     ): Result {
         val connection = try {
             (URL(urlString).openConnection() as HttpURLConnection).apply {
@@ -164,7 +192,7 @@ internal object ArtworkResolver {
 
     private fun resolveStream(
         label: String,
-        imageProbe: (ByteArray) -> Boolean,
+        imageProbe: (ByteArray) -> ImageProbeResult,
         open: () -> InputStream?
     ): Result {
         return try {
@@ -182,7 +210,7 @@ internal object ArtworkResolver {
      * validation anyway (wasting the read) or worse, decode as a cropped
      * artifact (wrong artwork, the worst failure direction).
      */
-    private fun readBounded(imageProbe: (ByteArray) -> Boolean, open: () -> InputStream): Result {
+    private fun readBounded(imageProbe: (ByteArray) -> ImageProbeResult, open: () -> InputStream): Result {
         val bytes = open().use { stream ->
             val buffer = ByteArray(MAX_BYTES + 1)
             var total = 0
@@ -200,12 +228,25 @@ internal object ArtworkResolver {
         if (bytes.isEmpty()) {
             return Result.Failure("ARTWORK_NOT_AN_IMAGE", "Empty input")
         }
-        // The probe is a bounds-only decode in production: no pixel memory
-        // is allocated, so even a hostile-dimensioned image costs nothing
-        // here. The platform surfaces decode for real, but only after the
-        // size cap above has bounded what they can be handed.
-        if (!imageProbe(bytes)) {
+        // Policy over the probe's facts, in safety order: the dimension cap
+        // is checked before decodability because the probe deliberately does
+        // not pixel-decode oversize input — the full decode is where a
+        // decompression bomb would land, so oversize is its own typed failure
+        // rather than a decode attempt. A dimension-valid image that fails
+        // the pixel parse is corrupt input, not a rendering mystery the host
+        // discovers downstream.
+        val probe = imageProbe(bytes)
+        if (probe.maxDimension <= 0) {
             return Result.Failure("ARTWORK_NOT_AN_IMAGE", "Bytes do not decode as an image")
+        }
+        if (probe.maxDimension > MAX_DIMENSION) {
+            return Result.Failure(
+                "ARTWORK_DIMENSION_EXCEEDED",
+                "Exceeds ${MAX_DIMENSION}px dimension cap"
+            )
+        }
+        if (!probe.decodable) {
+            return Result.Failure("ARTWORK_NOT_AN_IMAGE", "Image pixel data is corrupt or truncated")
         }
         return Result.Success(bytes)
     }

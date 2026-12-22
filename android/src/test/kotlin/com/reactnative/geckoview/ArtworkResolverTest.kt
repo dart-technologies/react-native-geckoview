@@ -38,10 +38,13 @@ class ArtworkResolverTest {
      * The controlled validation probe for the seam: real PNG magic sniffing,
      * because Robolectric's BitmapFactory shadow fabricates dimensions for
      * any input (100x100 for garbage). The probe is honest — the magic bytes
-     * ARE the first validation any real decoder performs.
+     * ARE the first validation any real decoder performs. Reports facts in
+     * the production shape so the policy layer (dimension cap, pixel
+     * corruption) is pinned around controlled outcomes.
      */
-    private val testProbe: (ByteArray) -> Boolean = {
-        it.size >= 8 && it[0] == 0x89.toByte() && it[1] == 0x50.toByte()
+    private val testProbe: (ByteArray) -> ArtworkResolver.ImageProbeResult = {
+        val valid = it.size >= 8 && it[0] == 0x89.toByte() && it[1] == 0x50.toByte()
+        ArtworkResolver.ImageProbeResult(decodable = valid, maxDimension = if (valid) 32 else 0)
     }
 
     private lateinit var tempDir: File
@@ -204,6 +207,49 @@ class ArtworkResolverTest {
             assertTrue(uri, result is ArtworkResolver.Result.Failure)
             assertEquals(uri, "ARTWORK_INVALID_URI", (result as ArtworkResolver.Result.Failure).code)
         }
+    }
+
+    // --- validation policy (scan round 1 pins) ---
+
+    @Test
+    fun `dimension oversize fails with ARTWORK_DIMENSION_EXCEEDED`() {
+        // The probe reports a decodeable-header image whose dimensions blow
+        // the cap — the decompression-bomb shape. The policy must reject it
+        // distinctly rather than pixel-decoding it (the decode is the bomb).
+        val bombProbe: (ByteArray) -> ArtworkResolver.ImageProbeResult = {
+            ArtworkResolver.ImageProbeResult(decodable = true, maxDimension = 20000)
+        }
+        val file = File(tempDir, "big.png")
+        file.writeBytes(png1x1)
+        val result = ArtworkResolver.resolve(mockk(relaxed = true), "file://${file.absolutePath}", bombProbe)
+        assertTrue(result is ArtworkResolver.Result.Failure)
+        assertEquals("ARTWORK_DIMENSION_EXCEEDED", (result as ArtworkResolver.Result.Failure).code)
+    }
+
+    @Test
+    fun `dimension-valid but pixel-corrupt image fails as not-an-image`() {
+        // Header parses inside the cap but the pixel bitstream is corrupt —
+        // the scan round-1 hole: a bounds-only probe called this success.
+        val corruptProbe: (ByteArray) -> ArtworkResolver.ImageProbeResult = {
+            ArtworkResolver.ImageProbeResult(decodable = false, maxDimension = 640)
+        }
+        val file = File(tempDir, "corrupt.png")
+        file.writeBytes(png1x1)
+        val result = ArtworkResolver.resolve(mockk(relaxed = true), "file://${file.absolutePath}", corruptProbe)
+        assertTrue(result is ArtworkResolver.Result.Failure)
+        assertEquals("ARTWORK_NOT_AN_IMAGE", (result as ArtworkResolver.Result.Failure).code)
+        assertTrue((result as ArtworkResolver.Result.Failure).reason.contains("corrupt"))
+    }
+
+    @Test
+    fun `dimension cap boundary accepts exactly MAX_DIMENSION`() {
+        val edgeProbe: (ByteArray) -> ArtworkResolver.ImageProbeResult = {
+            ArtworkResolver.ImageProbeResult(decodable = true, maxDimension = ArtworkResolver.MAX_DIMENSION)
+        }
+        val file = File(tempDir, "edge.png")
+        file.writeBytes(png1x1)
+        val result = ArtworkResolver.resolve(mockk(relaxed = true), "file://${file.absolutePath}", edgeProbe)
+        assertTrue(result is ArtworkResolver.Result.Success)
     }
 
     // --- http(s) ---
