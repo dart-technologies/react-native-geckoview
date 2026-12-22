@@ -377,13 +377,15 @@ function BrowserApp(): React.JSX.Element {
     // host, not the page); the toggle lets e2e enable it and verify
     // emit-suppress-resume through real keyevents.
     const [interceptMedia, setInterceptMedia] = useState<boolean>(false);
-    // Eight toolbar buttons at 40dp plus gaps and padding exceed a narrow
+    // Ten toolbar buttons at 40dp plus gaps and padding exceed a narrow
     // phone's width before the address field gets any — on screens under
-    // 500dp the action buttons move to a second row so the field stays
-    // usable. 500dp is the breakpoint: buttons+gaps+padding measure ~376dp
-    // and a usable field needs at least ~120dp.
+    // 590dp the action buttons move to a second row so the field stays
+    // usable. 590dp is the breakpoint: buttons+gaps+padding+margins measure
+    // ~464dp and a usable container (padding, lock icon, editable text)
+    // needs at least ~124dp. The count moves with the toolbar: when a
+    // button arrives or leaves, this arithmetic is wrong until updated.
     const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-    const narrowLayout = windowWidth < 500;
+    const narrowLayout = windowWidth < 590;
     const [eventLog, setEventLog] = useState<string[]>([]);
     const [evalInput, setEvalInput] = useState<string>('1+1');
     const [evalResult, setEvalResult] = useState<string>('');
@@ -934,7 +936,7 @@ function BrowserApp(): React.JSX.Element {
             {/* Command Interception Toggle (B3) */}
             <IconButton
                 testID="intercept-media-button"
-                icon="\u{1F6C2}"
+                icon={'\u{1F6C2}'}
                 onPress={() => setInterceptMedia(v => !v)}
                 theme={theme}
                 active={interceptMedia}
