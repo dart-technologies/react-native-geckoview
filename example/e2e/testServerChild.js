@@ -48,13 +48,33 @@ const TONE_WAV = buildToneWav();
 // Every state transition is mirrored into window.__mediaProbe so tests can
 // read deterministic ground truth through evaluateJavaScript instead of
 // inferring playback from event timing.
-const MEDIA_HTML = `<!doctype html><html><head><title>media</title></head>
+const MEDIA_HTML = `<!doctype html><html><head><title>media</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
 <body>
+<div id="stage" style="width:100%;height:140px;background:#334452;display:flex;align-items:center;justify-content:center">
+<button id="fsbtn" style="width:100%;height:100%;font-size:28px">Fullscreen</button>
+</div>
 <audio id="player" src="/media/tone.wav" preload="auto" loop></audio>
 <script>
 const player = document.getElementById('player');
 const probe = { events: [], handlersFired: [] };
 window.__mediaProbe = probe;
+// Fullscreen control surface (design: fullscreen-cooperation §8): the
+// click handler IS the user gesture — transient activation is inherent,
+// which no eval-driven request can replicate. The target is the visible
+// stage container, not the zero-rendered audio element: video sites
+// fullscreen the player chrome, and gecko refuses fullscreen on elements
+// with no rendered box.
+document.getElementById('fsbtn').addEventListener('click', () => {
+    document.getElementById('stage').requestFullscreen();
+});
+for (const ev of ['fullscreenchange', 'fullscreenerror']) {
+    document.addEventListener(ev, () => {
+        probe.events.push(ev + (document.fullscreenElement ? ':enter' : ':exit'));
+    });
+}
+
 for (const ev of ['play', 'pause', 'seeked', 'ended', 'timeupdate']) {
     player.addEventListener(ev, () => {
         probe.events.push(ev + '@' + player.currentTime.toFixed(2));

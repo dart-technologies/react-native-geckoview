@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fullscreen cooperation contract
+
+- New state emission: `onFullScreen` fires on enter and exit with
+  `{ fullscreen: boolean }` — one channel regardless of who initiated
+  (page `requestFullscreen()`, the media-element control, the imperative
+  exit, or gecko itself), so hosts never track split brain.
+- New imperative method: `exitFullscreen()` — the host half of the exit
+  contract; wire BACK and product-specific exit inputs here. No-op when
+  the session is not fullscreen.
+- Enforcement interaction: the vehicle playback gate closing now exits
+  active fullscreen — a frozen fullscreen frame strands the user with
+  hidden chrome, strictly worse than frozen inline.
+- The contract is cooperation, not layout: gecko reports state and
+  composes at the session's size; visual expansion (hiding chrome) is
+  host work, with the example app as reference implementation. See
+  docs/DESIGN-fullscreen-cooperation.md and the ADVANCED.md section.
+
+
 ### Vehicle UX restrictions — pause-preserve contract (breaking)
 
 - **BREAKING for automotive integrators**: the playback gate no longer
