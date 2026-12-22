@@ -1,6 +1,6 @@
 import { element, by, waitFor } from 'detox';
 import { execSync } from 'child_process';
-import { launchReady, establishPlayback } from './helpers';
+import { launchReady, openDevtools, establishPlayback } from './helpers';
 import { MEDIA_PAGE } from './testServer';
 
 /**

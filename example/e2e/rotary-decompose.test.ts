@@ -1,6 +1,6 @@
 import { element, by, waitFor } from 'detox';
 import { execSync } from 'child_process';
-import { launchReady, openDevtools } from './helpers';
+import { launchReady, openDevtools, evalOnce } from './helpers';
 import { MEDIA_PAGE } from './testServer';
 
 /**
@@ -27,27 +27,6 @@ function shell(cmd: string): string {
     return execSync(`adb -s ${SERIAL} shell ${cmd}`).toString();
 }
 
-let evalNonce = 0;
-
-async function evalOnce(expr: string): Promise<string> {
-    const nonce = ++evalNonce;
-    const script = `String(${expr}) + "|" + ${nonce}`;
-    await element(by.id('eval-input')).replaceText(script);
-    for (let attempt = 0; attempt < 4; attempt++) {
-        await element(by.id('eval-run-button')).tap();
-        const deadline = Date.now() + 6000;
-        while (Date.now() < deadline) {
-            try {
-                const attrs: any = await element(by.id('eval-result')).getAttributes();
-                const text: string = attrs.text || '';
-                if (text.endsWith(`|${nonce}"`)) return text;
-                if (text.startsWith('err:')) return text;
-            } catch { /* mid-layout */ }
-            await new Promise((r) => setTimeout(r, 300));
-        }
-    }
-    return 'unreadable';
-}
 
 async function currentTime(): Promise<number> {
     const out = await evalOnce("document.getElementById('player').currentTime");

@@ -108,8 +108,8 @@ you override them, preserve the promise-returning contract or
 | Platform | Tests | Est. Coverage |
 |----------|-------|---------------|
 | JavaScript | 295 | ~85% |
-| Kotlin | 633 per variant | ~80% |
-| E2E | 33 across 11 suites on phone, +5 AAOS-only | Integration |
+| Kotlin | 664 per variant | ~80% |
+| E2E | 47 across 15 suites; rotary-decompose + uxr-enforcement target AAOS | Integration |
 
 Kotlin suite runs under both `testDebugUnitTest` and `testReleaseUnitTest`;
 the release-variant assertion pass is where the runtime-config regression
@@ -125,7 +125,13 @@ software-rendered emulators, and the app's error recovery then rewrites
 the address bar mid-assertion. Emulator lifecycle: software rendering
 (`-gpu swiftshader_indirect`), one at a time; long runs decay the
 emulator's virtual network stack, so a cold boot before a full sweep is
-the reliable procedure.
+the reliable procedure. Media-dependent suites establish playback through
+`establishPlayback()` (eval-driven, deterministic): autoplay races the
+permission grant round-trip under espresso instrumentation, and the race
+is run-level stochastic — never diagnose it as product regression without
+the manual-playback check. The hermetic server lifecycle is self-healing:
+a listener already on 8799 is killed by port, never reused, because a
+reused zombie serves fixture content frozen at its spawn time.
 
 `uxr-enforcement.test.ts` is AAOS-only by construction: it injects
 driving state via `adb shell cmd car_service emulate-driving-state
