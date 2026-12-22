@@ -898,10 +898,170 @@ class WebExtensionTest {
         verify(exactly = 0) { port.postMessage(any()) }
 
         // Positive control: the session-agnostic relay path still routes.
-        assert(controller.sendMessage("session-a", WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID, "hello")) {
+        assert(
+            controller.sendMessage(
+                "session-a",
+                WebExtensionController.INTERNAL_BRIDGE_EXTENSION_ID,
+                """{"type":"ping"}""",
+            ),
+        ) {
             "session-agnostic messaging must still use the null-key port"
         }
         verify { port.postMessage(any()) }
+    }
+
+    @Test
+    fun `sendMessage refuses array shapes the transport corrupts or cannot widen`() {
+        // Transport-fidelity pins, each tied to the verified GeckoBundle
+        // conversion semantics (geckoview 162 sources):
+        // - nulls are *skipped* and primitive slots keep their zero default
+        //   — [1, null] would arrive as [1, 0]: silent corruption.
+        // - the array type is allocated from the first element and Array.set
+        //   cannot narrow — mixed kinds throw inside gecko and surface
+        //   misattributed; they are refused here with a payload error instead.
+        // - org.json lexes integral numbers as Integer or Long by magnitude,
+        //   and gecko converts Long to double — so int-kind and double-kind
+        //   must not mix even when the host wrote valid uniform-looking JSON.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, _) = mockPort("spatial-navigation@geckoview.dev", null)
+        every { port.postMessage(any()) } returns Unit
+        controller.connectPortForTest(port)
+
+        val refused = listOf(
+            """{"a":[1,null]}""", // silent-corruption shape
+            """{"a":[null]}""",
+            """{"a":[1,1.5]}""", // int-first then fractional: conversion throws
+            """{"a":[1.5,1]}""", // uniformity contract — documented over-strictness
+            """{"a":[1,3000000000]}""", // int-kind + long(double-kind): magnitude lottery
+            """{"a":[1,"x"]}""", // mixed kinds
+            """{"a":[[1]]}""", // nested arrays cannot cross
+            """{"a":[{"k":1},"x"]}""", // object + string mix
+        )
+        for (bad in refused) {
+            assert(!controller.sendMessage("session-a", "spatial-navigation@geckoview.dev", bad)) {
+                "transport-unsafe payload must be refused: $bad"
+            }
+        }
+        verify(exactly = 0) { port.postMessage(any()) }
+    }
+
+    @Test
+    fun `sendMessage accepts transport-safe array shapes`() {
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, _) = mockPort("spatial-navigation@geckoview.dev", null)
+        every { port.postMessage(any()) } returns Unit
+        controller.connectPortForTest(port)
+
+        val accepted = listOf(
+            """{"a":[1,2,3]}""", // uniform int-kind
+            """{"a":[1.5,2.5]}""", // uniform double-kind
+            """{"a":[3000000000,5000000000]}""", // uniform long-kind (both double-kind)
+            """{"a":["x","y"]}""", // string arrays — the spatial virtualContainerSelectors shape
+            """{"a":[true,false]}""",
+            """{"a":[{"k":1},{"k":2}]}""", // homogeneous objects
+            """{"a":[]}""", // empty carries no data to corrupt
+            """{"nested":{"deep":{"arr":[1,2]}}}""", // recursion into object values
+        )
+        for (good in accepted) {
+            assert(controller.sendMessage("session-a", "spatial-navigation@geckoview.dev", good)) {
+                "transport-safe payload must be accepted: $good"
+            }
+        }
+    }
+
+    @Test
+    fun `sendMessage rejects trailing content but tolerates trailing whitespace`() {
+        // org.json's object constructor stops after the first closing brace —
+        // without the exhaustion check a host's trailing garbage would be
+        // silently dropped, delivering a payload different from what was sent.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, _) = mockPort("spatial-navigation@geckoview.dev", null)
+        every { port.postMessage(any()) } returns Unit
+        controller.connectPortForTest(port)
+
+        assert(!controller.sendMessage("session-a", "spatial-navigation@geckoview.dev", """{"a":1} trailing"""))
+        assert(!controller.sendMessage("session-a", "spatial-navigation@geckoview.dev", """{"a":1}{}"""))
+        verify(exactly = 0) { port.postMessage(any()) }
+
+        // Trailing whitespace is not content — no false refusal.
+        assert(controller.sendMessage("session-a", "spatial-navigation@geckoview.dev", "{\"a\":1}  \n\t "))
+    }
+
+    @Test
+    fun `transport-safe payloads survive the real GeckoBundle conversion losslessly`() {
+        // The scan rightly noted mocked ports skip the actual conversion.
+        // GeckoBundle.fromJSONObject is pure JVM — this pin runs the REAL
+        // converter over representative accepted shapes and round-trips
+        // through toJSONObject, asserting no corruption. If gecko's
+        // conversion semantics ever change under us, this pin breaks here
+        // rather than in a host's extension.
+        val probe = JSONObject(
+            """{"ints":[1,2,3],"doubles":[1.5,2.5],"strings":["a","b"],""" +
+            """"bools":[true,false],"objs":[{"k":1}],"scalar":7,"nested":{"deep":"v"}}"""
+        )
+        val bundle = org.mozilla.gecko.util.GeckoBundle.fromJSONObject(probe)
+        val roundTrip = bundle.toJSONObject()
+
+        assert(roundTrip.getJSONArray("ints").let { it.getInt(0) == 1 && it.getInt(2) == 3 }) {
+            "int array must survive: ${roundTrip.getJSONArray("ints")}"
+        }
+        assert(roundTrip.getJSONArray("doubles").getDouble(1) == 2.5)
+        assert(roundTrip.getJSONArray("strings").getString(1) == "b")
+        assert(roundTrip.getJSONArray("bools").getBoolean(0))
+        assert(roundTrip.getJSONArray("objs").getJSONObject(0).getInt("k") == 1)
+        assert(roundTrip.getInt("scalar") == 7)
+        assert(roundTrip.getJSONObject("nested").getString("deep") == "v")
+    }
+
+    @Test
+    fun `sendMessage delivers the host payload as the posted object itself`() {
+        // Integration contract pin (spatial-navigation alignment): the
+        // extension's `port.onMessage` must observe exactly what the host
+        // sent — no envelope, no double-encoding. The spatial-navigation
+        // extension validates inbound messages strictly (`configUpdate` /
+        // `navigate` / `refresh` with typed fields); any wrapping dies in
+        // its schema check and the message is dropped as malformed.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, _) = mockPort("spatial-navigation@geckoview.dev", null)
+        val captured = slot<JSONObject>()
+        every { port.postMessage(capture(captured)) } returns Unit
+        controller.connectPortForTest(port)
+
+        val payload = """{"type":"configUpdate","config":{"boundaryScrollBehavior":"exit"}}"""
+        assert(controller.sendMessage("session-a", "spatial-navigation@geckoview.dev", payload))
+
+        assert(captured.isCaptured) { "payload must reach the port" }
+        assert(captured.captured.getString("type") == "configUpdate") {
+            "the extension must observe the host's type at top level; got: ${captured.captured}"
+        }
+        val config = captured.captured.getJSONObject("config")
+        assert(config.getString("boundaryScrollBehavior") == "exit")
+        assert(!captured.captured.has("message")) {
+            "no envelope key may survive — the payload IS the message"
+        }
+    }
+
+    @Test
+    fun `sendMessage refuses payloads that cannot cross the object-only transport`() {
+        // `WebExtension.Port.postMessage` accepts JSONObject only — arrays,
+        // scalars, and malformed JSON physically cannot be delivered. They
+        // are refused at the boundary rather than delivered mangled.
+        mockkObject(GeckoSessionManager)
+        val controller = WebExtensionController(runtime)
+        val (port, _) = mockPort("spatial-navigation@geckoview.dev", null)
+        every { port.postMessage(any()) } returns Unit
+        controller.connectPortForTest(port)
+
+        for (bad in listOf("hello", "not json", "[1,2,3]", "\"scalar\"", "42", "true", "")) {
+            assert(!controller.sendMessage("session-a", "spatial-navigation@geckoview.dev", bad)) {
+                "non-object payload must be refused: $bad"
+            }
+        }
+        verify(exactly = 0) { port.postMessage(any()) }
     }
 
     @Test
@@ -960,7 +1120,7 @@ class WebExtensionTest {
         val (port, _) = mockPort("ext@geckoview.dev", "session-a")
 
         controller.connectPortForTest(port)
-        val sent = controller.sendMessage("session-a", "ext@geckoview.dev", "hello")
+        val sent = controller.sendMessage("session-a", "ext@geckoview.dev", """{"type":"hello"}""")
 
         assert(sent)
         verify { port.postMessage(any()) }
@@ -1207,7 +1367,7 @@ class WebExtensionTest {
         every { port.postMessage(any()) } throws RuntimeException("port closed")
 
         controller.connectPortForTest(port)
-        val sent = controller.sendMessage("session-a", "ext@geckoview.dev", "hello")
+        val sent = controller.sendMessage("session-a", "ext@geckoview.dev", """{"type":"hello"}""")
 
         assert(!sent) { "a throwing postMessage must surface as a false send" }
     }

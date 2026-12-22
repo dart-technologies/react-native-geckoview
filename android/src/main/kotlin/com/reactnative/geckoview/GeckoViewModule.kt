@@ -592,8 +592,23 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         // WebExtension.Port is @UiThread in GeckoView, and React invokes this
         // on the native-modules thread. The promise settles inside the hop.
         UiThreadUtil.runOnUiThread {
-            val sent = GeckoRuntimeManager.getWebExtensionController()
-                ?.sendMessage(sessionKey, extensionId, message) ?: false
+            // Payload validation is attributed before the port lookup: a
+            // malformed payload is a host bug with its own honest error,
+            // not a phantom connectivity problem. The validator is pure and
+            // static — one implementation shared by both layers, independent
+            // of whether a controller even exists yet.
+            when (val parsed = WebExtensionPayloadValidator.parseMessagePayload(message)) {
+                is WebExtensionPayloadValidator.PayloadParse.Invalid -> {
+                    promise.reject(
+                        "INVALID_WEB_EXTENSION_MESSAGE",
+                        "WebExtension payload refused: ${parsed.reason}"
+                    )
+                    return@runOnUiThread
+                }
+                else -> {}
+            }
+            val controller = GeckoRuntimeManager.getWebExtensionController()
+            val sent = controller?.sendMessage(sessionKey, extensionId, message) ?: false
             if (sent) {
                 promise.resolve(null)
             } else {
