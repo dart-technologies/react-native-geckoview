@@ -142,6 +142,20 @@ only for the seek verbs (hold-to-seek); every other verb consumes but
 does not dispatch repeats, since the initial press was intercepted and
 mid-gesture leakage would be the worse inconsistency.
 
+**Pause-aware anchoring (scan round 2).** The round-1 extrapolation
+measured elapsed wall-clock from the last snapshot whenever the session
+was playing — but wall time spent paused is not playback. After a pause
+and resume without a fresh position report, a backward seek measured
+from a base inflated by the halted window and jumped forward. The
+snapshot timestamp is generalized into an extrapolation anchor — a
+position the element verifiably occupied and the time it occupied it —
+maintained correct-by-construction at observed transitions: halting
+freezes the extrapolated position into the anchor (all halting paths
+funnel through one unplay), resuming re-anchors the clock at the resume
+instant, and fresh snapshots refresh both. GeckoView's republish cadence
+on transitions is gecko-internal and not contractual, so correctness
+cannot rest on it in either direction.
+
 A fourth finding — the example's transport toggle being unreachable by
 remote while media plays, since center/enter are intercepted — is the
 documented host tradeoff, not a defect: interception is total by design,
