@@ -71,10 +71,10 @@ class GeckoMediaPlayer(
         val pos = active?.let { delegate.mediaSessionStates[it]?.positionState }
         val playing = delegate.isAnythingPlaying()
         if (pos != null) {
-            val durationMs = (pos.duration * 1000).toLong()
+            val durationMs = sanitizeDurationMs(pos.duration)
             when {
                 pos !== anchoredPositionState -> {
-                    positionAnchorMs = (pos.position * 1000).toLong()
+                    positionAnchorMs = sanitizePositionMs(pos.position)
                     positionAnchorRealtimeMs = clock()
                     anchoredPositionState = pos
                 }
@@ -176,7 +176,14 @@ class GeckoMediaPlayer(
         // never display against the wrong track.
         delegate.currentArtwork()?.let { metadataBuilder.setArtworkData(it) }
         pos?.let {
-            if (it.duration > 0) metadataBuilder.setDurationMs((it.duration * 1000).toLong())
+            // Finite-positive only: live streams report duration = Infinity,
+            // which toLong() would clamp to Long.MAX_VALUE — publishing a
+            // ~292-million-year duration against a live broadcast, scrubber
+            // included. Left unset, media3 reports duration unknown, which is
+            // exactly what launcher surfaces use to hide seek UI for live
+            // content (C3 leg 2).
+            val durationMs = sanitizeDurationMs(it.duration)
+            if (durationMs > 0) metadataBuilder.setDurationMs(durationMs)
         }
 
         val mediaItemData = MediaItemData.Builder("gecko-media")
@@ -196,7 +203,7 @@ class GeckoMediaPlayer(
         // the jump (page seeks included) as a discontinuity.
         val basePositionMs = positionAnchorMs
         val baseRealtimeMs = positionAnchorRealtimeMs
-        val durationMs = pos?.let { if (it.duration > 0) (it.duration * 1000).toLong() else 0L } ?: 0L
+        val durationMs = pos?.let { sanitizeDurationMs(it.duration) } ?: 0L
         // One sanitization, both consumers: the scrubber and the supplier
         // must agree on the rate or their positions diverge for degenerate
         // input — sanitizing here keeps the snapshot internally consistent.
@@ -269,6 +276,31 @@ class GeckoMediaPlayer(
         internal fun platformPlaybackSpeed(rate: Double): Float {
             val speed = rate.toFloat()
             return if (speed > 0.0f && speed.isFinite()) speed else 1.0f
+        }
+
+        /**
+         * Milliseconds for a finite positive duration, zero otherwise. Live
+         * streams report Infinity (and a negative or NaN duration is page
+         * garbage either way); zero is this class's unset convention — the
+         * metadata publisher skips it and the extrapolator declines to
+         * clamp, matching how fixed media with no reported duration behaves.
+         */
+        internal fun sanitizeDurationMs(durationSeconds: Double): Long {
+            if (!durationSeconds.isFinite() || durationSeconds <= 0.0) return 0L
+            return (durationSeconds * 1000).toLong()
+        }
+
+        /**
+         * Positions never go negative on the platform surface. Live-edge
+         * windows can report small negative positions while the sliding
+         * window catches up; publishing them scrubs launchers backwards
+         * past zero. JS hosts still receive the raw value — the negative
+         * edge is meaningful "behind live" information there — this clamp
+         * is the platform publication rule only (C3 leg 2).
+         */
+        internal fun sanitizePositionMs(positionSeconds: Double): Long {
+            if (positionSeconds.isNaN()) return 0L
+            return maxOf(0L, (positionSeconds * 1000).toLong())
         }
     }
 }
