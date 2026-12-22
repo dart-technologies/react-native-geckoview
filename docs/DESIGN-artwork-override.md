@@ -1,6 +1,15 @@
 # Design: host-supplied artwork override (A1)
 
-**Status: design for review — shapes the v1.0 freeze surface.**
+**Status: implemented (A2/A3) — the contract below is the shipped behavior.**
+Implementation notes where the build refined the design: pending supply is
+one-shot at its first metadata event (the design's "applies the instant it
+does" made precise — unbounded pending would be wrong-artwork by
+coincidence); activation/deactivation drop applied artwork but pending
+survives them (the pre-supply flow spans element activation by
+construction); base64 `data` input is deferred per Q1; unguarded supply
+with nothing active rejects `MEDIA_INACTIVE` rather than binding to
+nothing. Media3 carries the bytes without a mime type, so validation is
+decodability (bounds-probe), not format labeling.
 Sprint v0.4.0 workstream A1. Completes the artwork story the v0.3.0 review
 rounds left deliberately empty: page-published artwork is never decoded
 (system-principal confused deputy — the decode is the only inspection the
