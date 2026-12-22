@@ -454,6 +454,13 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
     // key), and user action is a presence signal the error path cannot
     // automate, so wholesale clearing cannot re-open the loop.
     const errorRecoveryAttempts = useRef(new Set<string>());
+    // The latest navigation intent, mirrored synchronously at loadUrl time.
+    // Error events arrive over the RN bridge seconds late; whether the
+    // session has moved on from the failed page must be judged against
+    // intent captured NOW, not render-time state (the e2e-observed hijack:
+    // a startup example.com flake's late error retried over the test's
+    // media navigation, reverting it mid-assertion).
+    const navigationIntentRef = useRef<URL | null>(null);
 
     const logEvent = useCallback((entry: string) => {
         // Newest first: entries under test are always at the top of the log,
@@ -536,14 +543,14 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                 setError(`Cannot load "${trimmed}" from the address bar`);
                 return;
             }
-            setCurrentUri(parsed);
+            setCurrentUri(parsed); navigationIntentRef.current = parsed;
             geckoRef.current?.loadUrl(normalized);
         } else {
             try {
                 // Bare hosts and host:port pairs earn the https prefix.
                 const uri = new URL(`https://${trimmed}`);
                 if (uri.hostname) {
-                    setCurrentUri(uri);
+                    setCurrentUri(uri); navigationIntentRef.current = uri;
                     geckoRef.current?.loadUrl(uri.toString());
                 } else {
                     // Input that parses hostless even after prefixing cannot
@@ -556,7 +563,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                 // Not a host at all — treat as search query.
                 const searchQuery = encodeURIComponent(trimmed);
                 const fallback = new URL(`https://www.google.com/search?q=${searchQuery}`);
-                setCurrentUri(fallback);
+                setCurrentUri(fallback); navigationIntentRef.current = fallback;
                 geckoRef.current?.loadUrl(fallback.toString());
             }
         }
@@ -621,7 +628,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
         if (url && !url.startsWith('about:') && !url.startsWith('javascript:')) {
             try {
                 const uri = new URL(url);
-                setCurrentUri(uri);
+                setCurrentUri(uri); navigationIntentRef.current = uri;
                 // Only update input if not focused (user might be typing)
                 if (!isInputFocused) {
                     setInputUrl(url);
@@ -676,7 +683,29 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
             }
         }
 
-        if (key && !errorRecoveryAttempts.current.has(key)) {
+        // Retry only when the session has not moved on. Error events cross
+        // the RN bridge seconds late; if a newer navigation (user input,
+        // link click, test driver) superseded the failed page in the
+        // meantime, retrying now hijacks it back — observed in e2e as the
+        // media navigation spontaneously reverting to example.com whenever
+        // the startup load flaked. The comparison is against intent captured
+        // at loadUrl/locationChange time, not render state: render closures
+        // are stale at async-event time by construction. Suppression is
+        // fail-safe — the error surfaces honestly instead of the navigation
+        // being stolen. And it costs nothing: the budget counts retries
+        // actually attempted, so a suppressed retry leaves the key unspent
+        // for when the session genuinely returns.
+        //
+        // Known limitation, accepted deliberately: a redirect TARGET that
+        // fails before committing names the target URI in the error while
+        // intent still names the original — the retry is skipped though no
+        // newer navigation started. Correct correlation needs redirect-chain
+        // tracking in the native delegate (navigation identifiers), which is
+        // library-layer machinery disproportionate to an example convenience:
+        // the failure direction is a skipped automatic retry with the error
+        // honestly surfaced — the pre-convenience behavior — never a hijack.
+        if (key && !errorRecoveryAttempts.current.has(key)
+            && navigationIntentRef.current?.toString() === key) {
             if (errorRecoveryAttempts.current.size >= ERROR_RECOVERY_BUDGET_CAP) {
                 // Sets iterate in insertion order: evict the oldest key.
                 const oldest = errorRecoveryAttempts.current.values().next().value;
@@ -698,7 +727,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
         if (url && !url.startsWith('about:') && !url.startsWith('javascript:')) {
             try {
                 const uri = new URL(url);
-                setCurrentUri(uri);
+                setCurrentUri(uri); navigationIntentRef.current = uri;
                 // Only update input if not focused (user might be typing)
                 if (!isInputFocused) {
                     setInputUrl(url);
