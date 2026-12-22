@@ -327,7 +327,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({ progress, theme, visible, tes
 // Main App Component
 // ============================================================================
 
-function BrowserApp(): React.JSX.Element {
+function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): React.JSX.Element {
     const geckoRef = useRef<GeckoViewRef>(null);
 
     // Theme state
@@ -383,13 +383,6 @@ function BrowserApp(): React.JSX.Element {
     // 500dp the action buttons move to a second row so the field stays
     // usable. 500dp is the breakpoint: buttons+gaps+padding measure ~376dp
     // and a usable field needs at least ~120dp.
-    // The materialized reference artwork — written by MainActivity at
-// startup into the app's filesDir. The constant is stable because the
-// example owns its application id; a production host would resolve its
-// own catalog locations.
-const REFERENCE_ARTWORK_URI =
-'file:///data/data/com.reactnative.geckoview.example/files/reference-artwork.png';
-
 const { width: windowWidth, height: windowHeight } = useWindowDimensions();
     const narrowLayout = windowWidth < 500;
     const [eventLog, setEventLog] = useState<string[]>([]);
@@ -731,9 +724,9 @@ const { width: windowWidth, height: windowHeight } = useWindowDimensions();
         // lands in the same event turn — the zero-flicker catalog-host flow
         // the design's guard semantics exist for. Host-controlled input: the
         // bytes ship with the app; nothing page-derived ever enters this uri.
-        if (action === 'metadata' && artworkSupply) {
+        if (action === 'metadata' && artworkSupply && referenceArtworkUri) {
             geckoRef.current?.setMediaArtwork({
-                uri: REFERENCE_ARTWORK_URI,
+                uri: referenceArtworkUri,
                 guard: {
                     ...(title != null ? { title } : {}),
                     ...(artist != null ? { artist } : {}),
@@ -745,7 +738,7 @@ const { width: windowWidth, height: windowHeight } = useWindowDimensions();
                 logEvent(`artwork supply failed ${err?.code ?? 'error'}`);
             });
         }
-    }, [logEvent, artworkSupply]);
+    }, [logEvent, artworkSupply, referenceArtworkUri]);
 
     // Prompt handlers
     const handleAlert = useCallback((e: { nativeEvent: PromptNativeEvent }) => {
@@ -1666,10 +1659,10 @@ const styles = StyleSheet.create({
  * whole lifetime (the state in which taps on the toolbar die in system
  * UI). The provider must wrap the component that reads the insets.
  */
-export default function App(): React.JSX.Element {
+export default function App({ referenceArtworkUri }: { referenceArtworkUri?: string }): React.JSX.Element {
     return (
         <SafeAreaProvider>
-            <BrowserApp />
+            <BrowserApp referenceArtworkUri={referenceArtworkUri} />
         </SafeAreaProvider>
     );
 }
