@@ -1003,6 +1003,56 @@ class MediaDelegateTest {
     }
 
     @Test
+    fun `seekForward extrapolates stale snapshots — a forward seek must never rewind`() {
+        // Scan round 1: the published position lags real playback. With a
+        // 30 s-old snapshot at position 20, real playback is at ~50 — a
+        // naive seek to 30 rewinds. The extrapolated base lands at 60.
+        var nowMs = 100_000L
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null) { nowMs }
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 20.0, 1.0))
+        nowMs += 30_000
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        verify { mediaSession.seekTo(60.0, false) }
+    }
+
+    @Test
+    fun `paused media does not extrapolate — the snapshot stands still when playback does`() {
+        var nowMs = 100_000L
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null) { nowMs }
+        mediaDelegate.onActivated(session, mediaSession)
+        // Never played: not in playingMediaSessions.
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 20.0, 1.0))
+        nowMs += 30_000
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        verify { mediaSession.seekTo(30.0, false) }
+    }
+
+    @Test
+    fun `seekBy carries the caller's magnitude through to execution`() {
+        // The mediaSeekBy contract: ±5 s requests land ±5 s, not re-expanded
+        // to the default increment (scan round 1).
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD or MediaSession.Feature.SEEK_BACKWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 100.0, 1.0))
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.seekBy(5000))
+        verify { mediaSession.seekTo(105.0, false) }
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.seekBy(-5000))
+        verify { mediaSession.seekTo(95.0, false) }
+    }
+
+    @Test
     fun `seek without published position is a no-op — a baseless relative seek is noise, not input`() {
         mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onActivated(session, mediaSession)

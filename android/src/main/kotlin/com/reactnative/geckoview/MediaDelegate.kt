@@ -26,7 +26,11 @@ class MediaDelegate(
     // Null disables the platform bridge. Injectable because Robolectric
     // cannot construct framework media sessions — production always takes
     // the default.
-    private val platformSessionFactory: ((Context, GeckoMediaPlayer) -> androidx.media3.session.MediaSession)? = DEFAULT_PLATFORM_SESSION_FACTORY
+    private val platformSessionFactory: ((Context, GeckoMediaPlayer) -> androidx.media3.session.MediaSession)? = DEFAULT_PLATFORM_SESSION_FACTORY,
+    // Wall-clock seam for position extrapolation — production always takes
+    // the default; SystemClock is not controllable under Robolectric. Same
+    // pattern as GeckoMediaPlayer's clock.
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 ) : MediaSession.Delegate {
 
     // The application's AudioManager, not one scoped to the view's Activity:
@@ -63,6 +67,11 @@ class MediaDelegate(
     internal data class MediaSessionState(
         var features: Long = 0,
         var positionState: MediaSession.PositionState? = null,
+        // Wall-clock reception time of that snapshot (elapsedRealtime). The
+        // snapshot alone is a lagging position: extrapolating without it
+        // makes long-playback forward seeks land behind the element — a
+        // forward seek that rewinds (scan round 1).
+        var positionStateRealtimeMs: Long = 0,
         var fullscreen: Boolean = false,
         var elementMetadata: MediaSession.ElementMetadata? = null,
         var audioSessionType: String? = null,
@@ -355,6 +364,7 @@ class MediaDelegate(
         // Evented, never polled: GeckoView emits on transitions, so position
         // reporting carries no idle cost (PRD F3).
         stateFor(mediaSession).positionState = positionState
+        stateFor(mediaSession).positionStateRealtimeMs = clock()
         invalidatePlatformState()
         val params = Arguments.createMap().apply {
             putString("action", "positionstate")
@@ -647,9 +657,9 @@ class MediaDelegate(
             // lost — Gecko never delivers them anyway — and seek quality
             // tracks how freshly the page publishes position state.
             TransportCommandKind.SEEK_FORWARD ->
-                if (!seekRelative(active, +SEEK_RELATIVE_INCREMENT_S)) return false
+                if (!seekRelative(active, (command.deltaMs ?: (SEEK_RELATIVE_INCREMENT_S * 1000).toLong()) / 1000.0)) return false
             TransportCommandKind.SEEK_BACK ->
-                if (!seekRelative(active, -SEEK_RELATIVE_INCREMENT_S)) return false
+                if (!seekRelative(active, (command.deltaMs ?: (-SEEK_RELATIVE_INCREMENT_S * 1000).toLong()) / 1000.0)) return false
             TransportCommandKind.NEXT_TRACK -> active.nextTrack()
             TransportCommandKind.PREVIOUS_TRACK -> active.previousTrack()
             // Exact, never fast: a one-shot absolute seek is the user naming
@@ -670,9 +680,21 @@ class MediaDelegate(
      * is finite; live/unbounded streams clamp only the lower end.
      */
     private fun seekRelative(active: MediaSession, deltaSeconds: Double): Boolean {
-        val ps = mediaSessionStates[active]?.positionState ?: return false
+        val state = mediaSessionStates[active] ?: return false
+        val ps = state.positionState ?: return false
+        // Extrapolate to NOW before adding the delta: the snapshot is a
+        // lagging position, and gecko publishes on transitions rather than
+        // continuously. Playing media advances at playbackRate; paused media
+        // stands still — the same anchoring rule GeckoMediaPlayer uses for
+        // the launcher scrubber, for the same reason.
+        val base = if (playingMediaSessions.contains(active)) {
+            val elapsedS = (clock() - state.positionStateRealtimeMs) / 1000.0
+            ps.position + elapsedS * ps.playbackRate
+        } else {
+            ps.position
+        }
         val duration = ps.duration
-        var target = ps.position + deltaSeconds
+        var target = base + deltaSeconds
         if (target < 0.0) target = 0.0
         if (duration.isFinite() && duration > 0.0 && target > duration) target = duration
         active.seekTo(target, false)
