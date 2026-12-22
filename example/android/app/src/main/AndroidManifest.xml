@@ -9,6 +9,7 @@
       android:allowBackup="false"
       android:networkSecurityConfig="@xml/network_security_config"
       android:theme="@style/AppTheme">
+      <uses-library android:name="android.car" android:required="false" />
       <activity
         android:name=".MainActivity"
         android:label="@string/app_name"
@@ -19,6 +20,16 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
+        <!-- Distraction-optimized so the activity stays foreground on AAOS
+             while UX restrictions are active — which is exactly what makes
+             the playback-restriction contract demonstrable: the platform
+             only checks this declaration, and the library's enforcement
+             (driven by CarUxRestrictionWiring) is what makes the promise
+             true for gecko content. A production host must make its own
+             distraction-optimization assessment; see
+             docs/DESIGN-playback-restriction-contract.md. On phones the
+             meta-data is inert. -->
+        <meta-data android:name="distractionOptimized" android:value="true" />
       </activity>
       <activity android:name="com.facebook.react.devsupport.DevSettingsActivity" />
     </application>

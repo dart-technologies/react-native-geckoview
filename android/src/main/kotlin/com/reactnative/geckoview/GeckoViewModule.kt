@@ -116,7 +116,6 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     @ReactMethod
     fun reload(sessionKey: String) {
-        if (!GeckoSessionManager.isPlaybackAllowed()) return
         // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
         // thread, and React calls this on the native-modules thread. The
         // commands themselves are @AnyThread; the gate is not.
@@ -125,7 +124,6 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     @ReactMethod
     fun goBack(sessionKey: String) {
-        if (!GeckoSessionManager.isPlaybackAllowed()) return
         // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
         // thread, and React calls this on the native-modules thread. The
         // commands themselves are @AnyThread; the gate is not.
@@ -134,7 +132,6 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     @ReactMethod
     fun goForward(sessionKey: String) {
-        if (!GeckoSessionManager.isPlaybackAllowed()) return
         // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
         // thread, and React calls this on the native-modules thread. The
         // commands themselves are @AnyThread; the gate is not.
@@ -149,11 +146,20 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     // hosts observe no behavioral split.
 
     private fun mediaTransport(sessionKey: String, command: TransportCommand, promise: Promise) {
-        if (!GeckoSessionManager.isPlaybackAllowed()) {
-            promise.reject(GeckoSessionManager.PLAYBACK_RESTRICTED, GeckoSessionManager.PLAYBACK_RESTRICTED_MESSAGE)
-            return
-        }
         UiThreadUtil.runOnUiThread {
+            // The gate is checked on the UI thread, at execution time — not
+            // at receipt. A receipt-time check races restriction activation:
+            // driving can start while the command is in flight between the
+            // check and this block, and the command would execute unrestricted
+            // (review round 1, "queued seeks ignore driving restrictions").
+            // Check and act are both serialized here, and enforcement pausing
+            // is too, so either ordering of the two is consistent: transport
+            // first means the pause catches whatever started; pause first
+            // means this check rejects.
+            if (!GeckoSessionManager.isPlaybackAllowed()) {
+                promise.reject(GeckoSessionManager.PLAYBACK_RESTRICTED, GeckoSessionManager.PLAYBACK_RESTRICTED_MESSAGE)
+                return@runOnUiThread
+            }
             val session = GeckoSessionManager.getOpenSession(sessionKey)
             if (session == null) {
                 promise.reject("SESSION_NOT_FOUND", "No open session for key: $sessionKey")
@@ -214,9 +220,56 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     fun mediaPreviousTrack(sessionKey: String, promise: Promise) =
         mediaTransport(sessionKey, TransportCommand.PREVIOUS_TRACK, promise)
 
+    // --- Playback restriction control (v0.4 pause-preserve contract) ---
+    // The gate is runtime-global, so the honest shapes are module-level.
+    // Native car wiring writes GeckoSessionManager directly with
+    // SOURCE_HOST_NATIVE; writes here are attributed host-js. Both reach
+    // the same state and the same transition event.
+
+    @ReactMethod
+    fun setPlaybackAllowed(allowed: Boolean) {
+        GeckoSessionManager.setPlaybackAllowed(allowed, GeckoSessionManager.SOURCE_HOST_JS)
+    }
+
+    @ReactMethod
+    fun isPlaybackAllowed(promise: Promise) {
+        promise.resolve(GeckoSessionManager.isPlaybackAllowed())
+    }
+
+    // NativeEventEmitter (the JS playback-restriction subscription) probes
+    // for these on the native module; without them it warns in dev.
+    @ReactMethod
+    fun addListener(eventName: String) {
+        // Global events are emitted regardless of subscription count — the
+        // emitter is a broadcast channel, and listener bookkeeping would buy
+        // nothing but a divergent teardown race.
+    }
+
+    @ReactMethod
+    fun removeListeners(count: Int) {
+        // See addListener.
+    }
+
+    /**
+     * GeckoSessionManager transition notification. Emitted as a global
+     * (DeviceEventManager) event rather than a view event: the gate is
+     * runtime-global and the primary deployment shape is native car wiring
+     * writing while host JS reacts — view-scoped props can't represent it.
+     */
+    internal fun onPlaybackRestrictionChanged(allowed: Boolean, source: String) {
+        val params = Arguments.createMap().apply {
+            putBoolean("allowed", allowed)
+            putString("source", source)
+        }
+        try {
+            sendEvent("onPlaybackRestrictionChanged", params)
+        } catch (e: Exception) {
+            GeckoLog.w(TAG, "Failed to emit restriction change", e)
+        }
+    }
+
     @ReactMethod
     fun stop(sessionKey: String) {
-        if (!GeckoSessionManager.isPlaybackAllowed()) return
         // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
         // thread, and React calls this on the native-modules thread. The
         // commands themselves are @AnyThread; the gate is not.
@@ -239,7 +292,6 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     @ReactMethod
     fun loadUrl(sessionKey: String, url: String) {
-        if (!GeckoSessionManager.isPlaybackAllowed()) return
         if (!isSafeLoadUrl(url)) {
             GeckoLog.d(TAG, "Rejecting loadUrl with disallowed scheme")
             return
@@ -250,7 +302,6 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     @ReactMethod
     fun setUserAgent(sessionKey: String, userAgent: String) {
-        if (!GeckoSessionManager.isPlaybackAllowed()) return
         // Same threading contract as the navigation commands.
         UiThreadUtil.runOnUiThread {
             val session = openSession(sessionKey) ?: return@runOnUiThread
@@ -470,10 +521,6 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     @ReactMethod
     fun captureSnapshot(sessionKey: String, promise: Promise) {
-        if (!GeckoSessionManager.isPlaybackAllowed()) {
-            promise.reject(GeckoSessionManager.PLAYBACK_RESTRICTED, GeckoSessionManager.PLAYBACK_RESTRICTED_MESSAGE)
-            return
-        }
         // GeckoView's ScreenshotBuilder.capture asserts the UI thread, and React
         // calls this on the native-modules thread. The capture's GeckoResult
         // also settles on the UI thread, so the promise settles from there.
@@ -487,10 +534,6 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     }
 
     private fun captureSnapshotOnUiThread(sessionKey: String, promise: Promise) {
-        if (!GeckoSessionManager.isPlaybackAllowed()) {
-            promise.reject(GeckoSessionManager.PLAYBACK_RESTRICTED, GeckoSessionManager.PLAYBACK_RESTRICTED_MESSAGE)
-            return
-        }
         val view = GeckoSessionManager.getOpenSession(sessionKey)?.let { GeckoSessionManager.getView(it) }
 
         if (view == null) {
@@ -623,13 +666,9 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     /**
      * Why [pending] may no longer be saved, as a rejection code and message,
-     * or null. Caller holds [snapshotsLock]. A UX restriction closes sessions
-     * from a post to the UI thread, so the gate is checked as well: a save
-     * refuses from the moment it closes, as evaluations do.
+     * or null. Caller holds [snapshotsLock].
      */
     private fun refusal(pending: PendingSnapshot): Pair<String, String>? = when {
-        !GeckoSessionManager.isPlaybackAllowed() ->
-            GeckoSessionManager.PLAYBACK_RESTRICTED to GeckoSessionManager.PLAYBACK_RESTRICTED_MESSAGE
         pending.cancelled -> "VIEW_NOT_FOUND" to SNAPSHOT_SESSION_CLOSED_MESSAGE
         else -> null
     }
@@ -645,13 +684,6 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     }
 
     private fun tryEvaluateJavaScript(sessionKey: String, code: String, promise: Promise, attempt: Int) {
-        // Checked on every retry: a UX restriction that lands while the bridge
-        // is still connecting reports PLAYBACK_RESTRICTED, not a late
-        // EVAL_BRIDGE_UNAVAILABLE once the retries run out.
-        if (!GeckoSessionManager.isPlaybackAllowed()) {
-            promise.reject(GeckoSessionManager.PLAYBACK_RESTRICTED, GeckoSessionManager.PLAYBACK_RESTRICTED_MESSAGE)
-            return
-        }
         // A closed or never-opened session has no bridge to wait for: reject
         // now instead of polling, and never rebuild the session from here.
         if (GeckoSessionManager.getOpenSession(sessionKey) == null) {
@@ -663,8 +695,8 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
         val controller = GeckoRuntimeManager.getWebExtensionController()
         // Returns true once the bridge owns `promise`: the request is queued on
-        // the port (its pendingEval settles it), or a restriction that raced in
-        // already rejected it. A false return means no port yet for this session.
+        // the port and its pendingEval settles it. A false return means no
+        // port yet for this session.
         if (controller != null && controller.evaluateJavaScript(sessionKey, code, promise)) {
             return
         }
@@ -850,8 +882,8 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
 
     /**
      * [GeckoSessionManager] calls this on the UI thread just before it closes
-     * the session for [sessionKey], through closeSession, shutdown, or the UX
-     * restriction closing every session. GeckoView closing a session itself,
+     * the session for [sessionKey], through closeSession or shutdown.
+     * GeckoView closing a session itself,
      * when its content process dies, isn't reported: that session's snapshots
      * go when the pool closes it or when they pass the TTL.
      */

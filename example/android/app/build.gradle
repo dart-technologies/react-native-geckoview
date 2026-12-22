@@ -19,6 +19,12 @@ react {
 
 android {
     namespace "com.reactnative.geckoview.example"
+    // AAOS reference wiring: the car system library is compile-time only
+    // (it ships in the SDK platform's optional dir); runtime availability is
+    // detected per device — the manifest declares it required="false", so
+    // the same APK installs on phones.
+    useLibrary 'android.car'
+
     def engine = new groovy.json.JsonSlurper().parse(rootProject.file("../../android/versions.json"))
     compileSdkVersion "android-${engine.compileSdk}.${engine.compileSdkMinor}"
     ndkVersion rootProject.ext.ndkVersion

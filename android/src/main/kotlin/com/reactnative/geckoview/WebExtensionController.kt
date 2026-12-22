@@ -176,15 +176,8 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
             )
         }
         pendingEval[requestId] = PendingEval(port, promise, timeout)
-        // Checked after the entry is visible, so either this sees a UX
-        // restriction or the restriction's rejectAllPendingEvals sees the entry.
-        if (!GeckoSessionManager.isPlaybackAllowed()) {
-            pendingEval.remove(requestId)?.promise?.reject(
-                GeckoSessionManager.PLAYBACK_RESTRICTED,
-                GeckoSessionManager.PLAYBACK_RESTRICTED_MESSAGE,
-            )
-            return true
-        }
+        // Eval is host control, not playback: the UX restriction does not
+        // gate it (pause-preserve — docs/DESIGN-playback-restriction-contract.md).
         timeoutHandler.postDelayed(timeout, EVAL_TIMEOUT_MS)
         return try {
             port.postMessage(JSONObject().apply {
@@ -544,7 +537,7 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
 
     /**
      * Settles every in-flight evaluation, e.g. with PLAYBACK_RESTRICTED when a
-     * UX restriction is about to close all sessions.
+     * shutdown is about to close all sessions.
      */
     fun rejectAllPendingEvals(code: String, message: String) {
         rejectPending(code, message) { true }
