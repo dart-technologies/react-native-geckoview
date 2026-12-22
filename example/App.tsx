@@ -372,12 +372,25 @@ function BrowserApp(): React.JSX.Element {
     // the e2e suite exercises interception; the toggle exists so the same
     // suite can verify keys pass through when the feature is disabled.
     const [dpadTransport, setDpadTransport] = useState<boolean>(true);
+    // A2 reference wiring: host-supplied artwork. Default ON — the reference
+    // flow re-supplies riding every metadata event with a guard binding the
+    // track identity, the documented catalog-host pattern. The toggle exists
+    // so e2e can verify invariant A (the track-boundary drop) without the
+    // re-supply racing the assertion.
+    const [artworkSupply, setArtworkSupply] = useState<boolean>(true);
     // Eight toolbar buttons at 40dp plus gaps and padding exceed a narrow
     // phone's width before the address field gets any — on screens under
     // 500dp the action buttons move to a second row so the field stays
     // usable. 500dp is the breakpoint: buttons+gaps+padding measure ~376dp
     // and a usable field needs at least ~120dp.
-    const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+    // The materialized reference artwork — written by MainActivity at
+// startup into the app's filesDir. The constant is stable because the
+// example owns its application id; a production host would resolve its
+// own catalog locations.
+const REFERENCE_ARTWORK_URI =
+'file:///data/data/com.reactnative.geckoview.example/files/reference-artwork.png';
+
+const { width: windowWidth, height: windowHeight } = useWindowDimensions();
     const narrowLayout = windowWidth < 500;
     const [eventLog, setEventLog] = useState<string[]>([]);
     const [evalInput, setEvalInput] = useState<string>('1+1');
@@ -697,7 +710,7 @@ function BrowserApp(): React.JSX.Element {
     }, [isInputFocused, logEvent]);
 
     const handleMediaAction = useCallback((e: { nativeEvent: MediaSessionActionPayload }) => {
-        const { action, title, artist, position, duration, playbackRate, command } = e.nativeEvent;
+        const { action, title, artist, album, position, duration, playbackRate, command } = e.nativeEvent;
         console.log('🎵 Media action:', action);
         // Positionstate events stream at media cadence; logging each one
         // would flood the ring buffer other suites assert against. The
@@ -712,7 +725,27 @@ function BrowserApp(): React.JSX.Element {
         if (action === 'positionstate' && position != null) {
             setMediaPosition({ position, duration: duration || 0, playbackRate: playbackRate || 1 });
         }
-    }, [logEvent]);
+        // A2 reference host behavior: re-supply artwork riding each metadata
+        // event, guarded by the track identity the event itself carries. The
+        // library drops artwork at the boundary (invariant A) and this supply
+        // lands in the same event turn — the zero-flicker catalog-host flow
+        // the design's guard semantics exist for. Host-controlled input: the
+        // bytes ship with the app; nothing page-derived ever enters this uri.
+        if (action === 'metadata' && artworkSupply) {
+            geckoRef.current?.setMediaArtwork({
+                uri: REFERENCE_ARTWORK_URI,
+                guard: {
+                    ...(title != null ? { title } : {}),
+                    ...(artist != null ? { artist } : {}),
+                    ...(album != null ? { album } : {}),
+                },
+            }).then(({ applied }) => {
+                logEvent(`artwork supplied applied=${applied}`);
+            }).catch((err) => {
+                logEvent(`artwork supply failed ${err?.code ?? 'error'}`);
+            });
+        }
+    }, [logEvent, artworkSupply]);
 
     // Prompt handlers
     const handleAlert = useCallback((e: { nativeEvent: PromptNativeEvent }) => {
@@ -924,6 +957,15 @@ function BrowserApp(): React.JSX.Element {
                 onPress={() => setDpadTransport(v => !v)}
                 theme={theme}
                 active={dpadTransport}
+            />
+
+            {/* Artwork Supply Toggle (A2) */}
+            <IconButton
+                testID="artwork-supply-button"
+                icon="\u{1F3A8}"
+                onPress={() => setArtworkSupply(v => !v)}
+                theme={theme}
+                active={artworkSupply}
             />
 
             {/* Dev Tools Toggle */}
