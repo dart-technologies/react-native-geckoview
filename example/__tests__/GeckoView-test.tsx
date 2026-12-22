@@ -72,4 +72,38 @@ describe('GeckoView Component', () => {
         ref.current!.setCookieBannerMode(2);
         expect(geckoModule.setCookieBannerMode).toHaveBeenCalledWith(2);
     });
+
+    it('routes imperative media methods to the native module with the session key', async () => {
+        const ref = React.createRef<GeckoViewRef>();
+        renderer.act(() => {
+            renderer.create(<GeckoView ref={ref} sessionKey={fixtures.sessionKeys.default} />);
+        });
+
+        const geckoModule = NativeModules.GeckoViewModule as GeckoViewModuleMock;
+
+        await ref.current!.mediaPlay();
+        expect(geckoModule.mediaPlay).toHaveBeenCalledWith(fixtures.sessionKeys.default);
+
+        await ref.current!.mediaPause();
+        expect(geckoModule.mediaPause).toHaveBeenCalledWith(fixtures.sessionKeys.default);
+
+        await ref.current!.mediaStop();
+        expect(geckoModule.mediaStop).toHaveBeenCalledWith(fixtures.sessionKeys.default);
+
+        await ref.current!.mediaSeekTo(15000);
+        expect(geckoModule.mediaSeekTo).toHaveBeenCalledWith(fixtures.sessionKeys.default, 15000);
+
+        await ref.current!.mediaSeekBy(-5000);
+        expect(geckoModule.mediaSeekBy).toHaveBeenCalledWith(fixtures.sessionKeys.default, -5000);
+
+        await ref.current!.mediaNextTrack();
+        expect(geckoModule.mediaNextTrack).toHaveBeenCalledWith(fixtures.sessionKeys.default);
+
+        await ref.current!.mediaPreviousTrack();
+        expect(geckoModule.mediaPreviousTrack).toHaveBeenCalledWith(fixtures.sessionKeys.default);
+
+        // The promise-returning contract: callers chain on these, so the
+        // wrappers must surface the native promise rather than swallow it.
+        expect(ref.current!.mediaPlay()).toBeInstanceOf(Promise);
+    });
 });
