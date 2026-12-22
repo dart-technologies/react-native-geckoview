@@ -689,6 +689,15 @@ function BrowserApp(): React.JSX.Element {
         // being stolen. And it costs nothing: the budget counts retries
         // actually attempted, so a suppressed retry leaves the key unspent
         // for when the session genuinely returns.
+        //
+        // Known limitation, accepted deliberately: a redirect TARGET that
+        // fails before committing names the target URI in the error while
+        // intent still names the original — the retry is skipped though no
+        // newer navigation started. Correct correlation needs redirect-chain
+        // tracking in the native delegate (navigation identifiers), which is
+        // library-layer machinery disproportionate to an example convenience:
+        // the failure direction is a skipped automatic retry with the error
+        // honestly surfaced — the pre-convenience behavior — never a hijack.
         if (key && !errorRecoveryAttempts.current.has(key)
             && navigationIntentRef.current?.toString() === key) {
             if (errorRecoveryAttempts.current.size >= ERROR_RECOVERY_BUDGET_CAP) {
