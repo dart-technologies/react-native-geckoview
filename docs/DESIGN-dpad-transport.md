@@ -82,6 +82,55 @@ orthogonal) and leave left/right to navigation; hosts without spatial
 navigation can map the full cluster. The library deliberately does not
 duplicate spatial navigation — composition, per the D1 decision.
 
+## 2a. Device-verified amendments (implementation complete, e2e green)
+
+Three findings from device verification reshaped the implementation —
+each verified by trace instrumentation, none visible in unit tests:
+
+### The example's chrome layout defeats view-level interception — forwarding is the reference answer
+
+The design's own caveat proved load-bearing: in the example's browser
+chrome layout, Android focus sits in the toolbar chrome (the url input
+after every navigation), so keys never travel the focus chain down to
+the browser surface — trace-verified: the view's `dispatchKeyEvent`
+never fired for injected keys at all. View-level interception covers
+exactly what §2 claims: the dominant TV/AAOS embedding where the surface
+holds focus. For chrome-heavy hosts the design promised "an optional
+forwarding helper" — it is implemented as
+`GeckoTransportView.dispatchKeyEventToActiveView(event)` and the example
+app wires it in `MainActivity.dispatchKeyEvent`. The forward evaluates
+**only the interception half** — never the view's full dispatch — so an
+unconsumed forward cannot become a second path into page content. That
+separation is the load-bearing honesty of the forwarding design.
+
+### Gecko's native seekForward/seekBackward are dead ends — implemented as position-relative seekTo
+
+Device-verified on 162.0.20261214154921: `MediaSession.seekForward()`
+dispatches into Gecko's media-control glue (`GeckoViewMediaControl.sys.mjs`
+→ `browsingContext.mediaController.seekForward()` — called with no offset
+argument although the C++ signature requires one) and the element never
+moves, through **both** entry paths (view-dispatched and the v0.3.0
+platform-session path — comparative evidence, not single-path inference).
+The command chain is correct up to the exact point the library hands off
+to Gecko; the dead link is inside platform code the library cannot patch.
+Since absolute `seekTo` is the proven-working primitive (the imperative
+surface relies on it), the `seekForward`/`seekBack` verbs are implemented
+as position-relative seeks against the delegate's tracked position state,
+±10 s (the TV-platform convention). Consequences, honestly owned: page-
+specific increments and chapter semantics are lost — Gecko never delivers
+them anyway — and seek quality tracks how freshly the page publishes
+position state. A page that never publishes position gets no relative
+seek — a baseless relative seek is noise, not input.
+
+### First-press absorption is platform reality, not a defect
+
+The first DPAD DOWN after any touch interaction is absorbed by Android's
+touch-mode exit — only its UP reaches the app. Real TV/rotary users know
+this as the first-press focus wake. The e2e harness primes with a
+sacrificial unmapped press before each key under test; production users
+are unaffected because physical-remote usage is exactly the non-touch
+modality.
+
 ## 3. Non-goals and boundaries
 
 - **No synthetic focus manipulation.** The library never tries to "fix"

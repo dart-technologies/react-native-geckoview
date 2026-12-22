@@ -88,6 +88,67 @@ await geckoRef.current?.sendWebExtensionMessage(
 );
 ```
 
+### D-pad Media Transport (Android TV / AAOS remote control)
+
+`transportKeyMap` makes remote-control transport keys work regardless of
+where page focus sits: while media is active, mapped keys are consumed
+before page dispatch and executed as media transport — the same path
+platform media keys travel, so the playback-restriction gate applies
+unchanged. While nothing plays, every key passes through untouched —
+center stays the page's activation affordance exactly when it should.
+
+```jsx
+<GeckoView
+  ref={geckoRef}
+  source={{ uri: 'https://example.com' }}
+  transportKeyMap={{
+    dpadCenter: 'togglePlayPause',
+    enter: 'togglePlayPause',
+    dpadLeft: 'seekBack',
+    dpadRight: 'seekForward',
+  }}
+/>
+```
+
+**Keys** (semantic names — Android keycodes never cross the bridge):
+`dpadCenter`, `enter`, `dpadUp`/`Down`/`Left`/`Right`, `navigateNext`/
+`navigatePrevious` (rotary rotation), `nudgeUp`/`Down`/`Left`/`Right`
+(rotary nudges). **Verbs**: `togglePlayPause`, `play`, `pause`, `stop`,
+`seekForward`, `seekBack`, `nextTrack`, `previousTrack`. Unknown keys or
+verbs are dropped with a warning — a malformed map degrades to fewer
+interceptions, never a crash. Empty/absent map disables the feature
+entirely.
+
+**Seek semantics**: `seekForward`/`seekBack` seek ±10 s relative to the
+current position (the TV-platform convention). They are implemented over
+the absolute-seek primitive because Gecko's native relative-seek dispatch
+is a dead end — page-specific increments and chapter semantics are
+unreachable through Gecko, and seek quality tracks how freshly the page
+publishes position state. See `docs/DESIGN-dpad-transport.md` §2a.
+
+**Focus requirements — read this before it "doesn't work".** Interception
+lives in the view's key dispatch, so keys must *reach* the view. In the
+dominant TV/AAOS embedding (fullscreen or near-fullscreen browser surface)
+the view holds Android focus and nothing further is needed. In
+chrome-heavy layouts (toolbars, inputs), Android focus usually sits in the
+chrome and keys never arrive — forward them at the activity instead:
+
+```kotlin
+override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (GeckoTransportView.dispatchKeyEventToActiveView(event)) return true
+    return super.dispatchKeyEvent(event)
+}
+```
+
+The forward evaluates only the interception half — unconsumed keys proceed
+through normal dispatch exactly as if forwarding did not exist. The
+example app wires this in its `MainActivity` as the reference integration.
+
+**Spatial-navigation composition**: if you run the spatial-navigation
+extension, prefer mapping `dpadCenter`/`enter` only and leaving the
+directional cluster to navigation — seek keys and focus movement are a
+product decision only the host can make.
+
 ### Spatial Navigation (Android TV / D-pad)
 
 For Android TV, Automotive (AAOS), and other D-pad-driven surfaces, the
