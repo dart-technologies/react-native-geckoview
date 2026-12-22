@@ -1,0 +1,131 @@
+# Design: focus-independent D-pad media transport (B1)
+
+**Status: design for review — implementation follows on this branch.**
+Sprint v0.4.0 workstream B1, the sprint thesis: remote-control input works
+without focus or touch — D-pad/rotary transport reaches playback regardless
+of where page focus sits.
+
+## 1. The actual gap — narrower than "input doesn't work"
+
+Two input paths already work, verified in v0.3.0 and the contract work:
+
+- **Dedicated media keys** (`KEYCODE_MEDIA_PLAY_PAUSE`, `KEYCODE_MEDIA_NEXT`,
+  …) route through the OS to the platform media session regardless of
+  focus — the v0.3.0 bridge. They need nothing.
+- **Keys with unambiguous focus** reach web content through Android's
+  normal focus dispatch, as in any browser.
+
+The gap is exactly one class: **non-media keys on remotes that have no
+dedicated transport keys** — the D-pad cluster (center/left/right as the
+universal play-pause/seek affordances on TV) and rotary input — when page
+focus is ambiguous. On TV and AAOS, focus inside web content is *usually*
+ambiguous: focus may sit on a random page element, on nothing, or inside a
+scrollable region, and the key either vanishes into the page or moves focus
+the user never intended. The host's product expectation is the TV-app
+universal: while media is playing, center toggles playback and left/right
+seek — no matter where focus is.
+
+## 2. Keystone decisions
+
+### Interception point: the view, not the activity
+
+The library subclasses `GeckoView` (`GeckoView` is a regular `ViewGroup`)
+and overrides `dispatchKeyEvent`. Rationale: in the dominant embedding
+(fullscreen or near-fullscreen browser surface), the GeckoView holds
+Android focus even when *page* focus is ambiguous — so view-level
+interception covers the standard case with zero host plumbing. Hosts with
+complex multi-view layouts (rare on TV/AAOS) get an optional forwarding
+helper for their activity's `dispatchKeyEvent`; documented, not required.
+
+### Ordering: pre-dispatch, irrevocable, host-configured
+
+An intercepted key is consumed before page dispatch — the page never sees
+it. This is the only coherent semantics for focus-independence: consulting
+the page first reintroduces exactly the ambiguity the feature exists to
+kill. The consequence — intercepted keys cannot reach the page even when
+the page might have used them — is managed by configuration and gating,
+not by ordering cleverness.
+
+### Gating: interception exists only while media is active
+
+The swallow risk concentrates in one fact: `DPAD_CENTER` is also the
+click/activation key for page content. Unconditional interception would
+make page interaction impossible. The resolution: keys are intercepted
+**only while a media session is active** in the bound session — without
+active media, transport commands would no-op anyway, so intercepting
+would be pure loss. While nothing plays, every key passes through
+untouched and the feature is invisible. This one rule dissolves most of
+the ordering concern: the user only loses page keys at exactly the moment
+media transport is the surface's primary function — the TV-app-correct
+tradeoff.
+
+### Key mapping: host-configured, semantic names, empty by default
+
+The prop carries a semantic-key → transport-verb map:
+`transportKeyMap={{ dpadCenter: 'togglePlayPause', dpadLeft: 'seekBack',
+dpadRight: 'seekForward' }}` — semantic names (`dpadCenter`, `dpadUp`,
+`dpadDown`, `dpadLeft`, `dpadRight`, `enter`, `rotaryLeft`, `rotaryRight`)
+because Android keycodes must never leak into the JS contract. Verbs:
+`togglePlayPause`, `play`, `pause`, `seekForward`, `seekBack`, plus the
+track verbs for completeness. `togglePlayPause` resolves against the
+delegate's playback state at the interception point — platform-correct
+(play/pause as separate verbs can't express the remote's single button).
+
+**Empty default**: nothing is intercepted unless the host configures it.
+The spatial-navigation composition is the reason: `dpadLeft`/`dpadRight`
+as seek conflict with spatial navigation moving focus — a real product
+decision only the host can make. Guidance documented: hosts running
+spatial-navigation-geckoview typically map `dpadCenter` only (navigation
+rarely needs center-as-click while media plays, and focus movement is
+orthogonal) and leave left/right to navigation; hosts without spatial
+navigation can map the full cluster. The library deliberately does not
+duplicate spatial navigation — composition, per the D1 decision.
+
+## 3. Non-goals and boundaries
+
+- **No synthetic focus manipulation.** The library never tries to "fix"
+  page focus or inject focus-dependent behavior — interception replaces
+  the need, it doesn't patch the cause.
+- **No long-press/chorded gestures** in v1 of the surface. The map is
+  keydown-only; long-press seek-repeat is a later refinement if hosts ask.
+- **Media keys stay on the platform path.** Keys the OS routes to the
+  media session never need this feature; the prop does not re-intercept
+  them, and hosts should not map keycodes the platform already delivers.
+- **No interception while restricted.** Intercepted transport rides the
+  identical execution path as every other transport command — the
+  playback-restriction gate applies unchanged (a D-pad press while
+  driving is exactly a media key press while driving).
+
+## 4. Implementation shape preview
+
+- `GeckoTransportView : GeckoView` overriding `dispatchKeyEvent`:
+  resolve semantic key → verb against the prop-supplied map; if unmapped
+  or media inactive, `super`. Intercepted: resolve toggle against
+  delegate state, dispatch through the *same* `executeTransportControl`
+  path platform keys ride (identical semantics, identical gate).
+- Prop plumbing through the codegen spec (`transportKeyMap` as a
+  string-keyed map — codegen-compatible shape verified at implementation
+  time; worst case it degenerates to parallel arrays, documented).
+- Example app: mapping toggle in the UI so the e2e suite can exercise
+  both states; detox coverage: inject `KEYCODE_DPAD_CENTER` with media
+  playing while page focus sits on an input element — playback pauses,
+  and the input element never receives a character/click (the
+  non-vacuity pair: with the prop off, the same keypress reaches the
+  page).
+- Rotary mapping constants resolve in B2's verification; the semantic
+  names `rotaryLeft`/`rotaryRight` exist in the contract now so hosts
+  don't wait.
+
+## 5. Open questions for review
+
+1. Should interception require *playing* rather than *active* media?
+   (Recommendation: active — a paused stream is exactly when the user
+   reaches for the remote; requiring playing would make resume
+   impossible, the worst of both worlds.)
+2. Is view-level enough, or must the activity helper ship in the same
+   version? (Recommendation: ship both — the helper is ~20 lines and the
+   multi-view-layout host exists today in the kiosk segment.)
+3. Should `togglePlayPause` when nothing has ever played be a no-op or a
+   play? (Recommendation: no-op — media inactive means no interception at
+   all per the gating rule, so the question never arises in practice;
+   documented for the edge where activation races the keypress.)
