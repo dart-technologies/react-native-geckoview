@@ -6,6 +6,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Vehicle UX restrictions — pause-preserve contract (breaking)
+
+- **BREAKING for automotive integrators**: the playback gate no longer
+  closes sessions. Restriction now pauses active media (position preserved)
+  and pauses back anything that starts while restricted — navigation, eval,
+  snapshots, session binding, and page load are all unaffected, and lifting
+  never requires a remount. Hosts relying on close-semantics for teardown
+  must implement their own. See docs/DESIGN-playback-restriction-contract.md.
+- New control surface: `setPlaybackAllowed(allowed)` and
+  `isPlaybackAllowed()` module methods (the gate is runtime-global), plus
+  `addPlaybackRestrictionListener` — transitions emit `{ allowed, source }`
+  with the write attributed `host-native`/`host-js`, so JS can react to
+  native car wiring it didn't write. Native integrators can keep writing
+  `GeckoSessionManager.setPlaybackAllowed` directly.
+- Failure honesty: enforcement pauses and swallowed transport commands log
+  a throttled release-visible warning — the pre-v0.4 blank-white-silence on
+  unwired automotive hosts is impossible by construction.
+- Example app: reference CarUxRestrictions wiring (compile-time-only
+  android.car, parked → playback allowed) — the integration automotive
+  hosts copy. On the AAOS emulator the lane now passes as correct behavior.
+
 ### Media session platform bridge
 
 - Bridge the page's Media Session API both ways. Page state flows out to
