@@ -1918,6 +1918,45 @@ class GeckoViewModuleTest {
         verify(exactly = 0) { promise.resolve(any()) }
     }
 
+    @Test
+    fun `sendWebExtensionMessage rejects non-object payloads with their own error`() {
+        // Error-attribution pin: a malformed payload is a host bug, not a
+        // connectivity problem — it must not surface as
+        // WEB_EXTENSION_PORT_UNAVAILABLE, which would send the host hunting
+        // for a phantom port issue. And it must short-circuit before the
+        // port lookup: no transport work happens for a payload that cannot
+        // cross it.
+        mockkObject(GeckoRuntimeManager)
+        val controller: WebExtensionController = mockk(relaxed = true)
+        every { GeckoRuntimeManager.getWebExtensionController() } returns controller
+
+        for (bad in listOf("hello", "[1,2]", "42", "")) {
+            val promise: Promise = mockk(relaxed = true)
+            newModule().sendWebExtensionMessage("s", "ext@x", bad, promise)
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            verify { promise.reject("INVALID_WEB_EXTENSION_MESSAGE", any<String>()) }
+            verify(exactly = 0) { promise.resolve(any()) }
+        }
+        verify(exactly = 0) { controller.sendMessage(any(), any(), any()) }
+    }
+
+    @Test
+    fun `sendWebExtensionMessage passes valid object payloads through to the controller`() {
+        mockkObject(GeckoRuntimeManager)
+        val controller: WebExtensionController = mockk(relaxed = true)
+        val payload = """{"type":"configUpdate","config":{"boundaryScrollBehavior":"exit"}}"""
+        every { controller.sendMessage("s", "spatial-navigation@geckoview.dev", payload) } returns true
+        every { GeckoRuntimeManager.getWebExtensionController() } returns controller
+
+        val promise: Promise = mockk(relaxed = true)
+        newModule().sendWebExtensionMessage("s", "spatial-navigation@geckoview.dev", payload, promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { controller.sendMessage("s", "spatial-navigation@geckoview.dev", payload) }
+        verify { promise.resolve(null) }
+    }
+
     // ========== installWebExtension ==========
 
     @Test
