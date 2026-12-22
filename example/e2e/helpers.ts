@@ -95,12 +95,37 @@ let evalNonce = 0;
  * bridge runs in page context with xray vision: DOM builtins are readable,
  * page expandos are not — use element properties, never page globals.
  */
+/**
+ * Fire-and-forget eval for scripts whose success destroys the bridge
+ * itself: a fullscreen-triggering request unmounts the devtools panel
+ * mid-readback, so no result-reading variant can ever observe it. Types
+ * and taps, then returns without waiting — correctness is the caller's
+ * to assert on whatever the script was meant to cause.
+ */
+export async function evalFire(expr: string): Promise<void> {
+    await element(by.id('eval-input')).replaceText(expr);
+    await element(by.id('eval-run-button')).tap();
+}
+
 export async function evalOnce(expr: string): Promise<string> {
     const nonce = ++evalNonce;
     const script = `String(${expr}) + "|" + ${nonce}`;
     await element(by.id('eval-input')).replaceText(script);
     for (let attempt = 0; attempt < 4; attempt++) {
-        await element(by.id('eval-run-button')).tap();
+        try {
+            await element(by.id('eval-run-button')).tap();
+        } catch (e) {
+            // The media bar's appearance reflows the panel and can push the
+            // eval controls out of the visible region mid-suite — activation
+            // lands whenever it lands. Re-establish reachability and retry
+            // rather than dying on what is a layout event, not a failure.
+            if (attempt < 3) {
+                await ensureEvalInputReachable();
+                await element(by.id('eval-input')).replaceText(script);
+                continue;
+            }
+            throw e;
+        }
         const deadline = Date.now() + 6000;
         while (Date.now() < deadline) {
             try {
@@ -167,7 +192,7 @@ export async function ensureEvalInputReachable() {
  * cycle rather than hammering play alone. Session evidence is the media
  * bar: it renders the title text only when mediaAction events flow.
  */
-export async function establishPlayback(maxAttempts = 10): Promise<void> {
+export async function establishPlayback(maxAttempts = 4): Promise<void> {
     await openDevtools();
     await ensureEvalInputReachable();
     for (let i = 0; i < maxAttempts; i++) {
@@ -175,20 +200,22 @@ export async function establishPlayback(maxAttempts = 10): Promise<void> {
         await new Promise((r) => setTimeout(r, 700));
         const state = await evalOnce("document.getElementById('player').paused");
         if (!state.includes('false')) continue;
-        // Element playing — now the session half. Poll briefly: activation
-        // is within a second in healthy runs, and waiting longer per cycle
-        // does nothing a re-priming cycle doesn't do better.
-        for (let probe = 0; probe < 4; probe++) {
+        // Element playing — now the session half. Activation is SLOW, not
+        // absent, on a loaded emulator — measured 2-3s even in healthy runs
+        // — and the earlier pause-and-re-prime cycle was self-defeating:
+        // every re-prime tore down the in-flight activation it was meant to
+        // provoke, so nothing ever converged. Patience is the correct
+        // posture: one play, one long probe window, no interference.
+        const deadline = Date.now() + 12000;
+        while (Date.now() < deadline) {
             try {
                 const attrs: any = await element(by.id('media-info-text')).getAttributes();
                 if (typeof attrs.text === 'string' && attrs.text.includes('Hermetic Tone')) return;
             } catch { /* mid-layout — keep probing */ }
-            await new Promise((r) => setTimeout(r, 400));
+            await new Promise((r) => setTimeout(r, 500));
         }
-        // Playing but sessionless — re-prime: pause, let the teardown
-        // settle, then the loop's next play re-fires activation hooks.
-        await evalOnce("(document.getElementById('player').pause(), 1)");
-        await new Promise((r) => setTimeout(r, 400));
+        // A full window without activation is the genuinely-stuck case; only
+        // then is a fresh play() cycle worth the reset it costs.
     }
     throw new Error('playback never established despite eval-driven attempts');
 }
