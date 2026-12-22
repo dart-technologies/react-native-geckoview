@@ -491,6 +491,28 @@ const unsubscribe = addPlaybackRestrictionListener(({ allowed, source }) => {
 
 The failure-honesty guarantee: when enforcement pauses media or swallows a transport command, a throttled release-visible warning logs — blank-white-silence is impossible by construction (pages render even while restricted). Per-display restriction policy (rear-seat screens unrestricted while the driver display restricts) is **not supported**: the gate is runtime-global, documented as a v1.x evaluation.
 
+### Fullscreen — the cooperation contract
+
+Fullscreen on GeckoView is **presentation, not layout**: gecko composes the fullscreen element at the session's own size and reports the state transition — it cannot resize your view hierarchy. The library's half is the truthful state pair plus the imperative exit; the visual expansion is host cooperation, and it is deliberately yours (design rationale in `docs/DESIGN-fullscreen-cooperation.md`).
+
+```typescript
+<GeckoView
+    onFullScreen={(e) => setFullscreenActive(e.nativeEvent.fullscreen)}
+    // ...
+/>
+
+// Imperative exit — wire BACK and any product-specific exit input here:
+geckoRef.current?.exitFullscreen();
+```
+
+- **`onFullScreen`** fires on enter and on exit, with `fullscreen: true/false`. Enter can originate from the page (`element.requestFullscreen()` — subject to the platform's transient-user-activation requirement) or the media-element fullscreen control. Exits complete through the same event regardless of who initiated — page script, the imperative method, or gecko itself (e.g. media end) — so the host never tracks split brain.
+- **`exitFullscreen()`** is a no-op when the session is not fullscreen; wire it without state bookkeeping if you prefer.
+- The example app is the reference implementation: chrome hides when `fullscreenActive`, the flex layout expands the view naturally, and `BackHandler` exits fullscreen *before* any other back behavior — the Android/AAOS convention.
+
+**Enforcement interaction**: when the vehicle playback gate closes (see above), active fullscreen exits — a frozen fullscreen frame is strictly worse than a frozen inline one, because the host chrome is hidden and the user has no visible escape. Exit uses gecko's own path, so the exit event pair completes normally.
+
+**Honest boundaries**: immersive system-bar hiding is *not* part of this contract — it is activity-level chrome and belongs to the host regardless of what the library does. Picture-in-picture is a separate feature surface (C2 evaluation). And if your product wants fullscreen *without* visual expansion (kiosk layouts where the webview already fills the screen), the correct integration is to do nothing at all — the state pair is informational.
+
 ---
 
 ## 5. Performance Optimization

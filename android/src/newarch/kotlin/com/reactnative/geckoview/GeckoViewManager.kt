@@ -89,6 +89,7 @@ class GeckoViewManager :
         "topPermissionRequest" to mapOf("registrationName" to "onPermissionRequest"),
         "topWebExtensionMessage" to mapOf("registrationName" to "onWebExtensionMessage"),
         "topTitleChange" to mapOf("registrationName" to "onTitleChange"),
+        "topFullScreen" to mapOf("registrationName" to "onFullScreen"),
         "topContextMenu" to mapOf("registrationName" to "onContextMenu"),
         "topFocusExit" to mapOf("registrationName" to "onFocusExit"),
         "topContentProcessGone" to mapOf("registrationName" to "onContentProcessGone"),

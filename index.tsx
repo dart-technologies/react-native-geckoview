@@ -53,6 +53,7 @@ type NativeGeckoViewProps = GeckoViewProps & {
 interface NativeGeckoViewModule {
     configureSecurity(options: GeckoSecurityOptions): Promise<void>;
     reload(sessionKey: string): void;
+    exitFullscreen(sessionKey: string): void;
     goBack(sessionKey: string): void;
     goForward(sessionKey: string): void;
     stop(sessionKey: string): void;
@@ -260,6 +261,7 @@ const GeckoView = forwardRef<GeckoViewRef, GeckoViewProps>((props, ref) => {
         ref,
         () => ({
             reload: () => GeckoViewModule.reload(sessionKey),
+            exitFullscreen: () => GeckoViewModule.exitFullscreen(sessionKey),
             goBack: () => GeckoViewModule.goBack(sessionKey),
             goForward: () => GeckoViewModule.goForward(sessionKey),
             stop: () => GeckoViewModule.stop(sessionKey),

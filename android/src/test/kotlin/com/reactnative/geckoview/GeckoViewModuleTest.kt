@@ -1606,6 +1606,31 @@ class GeckoViewModuleTest {
     // ========== @ReactMethod navigation passthroughs ==========
 
     @Test
+    fun `exitFullscreen forwards to the session — host-driven exit path`() {
+        // The imperative half of the cooperation contract: hosts wire BACK
+        // and product exit input here; routing correctness is the whole pin.
+        mockkObject(GeckoSessionManager)
+        val session = TestHelpers.createMockGeckoSession()
+        every { GeckoSessionManager.getOpenSession("s") } returns session
+
+        newModule().exitFullscreen("s")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        verify { session.exitFullScreen() }
+    }
+
+    @Test
+    fun `exitFullscreen is a no-op for an unknown session`() {
+        // Contract: safe to call when not fullscreen OR not even open — the
+        // host never has to guard the call itself.
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.getOpenSession("missing") } returns null
+
+        newModule().exitFullscreen("missing")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        // Completing without throwing is the assertion.
+    }
+
+    @Test
     fun `reload forwards to the session`() {
         mockkObject(GeckoSessionManager)
         val session = TestHelpers.createMockGeckoSession()

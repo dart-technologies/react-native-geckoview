@@ -61,6 +61,22 @@ class GeckoViewContentDelegate(
         module.sendViewEvent(viewId, "onContextMenu", params)
     }
 
+    /**
+     * The page moved an element into or out of fullscreen presentation —
+     * the compositor state changed, and nothing visible did: in an RN
+     * hierarchy only the host can expand the view and hide chrome. This is
+     * the cooperation contract's state channel (see
+     * docs/DESIGN-fullscreen-cooperation.md): emission is a state pair, not
+     * an edge, so a host mounting mid-fullscreen learns the truth with its
+     * next event instead of never knowing.
+     */
+    override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+        val params = Arguments.createMap().apply {
+            putBoolean("fullscreen", fullScreen)
+        }
+        module.sendViewEvent(viewId, "onFullScreen", params)
+    }
+
     override fun onCrash(session: GeckoSession) = onContentProcessGone(session, "crash")
 
     override fun onKill(session: GeckoSession) = onContentProcessGone(session, "kill")
