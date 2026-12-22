@@ -68,6 +68,11 @@ await geckoRef.current?.setEnhancedTrackingProtectionLevel(2); // rejects on inv
 - `installWebExtension(path)`, `sendWebExtensionMessage(extensionId, json)`
 - `resolvePrompt(promptId, confirmed, text, auth)`
 - `captureSnapshot(sessionKey)`
+- `mediaPlay/mediaPause/mediaStop(sessionKey)`, `mediaSeekTo(sessionKey, positionMs)`,
+  `mediaSeekBy(sessionKey, deltaMs)`, `mediaNextTrack/mediaPreviousTrack(sessionKey)` —
+  the imperative media API rides the same feature-gated control path as platform
+  media keys; `interceptedMediaCommands` lets the host intercept platform
+  transport. See docs/ADVANCED.md section 4.
 
 ## Test Utilities
 
@@ -99,8 +104,8 @@ you override them, preserve the promise-returning contract or
 | Platform | Tests | Est. Coverage |
 |----------|-------|---------------|
 | JavaScript | 285 | ~85% |
-| Kotlin | 425+ per variant (2 skipped) | ~80% |
-| E2E | 27 across 10 suites | Integration |
+| Kotlin | 608 per variant | ~80% |
+| E2E | 33 across 11 suites | Integration |
 
 Kotlin suite runs under both `testDebugUnitTest` and `testReleaseUnitTest`;
 the release-variant assertion pass is where the runtime-config regression
