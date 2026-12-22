@@ -198,6 +198,16 @@ do not rediscover them.
   `navigator.userActivation.hasBeenActive` — fullscreen and other
   activation-gated paths must use real user-gesture surfaces in the
   fixture (e.g. a real button the test taps) or the documented pref seam.
+- **Toggling `interceptedMediaCommands` before navigation poisons media
+  activation** — observed deterministically in the interception suite
+  (4/4 establishment failures with the pre-navigation toggle tap, instant
+  conversion without it). The prop application itself is a benign field
+  assignment (`onAfterUpdateTransaction`); the mechanism is genuinely
+  open (prop timing vs tap interaction vs activation interference). The
+  suite now enables interception after establishment — its subject is key
+  events once interception is active, which never required it during
+  establishment. Hosts enabling interception before media exists are a
+  plausible embedding shape, so root-causing this is a real follow-up.
 - **Window focus is an oracle input, not a given.** Fresh boots can leave
   `mCurrentFocus=null` or an ANR dialog holding focus; espresso then
   fails every interaction with "root of the view hierarchy ... window

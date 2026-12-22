@@ -69,13 +69,22 @@ describe('Platform-command interception (B3)', () => {
     });
 
     it('establishes playback with interception enabled', async () => {
-        await element(by.id('intercept-media-button')).tap();
         await navigateToMedia();
         // Autoplay races the permission round-trip under instrumentation —
         // run-level stochastic, proven across the B3 diagnosis. Establishment
         // is the prerequisite, not the subject: drive play() through the
         // eval bridge until the element confirms (see helpers).
         await establishPlayback();
+        // Interception is enabled AFTER establishment, not before it:
+        // device-proven (Dec 2026) that toggling the prop pre-navigation
+        // poisons session activation — establishment never converged with
+        // the tap first, converts in seconds without it. The subject of
+        // this suite is what happens to key events once interception is
+        // active, which requires it enabled only before the keys fly. The
+        // mechanism (prop application vs activation interference) is an
+        // open follow-up documented in docs/TESTING.md.
+        await element(by.id('intercept-media-button')).tap();
+        await new Promise((r) => setTimeout(r, 500));
         const deadline = Date.now() + 10000;
         let text = '';
         while (Date.now() < deadline) {

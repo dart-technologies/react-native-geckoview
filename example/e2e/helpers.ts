@@ -197,7 +197,15 @@ export async function establishPlayback(maxAttempts = 4): Promise<void> {
     await ensureEvalInputReachable();
     for (let i = 0; i < maxAttempts; i++) {
         await evalOnce("(document.getElementById('player').play(), 1)");
-        await new Promise((r) => setTimeout(r, 700));
+        // The paused flip is NOT instant — eval play is fire-and-forget and
+        // the element's playing transition lands when the pipeline starts,
+        // which stretches past a second as the emulator ages. Judging at
+        // 700ms misread in-flight plays as failed and re-firing reset the
+        // activation pipeline every time — the self-defeating loop behind
+        // most "establishment variance" this sprint (probe-proven Dec 2026:
+        // a single uninterrupted fire activates in ~1s even on a loaded
+        // emulator where the loop never converged). Patience first.
+        await new Promise((r) => setTimeout(r, 3500));
         const state = await evalOnce("document.getElementById('player').paused");
         if (!state.includes('false')) continue;
         // Element playing — now the session half. Activation is SLOW, not
