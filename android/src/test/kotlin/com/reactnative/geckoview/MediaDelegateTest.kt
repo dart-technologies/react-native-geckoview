@@ -1048,8 +1048,11 @@ class MediaDelegateTest {
         mediaDelegate.dispatchTransportCommand(TransportCommand.seekBy(5000))
         verify { mediaSession.seekTo(105.0, false) }
 
+        // The first seek's commanded target is the new anchor: the rewind
+        // measures from 105, not the stale published 100 (scan round 3 —
+        // accumulation is what makes hold-to-seek advance at all).
         mediaDelegate.dispatchTransportCommand(TransportCommand.seekBy(-5000))
-        verify { mediaSession.seekTo(95.0, false) }
+        verify { mediaSession.seekTo(100.0, false) }
     }
 
     @Test
@@ -1091,6 +1094,48 @@ class MediaDelegateTest {
 
         // Frozen at 12 after 2 s of playback; the paused minute adds nothing.
         verify { mediaSession.seekTo(22.0, false) }
+    }
+
+    @Test
+    fun `duplicate play while already playing does not discard elapsed playback`() {
+        // Scan round 3: media playing at position 10 advances for 30 s of
+        // wall time — real position ~40. A duplicate onPlay must not
+        // re-anchor the clock: the extrapolation has been legitimately
+        // counting that time, and resetting the reference would make the
+        // next forward seek land behind the element.
+        var nowMs = 100_000L
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null) { nowMs }
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 10.0, 1.0))
+        nowMs += 30_000
+        mediaDelegate.onPlay(session, mediaSession) // duplicate — no halt in between
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        // Correct: base 40 → target 50. Unguarded re-anchor: base 10 → target 20.
+        verify { mediaSession.seekTo(50.0, false) }
+    }
+
+    @Test
+    fun `consecutive seeks accumulate without waiting for republication`() {
+        // Hold-to-seek: key repeats fire faster than gecko republishes
+        // position after a seek. The commanded target becomes the new
+        // anchor, so the second repeat steps from where the first one
+        // landed instead of targeting the same position again.
+        var nowMs = 100_000L
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null) { nowMs }
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(500.0, 10.0, 1.0))
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+        verify { mediaSession.seekTo(20.0, false) }
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+        verify { mediaSession.seekTo(30.0, false) }
     }
 
     @Test

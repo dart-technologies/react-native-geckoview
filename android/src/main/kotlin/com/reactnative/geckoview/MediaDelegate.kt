@@ -235,8 +235,15 @@ class MediaDelegate(
         // held for as long as anything plays, and re-requesting for every
         // additional media element would interrupt other audio for nothing.
         val wasEmpty = playingMediaSessions.isEmpty()
-        playingMediaSessions.add(mediaSession)
-        mediaSessionStates[mediaSession]?.let { it.anchorRealtimeMs = clock() }
+        // Only a genuine halt-to-playing transition re-anchors the clock:
+        // the element is exactly at the frozen position at that instant. A
+        // duplicate play event while already playing carries no such
+        // guarantee — re-anchoring then would discard the elapsed playback
+        // the extrapolation has been legitimately counting, and the next
+        // forward seek could land behind the element (scan round 3).
+        if (playingMediaSessions.add(mediaSession)) {
+            mediaSessionStates[mediaSession]?.let { it.anchorRealtimeMs = clock() }
+        }
         playSequences[mediaSession] = ++playSequence
         invalidatePlatformState()
         // A duck in progress covers everything playing, including media that
@@ -695,7 +702,14 @@ class MediaDelegate(
             // keyframe instead of the requested time (review round 1). The
             // platform's own seek-back/forward increments are the relative
             // shape; absolute scrubs pay for precision.
-            TransportCommandKind.SEEK_TO -> active.seekTo((command.positionMs ?: 0L) / 1000.0, false)
+            TransportCommandKind.SEEK_TO -> {
+                val targetS = (command.positionMs ?: 0L) / 1000.0
+                active.seekTo(targetS, false)
+                mediaSessionStates[active]?.let {
+                    it.anchorPositionS = targetS
+                    it.anchorRealtimeMs = clock()
+                }
+            }
         }
         return true
     }
@@ -726,6 +740,8 @@ class MediaDelegate(
         if (target < 0.0) target = 0.0
         if (duration.isFinite() && duration > 0.0 && target > duration) target = duration
         active.seekTo(target, false)
+        state.anchorPositionS = target
+        state.anchorRealtimeMs = clock()
         return true
     }
 
