@@ -1,16 +1,15 @@
-import { element, by, waitFor } from 'detox';
-import { execSync } from 'child_process';
-import { launchReady, openDevtools } from './helpers';
+import { element, by } from 'detox';
+import { launchReady, establishPlayback, evalOnce } from './helpers';
 import { MEDIA_PAGE } from './testServer';
 
 /**
  * E2E artwork-override coverage (A2) — scoped to what a device can honestly
  * verify about this feature, established empirically (oracle-probe, Dec 2026):
  *
- * **Why the platform dump is not the oracle.** `dumpsys media_session` is
- * blind to artwork: the metadata line is invariant (`size=2`) across
- * no-artwork / applied / dropped states, and even title/artist never appear
- * in it — media3's framework-compat layer is deliberately sparse because
+ * **Why the platform dump is not the oracle.** `dumpsys media_session`
+ * remains a sparse oracle for artwork even after the round-1 scan fix
+ * (COMMAND_GET_METADATA advertising, which made title/artist/album visible
+ * in the dump) — artworkData never surfaces in the compat line, because
  * real consumers (AAOS launcher, SystemUI) read the media3 controller
  * protocol, not the compat metadata. Verifying media3's own propagation is
  * Google's contract, not this library's — the library's half (artworkData
@@ -26,27 +25,6 @@ import { MEDIA_PAGE } from './testServer';
  * pins themselves (invariant A, guard exactness, one-shot pending) are
  * exhaustive in MediaDelegateTest.
  */
-
-let evalNonce = 0;
-
-async function evalOnce(expr: string): Promise<string> {
-    const nonce = ++evalNonce;
-    const script = `String(${expr}) + "|" + ${nonce}`;
-    await element(by.id('eval-input')).replaceText(script);
-    for (let attempt = 0; attempt < 4; attempt++) {
-        await element(by.id('eval-run-button')).tap();
-        const deadline = Date.now() + 6000;
-        while (Date.now() < deadline) {
-            try {
-                const attrs: any = await element(by.id('eval-result')).getAttributes();
-                const text: string = attrs.text || '';
-                if (text.endsWith(`|${nonce}"`)) return text;
-            } catch { /* mid-layout */ }
-            await new Promise((r) => setTimeout(r, 300));
-        }
-    }
-    return 'unreadable';
-}
 
 async function eventLogHas(marker: string, attempts = 16): Promise<boolean> {
     for (let i = 0; i < attempts; i++) {
@@ -78,8 +56,7 @@ describe('Artwork override (A2)', () => {
         await element(by.id('url-input')).clearText();
         await element(by.id('url-input')).typeText(MEDIA_PAGE);
         await element(by.id('url-input')).tapReturnKey();
-        await waitFor(element(by.id('media-info-text'))).toBeVisible().withTimeout(40000);
-        await openDevtools();
+        await establishPlayback();
 
         // The metadata event fires on playback start; the example's reference
         // flow supplies riding it, guarded by the track identity. applied=true
