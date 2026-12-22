@@ -241,6 +241,76 @@ class GeckoMediaPlayerTest {
         assertEquals(1.0f, GeckoMediaPlayer.platformPlaybackSpeed(Double.POSITIVE_INFINITY), 0.001f)
     }
 
+    // --- C3 leg 2: live-stream duration and position sanitization ---
+
+    @Test
+    fun `infinite duration publishes nothing to the platform metadata`() {
+        activateAndPlay()
+        // Live-stream shape: duration = Infinity. Pre-fix this clamped to
+        // Long.MAX_VALUE and published a ~292-million-year duration against
+        // a live broadcast, scrubber included.
+        mediaDelegate.onPositionState(
+            session, mediaSession, TestPositionState(Double.POSITIVE_INFINITY, 10.0, 1.0)
+        )
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        assertEquals(0L, GeckoMediaPlayer.sanitizeDurationMs(Double.POSITIVE_INFINITY))
+        assertEquals(0L, GeckoMediaPlayer.sanitizeDurationMs(Double.NaN))
+        assertEquals(0L, GeckoMediaPlayer.sanitizeDurationMs(-5.0))
+        assertEquals(0L, GeckoMediaPlayer.sanitizeDurationMs(0.0))
+        assertEquals(120_000L, GeckoMediaPlayer.sanitizeDurationMs(120.0))
+    }
+
+    @Test
+    fun `negative live-edge positions clamp to zero on the platform surface`() {
+        activateAndPlay()
+        // Sliding-window live shape: position goes negative near the live
+        // edge. Platform publication clamps at zero; the raw value still
+        // reaches JS hosts (the negative edge is meaningful there).
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(Double.POSITIVE_INFINITY, -3.0, 1.0))
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        assertEquals(0L, GeckoMediaPlayer.sanitizePositionMs(-3.0))
+        assertEquals(0L, GeckoMediaPlayer.sanitizePositionMs(Double.NaN))
+        assertEquals(10_000L, GeckoMediaPlayer.sanitizePositionMs(10.0))
+    }
+
+    @Test
+    fun `extrapolation over a live stream never clamps at a phantom duration`() {
+        activateAndPlay()
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(Double.POSITIVE_INFINITY, 10.0, 1.0))
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        // Live positions extrapolate forward without a duration ceiling —
+        // the pre-fix Long.MAX_VALUE clamp was meaningless either way, the
+        // honest behavior is no ceiling at all.
+        nowMs += 5_000
+        assertTrue(player.contentPosition >= 15_000L)
+    }
+
+    @Test
+    fun `non-seekable live stream hides every seek command on the platform surface`() {
+        // C3 leg 3 pin: command availability is feature-driven, so a live
+        // stream — which gecko never declares SEEK capabilities for — must
+        // present no seek controls at all. This guards the invariant against
+        // a future refactor widening availability by duration shape.
+        activateAndPlay(MediaSession.Feature.PLAY or MediaSession.Feature.PAUSE)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(Double.POSITIVE_INFINITY, 10.0, 1.0))
+        val player = newPlayer()
+        player.onDelegateStateChanged()
+
+        assertFalse(player.availableCommands.contains(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
+        assertFalse(player.availableCommands.contains(Player.COMMAND_SEEK_BACK))
+        assertFalse(player.availableCommands.contains(Player.COMMAND_SEEK_FORWARD))
+        assertFalse(player.availableCommands.contains(Player.COMMAND_SEEK_TO_NEXT))
+        assertFalse(player.availableCommands.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
+        // Positive control: play/pause survive — live streams are pausable.
+        assertTrue(player.availableCommands.contains(Player.COMMAND_PLAY_PAUSE))
+    }
+
     // --- Round 2: interception changes refresh the platform surface ---
 
     @Test

@@ -138,8 +138,70 @@ const tryPlay = () => {
 tryPlay();
 <\/script></body></html>`;
 
+// Live-stream fixture (C3): a WAV whose data chunk declares the streaming
+// sentinel size and whose bytes never end — the closest hermetic shape to
+// a live broadcast. Gecko reads unbounded duration from exactly this shape;
+// the e2e witness asserts the Infinity premise the platform sanitization
+// is designed around. The header is the tone's with the sizes patched.
+function buildLiveHeader() {
+    const buf = Buffer.alloc(44);
+    TONE_WAV.copy(buf, 0, 0, 44);
+    buf.writeUInt32LE(0xffffffff, 4); // RIFF size unknown
+    buf.writeUInt32LE(0xffffffff, 40); // data chunk size unknown
+    return buf;
+}
+const LIVE_HEADER = buildLiveHeader();
+const LIVE_PCM = TONE_WAV.subarray(44);
+
+// The live page is the media page's minimal shape — no loop attribute:
+// a live stream has no end to loop back from.
+const LIVE_HTML = `<!doctype html><html><head><title>live</title></head>
+<body>
+<audio id="player" src="/live/stream.wav" preload="auto"></audio>
+<script>
+const player = document.getElementById('player');
+window.__liveProbe = { events: [] };
+for (const ev of ['play', 'pause', 'timeupdate', 'durationchange']) {
+    player.addEventListener(ev, () => {
+        window.__liveProbe.events.push(ev + ':' + player.duration);
+    });
+}
+window.playLive = () => player.play();
+tryPlay();
+function tryPlay() {
+    const r = player.play();
+    if (r && r.catch) r.catch(() => {});
+}
+<\/script></body></html>`;
+
 http.createServer((req, res) => {
     process.stdout.write(`req ${req.url}\n`);
+    if (req.url === '/live/stream.wav') {
+        res.writeHead(200, { 'content-type': 'audio/wav' });
+        res.write(LIVE_HEADER);
+        // Stream PCM forever at roughly real-time pace: 8 kHz 16-bit mono
+        // is 16000 bytes/sec — 4 KB every 250ms. The loop keeps tone bytes
+        // cycling; a client disconnect ends the timer.
+        const pcmChunk = 4000;
+        let offset = 0;
+        const timer = setInterval(() => {
+            for (let wrote = 0; wrote < pcmChunk; ) {
+                const slice = LIVE_PCM.subarray(offset, Math.min(offset + (pcmChunk - wrote), LIVE_PCM.length));
+                const ok = res.write(slice);
+                wrote += slice.length;
+                offset = (offset + slice.length) % LIVE_PCM.length;
+                if (!ok) break;
+            }
+        }, 250);
+        req.on('close', () => clearInterval(timer));
+        res.on('error', () => clearInterval(timer));
+        return;
+    }
+    if (req.url === '/live') {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end(LIVE_HTML);
+        return;
+    }
     if (req.url === '/media/tone.wav') {
         res.writeHead(200, {
             'content-type': 'audio/wav',
