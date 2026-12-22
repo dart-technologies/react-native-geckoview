@@ -64,7 +64,8 @@ tradeoff.
 The prop carries a semantic-key → transport-verb map:
 `transportKeyMap={{ dpadCenter: 'togglePlayPause', dpadLeft: 'seekBack',
 dpadRight: 'seekForward' }}` — semantic names (`dpadCenter`, `dpadUp`,
-`dpadDown`, `dpadLeft`, `dpadRight`, `enter`, `rotaryLeft`, `rotaryRight`)
+`dpadDown`, `dpadLeft`, `dpadRight`, `enter`, `navigateNext`,
+`navigatePrevious`, `nudgeLeft`, `nudgeRight`, `nudgeUp`, `nudgeDown`)
 because Android keycodes must never leak into the JS contract. Verbs:
 `togglePlayPause`, `play`, `pause`, `seekForward`, `seekBack`, plus the
 track verbs for completeness. `togglePlayPause` resolves against the
@@ -112,9 +113,16 @@ duplicate spatial navigation — composition, per the D1 decision.
   and the input element never receives a character/click (the
   non-vacuity pair: with the prop off, the same keypress reaches the
   page).
-- Rotary mapping constants resolve in B2's verification; the semantic
-  names `rotaryLeft`/`rotaryRight` exist in the contract now so hosts
-  don't wait.
+- Rotary mapping is AOSP-grounded, not speculative: rotation arrives as
+  `KEYCODE_NAVIGATE_NEXT` (clockwise, 261) / `KEYCODE_NAVIGATE_PREVIOUS`
+  (260) and nudges as `KEYCODE_SYSTEM_NAVIGATION_UP/DOWN/LEFT/RIGHT`
+  (280–283) — verified against both the SDK constants and
+  `CarInputService.java`. What B2 still verifies on-device: whether these
+  events actually reach the app view or are consumed upstream by the car
+  rotary service for focus navigation — the injection commands exist on
+  the emulator (`cmd car_service inject-rotary`). There are no
+  `KEYCODE_ROTATE_*` constants in Android; an earlier draft of this
+  document assumed them and was wrong.
 
 ## 5. Open questions for review
 
