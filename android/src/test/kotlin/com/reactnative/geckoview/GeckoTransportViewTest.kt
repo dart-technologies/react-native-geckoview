@@ -126,13 +126,27 @@ class GeckoTransportViewTest {
     }
 
     @Test
-    fun `key up events are never intercepted`() {
+    fun `key up for a mapped key is consumed while media is active but dispatches nothing`() {
+        // Symmetric consumption hygiene: the press was consumed, so the
+        // release must not strays into the page either — but it must never
+        // dispatch a second command.
         bindSession()
         every { delegate.hasActivatedMedia() } returns true
         view.transportKeyCodes = mapOf(KeyEvent.KEYCODE_DPAD_CENTER to "togglePlayPause")
 
-        assertFalse(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER)))
+        assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER)))
         verify(exactly = 0) { delegate.dispatchTransportCommand(any()) }
+    }
+
+    @Test
+    fun `key up falls through when media is inactive`() {
+        // The pairing boundary: with nothing active the press went to the
+        // page, so the release must too.
+        bindSession()
+        every { delegate.hasActivatedMedia() } returns false
+        view.transportKeyCodes = mapOf(KeyEvent.KEYCODE_DPAD_CENTER to "togglePlayPause")
+
+        assertFalse(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER)))
     }
 
     @Test

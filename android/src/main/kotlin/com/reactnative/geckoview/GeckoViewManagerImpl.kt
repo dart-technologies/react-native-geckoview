@@ -141,20 +141,33 @@ class GeckoViewManagerImpl {
             return
         }
         val resolved = mutableMapOf<Int, String>()
-        val iter = map.keySetIterator()
-        while (iter.hasNextKey()) {
-            val semanticKey = iter.nextKey()
-            val keyCode = GeckoTransportView.SEMANTIC_KEYCODES[semanticKey]
-            if (keyCode == null) {
-                GeckoLog.w(TAG, "transportKeyMap: unknown semantic key '$semanticKey' — dropped")
-                continue
+        try {
+            val iter = map.keySetIterator()
+            while (iter.hasNextKey()) {
+                val semanticKey = iter.nextKey()
+                val keyCode = GeckoTransportView.SEMANTIC_KEYCODES[semanticKey]
+                if (keyCode == null) {
+                    GeckoLog.w(TAG, "transportKeyMap: unknown semantic key '$semanticKey' — dropped")
+                    continue
+                }
+                // ReadableMap.getString throws on type mismatch — a malformed
+                // host config must degrade to fewer keys, never crash prop
+                // application.
+                val verb = try {
+                    map.getString(semanticKey)
+                } catch (e: Exception) {
+                    null
+                }
+                if (verb == null || verb !in GeckoTransportView.VALID_VERBS) {
+                    GeckoLog.w(TAG, "transportKeyMap: unknown verb '$verb' for '$semanticKey' — dropped")
+                    continue
+                }
+                resolved[keyCode] = verb
             }
-            val verb = map.getString(semanticKey)
-            if (verb == null || verb !in GeckoTransportView.VALID_VERBS) {
-                GeckoLog.w(TAG, "transportKeyMap: unknown verb '$verb' for '$semanticKey' — dropped")
-                continue
-            }
-            resolved[keyCode] = verb
+        } catch (e: Exception) {
+            GeckoLog.w(TAG, "transportKeyMap: malformed prop — no keys intercepted", e)
+            transportView.transportKeyCodes = emptyMap()
+            return
         }
         transportView.transportKeyCodes = resolved
     }

@@ -43,6 +43,17 @@ class GeckoTransportView(context: Context) : GeckoView(context) {
             if (verb != null && dispatchTransportVerb(verb)) {
                 return true
             }
+        } else if (event.action == KeyEvent.ACTION_UP) {
+            // Consume the release for any key whose press would intercept:
+            // a stray keyup reaching the page without its keydown is worse
+            // input hygiene than symmetric consumption, and the residual
+            // mismatch windows (activation changing mid-gesture) are rare
+            // and benign in both directions.
+            val verb = transportKeyMapLookup(event.keyCode)
+            if (verb != null) {
+                val delegate = session?.mediaSessionDelegate as? MediaDelegate
+                if (delegate != null && delegate.hasActivatedMedia()) return true
+            }
         }
         return super.dispatchKeyEvent(event)
     }
