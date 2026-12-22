@@ -16,6 +16,40 @@ class MainActivity : ReactActivity() {
     // state; a no-op everywhere else.
     CarUxRestrictionWiring.install(applicationContext)
     installReferenceArtwork()
+    applyHarnessPrefs()
+  }
+
+  /**
+   * E2e harness seam, example-scope and deliberately NOT library behavior:
+   * gecko's spec-compliant transient-activation gate for requestFullscreen
+   * cannot be satisfied by synthetic input — measured empirically on this
+   * harness (Dec 2026), neither espresso-injected taps nor `adb input tap`
+   * register in gecko's activation model at all
+   * (`navigator.userActivation.hasBeenActive` stays false through both).
+   * The gate therefore makes the fullscreen cooperation chain downstream
+   * of it untestable end to end, and the gate itself is gecko's spec
+   * behavior, not the contract under test. This pref flips exactly that
+   * one switch, on gecko's default branch so nothing persists.
+   *
+   * Production embedders should NOT copy this: real input — touch, and on
+   * TV/AAOS the activation-capable keys — satisfies the gate naturally. If
+   * a kiosk-class product genuinely needs activation-less fullscreen, that
+   * is a library-surface conversation, not a copy-paste of a test seam.
+   */
+  private fun applyHarnessPrefs() {
+    try {
+      val pref = org.mozilla.geckoview.GeckoPreferenceController.SetGeckoPreference.setBoolPref(
+        "full-screen-api.allow-trusted-requests-only",
+        false,
+        org.mozilla.geckoview.GeckoPreferenceController.PREF_BRANCH_DEFAULT,
+      )
+      org.mozilla.geckoview.GeckoPreferenceController.setGeckoPrefs(listOf(pref)).accept(
+        { },
+        { e -> android.util.Log.w("MainActivity", "harness pref rejected", e) },
+      )
+    } catch (e: Throwable) {
+      android.util.Log.w("MainActivity", "harness pref apply failed", e)
+    }
   }
 
   /**

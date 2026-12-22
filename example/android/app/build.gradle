@@ -68,6 +68,11 @@ dependencies {
     
     // GeckoView library
     implementation project(':react-native-geckoview')
+    // The harness pref seam (MainActivity.applyHarnessPrefs) calls
+    // GeckoPreferenceController directly; the library carries geckoview as
+    // implementation-scoped, so the example declares its own compile edge.
+    // Version alignment is gradle's resolution: same artifact, same graph.
+    implementation "org.mozilla.geckoview:geckoview:162.0.20261214154921"
 
     // Detox E2E Testing
     androidTestImplementation(project(path: ':detox', configuration: 'fullReleaseRuntimeElements'))

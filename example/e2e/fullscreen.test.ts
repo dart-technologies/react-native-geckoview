@@ -49,27 +49,24 @@ describe('Fullscreen cooperation (C1)', () => {
     });
 
     it('requestFullscreen hides the host chrome through the cooperation contract', async () => {
-        // Transient user activation is required for requestFullscreen —
-        // gecko implements the spec, and the rejection is observable as
-        // "TypeError: Fullscreen request denied". Activation is transient:
-        // it expires within seconds and the eval bridge's multi-tap typing
-        // dance outlives it. So the request script is PRE-STAGED into the
-        // eval input (no time pressure), then a real tap on the webview
-        // confers activation — espresso-injected input is isTrusted as far
-        // as the document is concerned — and the Run tap fires the request
-        // within the same second. Taps on RN chrome neither consume nor
-        // refresh activation, so the ordering is safe. The request target
-        // is the visible #stage container — not the zero-rendered audio
-        // element, whose lack of a rendered box is its own refusal class —
-        // and the promise is mirrored because fullscreen errors are silent
-        // otherwise.
-        const script = "(window.__fsResult='pending', document.getElementById('stage').requestFullscreen().then(()=>{window.__fsResult='resolved'},(e)=>{window.__fsResult='rejected:'+e.name+':'+e.message}), 'sent')";
-        await openDevtools();
-        await ensureEvalInputReachable();
-        await element(by.id('eval-input')).replaceText(script);
-        await element(by.id('geckoview')).tap();
-        await element(by.id('eval-run-button')).tap();
-        await new Promise((r) => setTimeout(r, 800));
+        // The request is plain eval-driven: the example's harness pref
+        // (MainActivity.applyHarnessPrefs — example-scope, documented
+        // there) removes gecko's transient-activation gate, which synthetic
+        // input can never satisfy — measured empirically, neither espresso
+        // nor adb-input taps register in gecko's activation model at all.
+        // The gate is gecko's spec behavior, not the contract under test;
+        // everything downstream of it is exactly what this suite verifies.
+        // The request target is the visible #stage container — not the
+        // zero-rendered audio element, whose lack of a rendered box is its
+        // own refusal class — and the promise is mirrored because
+        // fullscreen errors are silent otherwise.
+        const out = await evalOnce(
+            "(window.__fsResult='pending', document.getElementById('stage').requestFullscreen().then(()=>{window.__fsResult='resolved'},(e)=>{window.__fsResult='rejected:'+e.name+':'+e.message}), 'sent')"
+        );
+        if (!out.includes('sent')) {
+            throw new Error(`fullscreen request eval failed: ${out}`);
+        }
+        await new Promise((r) => setTimeout(r, 1500));
         // The promise settles within a frame or two when it settles at all.
         await new Promise((r) => setTimeout(r, 1500));
         const verdict = await evalOnce("String(window.__fsResult)");
