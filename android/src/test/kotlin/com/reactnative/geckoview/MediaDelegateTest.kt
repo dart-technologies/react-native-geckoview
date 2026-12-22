@@ -1309,4 +1309,246 @@ class MediaDelegateTest {
 
         verify(exactly = 0) { session.close() }
     }
+
+    // --- Host-supplied artwork state machine (A2) ---
+    // The contract of docs/DESIGN-artwork-override.md pinned end to end:
+    // invariant A (drop at every track-context boundary), guard exactness,
+    // one-shot pending, and the never-fetch construction rule. Metadata is
+    // final with a protected constructor; reflection builds real instances —
+    // the honest object, not a mock that could drift from GeckoView's shape.
+
+    private fun artworkMetadata(
+        title: String?, artist: String?, album: String?,
+        artwork: org.mozilla.geckoview.Image? = null
+    ): MediaSession.Metadata {
+        val ctor = Class.forName("org.mozilla.geckoview.MediaSession\$Metadata")
+            .getDeclaredConstructor(
+                String::class.java, String::class.java, String::class.java,
+                Class.forName("org.mozilla.geckoview.Image")
+            )
+        ctor.isAccessible = true
+        return ctor.newInstance(title, artist, album, artwork) as MediaSession.Metadata
+    }
+
+    private val artworkBytes = byteArrayOf(1, 2, 3, 4)
+
+    private fun activatedDelegate(): MediaDelegate {
+        val d = MediaDelegate(context, module, false, testViewId, null)
+        d.onActivated(session, mediaSession)
+        return d
+    }
+
+    @Test
+    fun `unguarded supply applies immediately against active media`() {
+        mediaDelegate = activatedDelegate()
+        val applied = mediaDelegate.setMediaArtwork(artworkBytes, null)
+        org.junit.Assert.assertTrue(applied)
+        org.junit.Assert.assertArrayEquals(artworkBytes, mediaDelegate.currentArtwork())
+    }
+
+    @Test
+    fun `invariant A - applied artwork drops at any metadata event`() {
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.setMediaArtwork(artworkBytes, null)
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", "A", "Al"))
+        org.junit.Assert.assertNull(mediaDelegate.currentArtwork())
+    }
+
+    @Test
+    fun `invariant A - applied artwork drops even when metadata strings are unchanged`() {
+        // No latching (design Q3): a duplicate metadata event for the same
+        // track still clears — re-supply rides the host's event stream.
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", "A", "Al"))
+        mediaDelegate.setMediaArtwork(artworkBytes, MediaDelegate.ArtworkGuard(title = "T"))
+        org.junit.Assert.assertNotNull(mediaDelegate.currentArtwork())
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", "A", "Al"))
+        org.junit.Assert.assertNull(mediaDelegate.currentArtwork())
+    }
+
+    @Test
+    fun `invariant A - applied artwork drops at deactivation`() {
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.setMediaArtwork(artworkBytes, null)
+        mediaDelegate.onDeactivated(session, mediaSession)
+        org.junit.Assert.assertNull(mediaDelegate.currentArtwork())
+    }
+
+    @Test
+    fun `invariant A - applied artwork drops at a new activation`() {
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.setMediaArtwork(artworkBytes, null)
+        val other: MediaSession = mockk(relaxed = true)
+        mediaDelegate.onActivated(session, other)
+        org.junit.Assert.assertNull(mediaDelegate.currentArtwork())
+    }
+
+    @Test
+    fun `artwork binding expires at a boundary even with unchanged metadata`() {
+        // Scan round 2 regression pin: the binding equality must see every
+        // invariant-A boundary, including a duplicate metadata event whose
+        // strings are identical — the triple alone cannot identity a track
+        // context, so coincidence must not keep a captured binding alive.
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", "A", "Al"))
+        val binding = mediaDelegate.activeArtworkBinding()
+        org.junit.Assert.assertNotNull(binding)
+        org.junit.Assert.assertTrue(mediaDelegate.isArtworkBindingCurrent(binding!!))
+
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", "A", "Al"))
+        org.junit.Assert.assertFalse(mediaDelegate.isArtworkBindingCurrent(binding))
+    }
+
+    @Test
+    fun `artwork binding expires at deactivation and reactivation`() {
+        mediaDelegate = activatedDelegate()
+        val binding = mediaDelegate.activeArtworkBinding()!!
+        mediaDelegate.onDeactivated(session, mediaSession)
+        org.junit.Assert.assertFalse(mediaDelegate.isArtworkBindingCurrent(binding))
+    }
+
+    @Test
+    fun `artwork binding is stable without a boundary`() {
+        // The negative control: position-only updates and quiet playback
+        // must not expire in-flight supplies — the reference re-supply flow
+        // depends on bindings surviving ordinary playback time.
+        mediaDelegate = activatedDelegate()
+        val binding = mediaDelegate.activeArtworkBinding()!!
+        org.junit.Assert.assertTrue(mediaDelegate.isArtworkBindingCurrent(binding))
+    }
+
+    @Test
+    fun `guarded supply matching current metadata applies immediately`() {
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", "A", "Al"))
+        val applied = mediaDelegate.setMediaArtwork(
+            artworkBytes, MediaDelegate.ArtworkGuard(title = "T", artist = "A")
+        )
+        org.junit.Assert.assertTrue(applied)
+        org.junit.Assert.assertArrayEquals(artworkBytes, mediaDelegate.currentArtwork())
+    }
+
+    @Test
+    fun `guarded supply mismatching current metadata pends - nothing displays`() {
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", "A", "Al"))
+        val applied = mediaDelegate.setMediaArtwork(
+            artworkBytes, MediaDelegate.ArtworkGuard(title = "Other")
+        )
+        org.junit.Assert.assertFalse(applied)
+        org.junit.Assert.assertNull(mediaDelegate.currentArtwork())
+    }
+
+    @Test
+    fun `guard matching is case-sensitive and exact`() {
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("Title", "A", "Al"))
+        val applied = mediaDelegate.setMediaArtwork(
+            artworkBytes, MediaDelegate.ArtworkGuard(title = "title")
+        )
+        org.junit.Assert.assertFalse(applied)
+    }
+
+    @Test
+    fun `guard constrains only supplied fields`() {
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", "A", "Al"))
+        val applied = mediaDelegate.setMediaArtwork(
+            artworkBytes, MediaDelegate.ArtworkGuard(album = "Al")
+        )
+        org.junit.Assert.assertTrue(applied)
+    }
+
+    @Test
+    fun `guard mismatching a null metadata field never matches`() {
+        // The publisher published no artist: a guard naming one cannot match —
+        // fail-to-none even against absence.
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("T", null, "Al"))
+        val applied = mediaDelegate.setMediaArtwork(
+            artworkBytes, MediaDelegate.ArtworkGuard(artist = "A")
+        )
+        org.junit.Assert.assertFalse(applied)
+    }
+
+    @Test
+    fun `pending supply promotes at the matching metadata event - the pre-supply flow`() {
+        // Launcher-host flow: the host knows the upcoming track's identity,
+        // supplies before the publisher's metadata event lands, and the
+        // artwork applies the instant it does — zero flicker.
+        mediaDelegate = activatedDelegate()
+        val applied = mediaDelegate.setMediaArtwork(
+            artworkBytes, MediaDelegate.ArtworkGuard(title = "Next Track", artist = "Artist")
+        )
+        org.junit.Assert.assertFalse(applied) // pending, not applied
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("Next Track", "Artist", "Al"))
+        org.junit.Assert.assertArrayEquals(artworkBytes, mediaDelegate.currentArtwork())
+    }
+
+    @Test
+    fun `pending supply is one-shot - mismatching event drops it permanently`() {
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.setMediaArtwork(
+            artworkBytes, MediaDelegate.ArtworkGuard(title = "Next Track")
+        )
+        // The track that arrives is not the guarded one: the supply dies here.
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("Different", "A", "Al"))
+        org.junit.Assert.assertNull(mediaDelegate.currentArtwork())
+        // Even a later event that WOULD have matched cannot resurrect it —
+        // an unbounded-lifetime pending supply would be wrong-artwork by
+        // coincidence, the exact hazard the one-shot rule removes.
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("Next Track", "A", "Al"))
+        org.junit.Assert.assertNull(mediaDelegate.currentArtwork())
+    }
+
+    @Test
+    fun `pending supply survives activation and deactivation`() {
+        // Pending binds to metadata identity, not element lifetime — the
+        // pre-supply flow spans element activation by construction.
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.setMediaArtwork(
+            artworkBytes, MediaDelegate.ArtworkGuard(title = "Next Track")
+        )
+        mediaDelegate.onDeactivated(session, mediaSession)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("Next Track", "A", "Al"))
+        org.junit.Assert.assertArrayEquals(artworkBytes, mediaDelegate.currentArtwork())
+    }
+
+    @Test
+    fun `a new supply replaces a pending one`() {
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.setMediaArtwork(artworkBytes, MediaDelegate.ArtworkGuard(title = "Never"))
+        val replacement = byteArrayOf(9, 9, 9)
+        mediaDelegate.setMediaArtwork(replacement, null)
+        org.junit.Assert.assertArrayEquals(replacement, mediaDelegate.currentArtwork())
+        // And the original guard cannot fire anymore.
+        mediaDelegate.onMetadata(session, mediaSession, artworkMetadata("Never", "A", "Al"))
+        org.junit.Assert.assertNull(mediaDelegate.currentArtwork())
+    }
+
+    @Test
+    fun `clearMediaArtwork drops applied artwork`() {
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.setMediaArtwork(artworkBytes, null)
+        mediaDelegate.clearMediaArtwork()
+        org.junit.Assert.assertNull(mediaDelegate.currentArtwork())
+    }
+
+    @Test
+    fun `page-published artwork is never touched even while a host supply is applied`() {
+        // The review-round pin, carried forward and strengthened per the A1
+        // test plan: metadata arrives carrying a page-published artwork
+        // object whose every method throws — any decode, size probe, or
+        // fetch against it fails this test. The host supply meanwhile drops
+        // per invariant A: nothing page-derived is anywhere in the outcome.
+        mediaDelegate = activatedDelegate()
+        mediaDelegate.setMediaArtwork(artworkBytes, null)
+        org.junit.Assert.assertNotNull(mediaDelegate.currentArtwork())
+        val hostileImage: org.mozilla.geckoview.Image = mockk() // strict: any call throws
+        mediaDelegate.onMetadata(
+            session, mediaSession, artworkMetadata("T", "A", "Al", hostileImage)
+        )
+        org.junit.Assert.assertNull(mediaDelegate.currentArtwork())
+    }
 }

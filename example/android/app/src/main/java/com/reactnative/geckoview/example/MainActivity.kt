@@ -15,6 +15,38 @@ class MainActivity : ReactActivity() {
     // on automotive, drive the library gate from the car's UX-restriction
     // state; a no-op everywhere else.
     CarUxRestrictionWiring.install(applicationContext)
+    installReferenceArtwork()
+  }
+
+  /**
+   * Reference host artwork (A2): a real catalog host ships artwork with the
+   * app or fetches it from its own CDN — always host-controlled input,
+   * never page-derived. This example embeds a small PNG and materializes
+   * it in filesDir so the JS reference flow supplies a file:// uri; the
+   * path is the stable filesDir location the app owns. Written once and
+   * left in place — 99 bytes.
+   */
+  private fun installReferenceArtwork() {
+    try {
+      val file = java.io.File(filesDir, REFERENCE_ARTWORK_FILENAME)
+      if (!file.exists()) {
+        val bytes = android.util.Base64.decode(REFERENCE_ARTWORK_BASE64, android.util.Base64.DEFAULT)
+        file.writeBytes(bytes)
+      }
+    } catch (e: Exception) {
+      // Reference-materialization failure must never cost the app its
+      // startup; the supply flow degrades to no artwork on its own.
+      android.util.Log.w("MainActivity", "reference artwork install failed", e)
+    }
+  }
+
+  companion object {
+    const val REFERENCE_ARTWORK_FILENAME = "reference-artwork.png"
+    // 32x32 solid-color PNG — valid image bytes, deliberately plain: the
+    // reference demonstrates the supply contract, not graphic design.
+    const val REFERENCE_ARTWORK_BASE64 =
+      "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR42mPgDl9CU8QwasGo" +
+      "BaMWjFowasGoBaMWjFowasGoBaMWDBULAJxQGD0O5CA7AAAAAElFTkSuQmCC"
   }
 
   /**
@@ -28,7 +60,21 @@ class MainActivity : ReactActivity() {
    * which allows you to enable New Architecture with a single boolean flags [fabricEnabled]
    */
   override fun createReactActivityDelegate(): ReactActivityDelegate =
-      DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled = true)
+      object : DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled = true) {
+        // The artwork path reaches JS as an initial prop rather than a
+        // hardcoded constant: filesDir is per-user on multi-user devices,
+        // so a compile-time /data/data path points at user zero's files
+        // for every secondary user (scan round 1). Initial props ride the
+        // standard launch-options channel — no extra native surface.
+        override fun getLaunchOptions(): Bundle {
+          return Bundle().apply {
+            putString(
+              "referenceArtworkUri",
+              "file://" + java.io.File(this@MainActivity.filesDir, REFERENCE_ARTWORK_FILENAME).absolutePath
+            )
+          }
+        }
+      }
 
   /**
    * Reference integration for focus-independent transport in a chrome-heavy
