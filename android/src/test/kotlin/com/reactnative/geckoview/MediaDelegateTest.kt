@@ -964,12 +964,54 @@ class MediaDelegateTest {
         mediaDelegate.onActivated(session, mediaSession)
         mediaDelegate.onPlay(session, mediaSession)
         mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PLAY or MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 20.0, 1.0))
 
         mediaDelegate.dispatchTransportCommand(TransportCommand.PLAY)
         mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
 
         verify { mediaSession.play() }
-        verify { mediaSession.seekForward() }
+        // Relative seeks execute as absolute seekTo against tracked position:
+        // Gecko's native seekForward/seekBackward dead-end in platform glue
+        // (device-verified, v0.4 B1) — 20 s + 10 s increment lands at 30.
+        verify { mediaSession.seekTo(30.0, false) }
+    }
+
+    @Test
+    fun `seekBack subtracts the increment and clamps at zero`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_BACKWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(120.0, 6.0, 1.0))
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_BACK)
+
+        verify { mediaSession.seekTo(0.0, false) }
+    }
+
+    @Test
+    fun `seekForward clamps at a finite duration`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+        mediaDelegate.onPositionState(session, mediaSession, TestPositionState(25.0, 20.0, 1.0))
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        verify { mediaSession.seekTo(25.0, false) }
+    }
+
+    @Test
+    fun `seek without published position is a no-op — a baseless relative seek is noise, not input`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SEEK_FORWARD)
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SEEK_FORWARD)
+
+        verify(exactly = 0) { mediaSession.seekTo(any(), any()) }
     }
 
     @Test

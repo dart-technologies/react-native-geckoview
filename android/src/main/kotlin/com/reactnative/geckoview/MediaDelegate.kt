@@ -635,8 +635,21 @@ class MediaDelegate(
             TransportCommandKind.PLAY -> active.play()
             TransportCommandKind.PAUSE -> active.pause()
             TransportCommandKind.STOP -> active.stop()
-            TransportCommandKind.SEEK_FORWARD -> active.seekForward()
-            TransportCommandKind.SEEK_BACK -> active.seekBackward()
+            // Relative seeks do NOT use MediaSession.seekForward/seekBackward:
+            // device verification (B1, v0.4) proved those calls dead-end inside
+            // Gecko's media-control glue — the command dispatches, the native
+            // chain executes, and the element never moves, through both the
+            // view and the platform-session entry paths. The working primitive
+            // is absolute seekTo (the imperative surface relies on it), so the
+            // verbs are implemented as position-relative seeks against the
+            // delegate's tracked position state. Consequence, documented in
+            // the design: page-specific increments and chapter semantics are
+            // lost — Gecko never delivers them anyway — and seek quality
+            // tracks how freshly the page publishes position state.
+            TransportCommandKind.SEEK_FORWARD ->
+                if (!seekRelative(active, +SEEK_RELATIVE_INCREMENT_S)) return false
+            TransportCommandKind.SEEK_BACK ->
+                if (!seekRelative(active, -SEEK_RELATIVE_INCREMENT_S)) return false
             TransportCommandKind.NEXT_TRACK -> active.nextTrack()
             TransportCommandKind.PREVIOUS_TRACK -> active.previousTrack()
             // Exact, never fast: a one-shot absolute seek is the user naming
@@ -646,6 +659,23 @@ class MediaDelegate(
             // shape; absolute scrubs pay for precision.
             TransportCommandKind.SEEK_TO -> active.seekTo((command.positionMs ?: 0L) / 1000.0, false)
         }
+        return true
+    }
+
+    /**
+     * Position-relative seek against the delegate's tracked position state.
+     * Returns false — the command did not happen — when no position has ever
+     * been published, because a relative seek without a base position is
+     * noise, not input. The target clamps into [0, duration] when duration
+     * is finite; live/unbounded streams clamp only the lower end.
+     */
+    private fun seekRelative(active: MediaSession, deltaSeconds: Double): Boolean {
+        val ps = mediaSessionStates[active]?.positionState ?: return false
+        val duration = ps.duration
+        var target = ps.position + deltaSeconds
+        if (target < 0.0) target = 0.0
+        if (duration.isFinite() && duration > 0.0 && target > duration) target = duration
+        active.seekTo(target, false)
         return true
     }
 
@@ -664,6 +694,11 @@ class MediaDelegate(
 
     companion object {
         private const val TAG = "MediaDelegate"
+
+        // TV-platform seek increment: 10 s is the near-universal convention
+        // (Netflix/YouTube/Android TV). The W3C leaves the offset to the UA;
+        // page-handler increments are unreachable through Gecko regardless.
+        private const val SEEK_RELATIVE_INCREMENT_S = 10.0
 
         // Media3 enforces process-wide unique session IDs: each GeckoSession's
         // surface gets its own, or the second page with media would crash the
