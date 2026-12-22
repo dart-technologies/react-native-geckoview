@@ -1,4 +1,4 @@
-import { spawn } from 'child_process';
+import { spawn, execSync } from 'child_process';
 import { writeFileSync, existsSync, unlinkSync } from 'fs';
 import { join } from 'path';
 
@@ -33,9 +33,34 @@ module.exports = async function globalSetup() {
             });
         });
     }
-    // A listener that already answers — one leaked by a crashed run, or a
-    // manually started fixture — is reused rather than collided with: the
-    // child would die on EADDRINUSE and the pidfile would point at a corpse.
+    // A listener that already answers is NEVER reused: it serves fixture
+    // content frozen at its own spawn time, so any edit since silently
+    // never reaches the device — and the cascade is self-perpetuating
+    // (fresh child dies on EADDRINUSE, pidfile points at a corpse,
+    // teardown kills the corpse, the zombie survives). Port 8799 is the
+    // harness's by contract on a dedicated worker, so a stale listener is
+    // killed by port and respawned — fixture freshness is load-bearing
+    // correctness, not hygiene. This cost hours of confounded
+    // establishment-flake analysis before it was diagnosed.
+    if (await probe()) {
+        try {
+            const out = execSync(`lsof -nP -tiTCP:${PORT} -sTCP:LISTEN`).toString().trim();
+            for (const pid of out.split('\n')) {
+                const n = parseInt(pid, 10);
+                if (!Number.isNaN(n)) process.kill(n);
+            }
+            // Wait for the port to actually release before spawning.
+            const deadline = Date.now() + 3000;
+            while (await probe()) {
+                if (Date.now() > deadline) throw new Error('stale test server listener would not die');
+                await new Promise((r) => setTimeout(r, 150));
+            }
+        } catch (e) {
+            if (e instanceof Error && e.message.includes('would not die')) throw e;
+            // lsof found nothing (race with a dying process) — probe was
+            // a false positive or the listener is already gone.
+        }
+    }
     if (!(await probe())) {
         const serverScript = join(__dirname, 'testServerChild.js');
         const out = require('fs').openSync(join(__dirname, '.testserver.log'), 'w');

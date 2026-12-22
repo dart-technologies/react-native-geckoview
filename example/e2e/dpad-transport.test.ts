@@ -1,6 +1,6 @@
 import { element, by, waitFor } from 'detox';
 import { execSync } from 'child_process';
-import { launchReady } from './helpers';
+import { launchReady, establishPlayback } from './helpers';
 import { MEDIA_PAGE } from './testServer';
 
 /**
@@ -73,6 +73,9 @@ describe('D-pad transport (B1)', () => {
 
     it('activates media for the transport tests', async () => {
         await navigateToMedia();
+        // Eval-driven deterministic establishment — the autoplay race is
+        // run-level stochastic (see helpers.establishPlayback).
+        await establishPlayback();
         await waitFor(element(by.id('media-info-text')))
             .toBeVisible()
             .withTimeout(20000);
