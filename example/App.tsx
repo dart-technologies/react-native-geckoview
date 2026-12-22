@@ -18,7 +18,7 @@ import {
     ScrollView,
     useWindowDimensions,
 } from 'react-native';
-import GeckoView, { GeckoViewRef } from 'react-native-geckoview';
+import GeckoView, { GeckoViewRef, MediaSessionActionPayload } from 'react-native-geckoview';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // ============================================================================
@@ -68,7 +68,6 @@ interface PageStopNativeEvent { success: boolean; }
 interface ProgressChangeNativeEvent { progress: number; }
 interface SecurityChangeNativeEvent { isSecure: boolean; host: string; }
 interface PageErrorNativeEvent { uri: string; errorCode: number; errorCategory: string; errorMessage: string; }
-interface MediaActionNativeEvent { action: 'play' | 'pause' | 'stop' | 'activated' | 'deactivated' | 'metadata'; title?: string; artist?: string; album?: string; }
 interface PromptNativeEvent { promptId: string; message: string; defaultValue?: string; }
 interface PopupNativeEvent { promptId: string; targetUri?: string; type: string; }
 interface PopupBlockedNativeEvent { targetUri?: string; }
@@ -103,6 +102,27 @@ const WELL_KNOWN_NON_NETWORK_SCHEMES = new Set([
 // which blocks the UI behind the permission modal before any e2e test or
 // demo interaction can start.
 const INITIAL_URL = 'https://example.com';
+
+// The hermetic e2e origin, matched EXACTLY: scheme, host, and port. A
+// prefix match would hand autoplay to any neighboring service whose port
+// or host merely starts with the same digits — `10.0.2.2:87990` or
+// `10.0.2.2:8799.evil` are different origins and must still see the modal
+// (review round 1). Exported for the adversarial permission tests.
+export const HERMETIC_E2E_ORIGIN = 'http://10.0.2.2:8799';
+
+/**
+ * Exact-origin test: the URI's origin — no more, no less — is the hermetic
+ * fixture origin. Character-boundary comparison rather than a URL parser,
+ * so the rule does not depend on engine-specific URL semantics: after the
+ * exact origin string, only end-of-input or a path/query/fragment
+ * delimiter can follow. Everything else (longer ports, suffixed hosts,
+ * userinfo tricks) is a different origin.
+ */
+export function isHermeticE2EOrigin(uri: string): boolean {
+    if (!uri.startsWith(HERMETIC_E2E_ORIGIN)) return false;
+    const next = uri.charAt(HERMETIC_E2E_ORIGIN.length);
+    return next === '' || next === '/' || next === '?' || next === '#';
+}
 
 const lightTheme: Theme = {
     mode: 'light',
@@ -366,6 +386,7 @@ function BrowserApp(): React.JSX.Element {
     const [popupData, setPopupData] = useState<{ promptId: string; targetUri: string } | null>(null);
     const [popupBlockedData, setPopupBlockedData] = useState<{ targetUri: string } | null>(null);
     const [permissionData, setPermissionData] = useState<{ requestId: string; permission: string; uri: string } | null>(null);
+    const [mediaPosition, setMediaPosition] = useState<{ position: number; duration: number; playbackRate: number } | null>(null);
 
     // (Initial load handled by the single useEffect below that calls loadUrlOrSearch(inputUrl).)
 
@@ -671,13 +692,21 @@ function BrowserApp(): React.JSX.Element {
         }
     }, [isInputFocused, logEvent]);
 
-    const handleMediaAction = useCallback((e: { nativeEvent: MediaActionNativeEvent }) => {
-        const { action, title, artist } = e.nativeEvent;
+    const handleMediaAction = useCallback((e: { nativeEvent: MediaSessionActionPayload }) => {
+        const { action, title, artist, position, duration, playbackRate, command } = e.nativeEvent;
         console.log('🎵 Media action:', action);
-        logEvent(`mediaAction ${action}`);
+        // Positionstate events stream at media cadence; logging each one
+        // would flood the ring buffer other suites assert against. The
+        // position probe lives in the media bar instead.
+        if (action !== 'positionstate') {
+            logEvent(`mediaAction ${action}${command ? ` ${command}` : ''}`);
+        }
         setMediaAction(action);
         if (title || artist) {
             setMediaInfo({ title: title || '', artist: artist || '' });
+        }
+        if (action === 'positionstate' && position != null) {
+            setMediaPosition({ position, duration: duration || 0, playbackRate: playbackRate || 1 });
         }
     }, [logEvent]);
 
@@ -801,6 +830,18 @@ function BrowserApp(): React.JSX.Element {
     const handlePermissionRequest = useCallback((e: { nativeEvent: { requestId: string; permission: string; uri: string } }) => {
         const { requestId, permission, uri } = e.nativeEvent;
         logEvent(`permissionRequest ${permission} ${uri}`);
+        // Auto-grant autoplay scoped to the exact hermetic e2e origin:
+        // playback there is synthesized test media, and a modal round-trip
+        // per test would be pure choreography. Real hosts make the same
+        // scoping decision for their own trusted origin; every other site
+        // — including ports and hosts that merely share a prefix — still
+        // gets the modal.
+        if ((permission === 'autoplay_audible' || permission === 'autoplay_inaudible') &&
+            isHermeticE2EOrigin(uri)) {
+            geckoRef.current?.resolvePermission(requestId, true);
+            logEvent('autoplayGranted hermetic');
+            return;
+        }
         setPermissionData({ requestId, permission, uri });
     }, [logEvent]);
 
@@ -946,14 +987,25 @@ function BrowserApp(): React.JSX.Element {
                 </View>
             )}
 
-            {/* Media Info Bar */}
+            {/* Media Info Bar + transport controls (imperative media API surface) */}
             {mediaAction && mediaAction !== 'deactivated' && (
                 <View style={[styles.mediaBar, { backgroundColor: theme.colors.accent }]}>
-                    <Text style={styles.mediaText}>
+                    <Text style={styles.mediaText} testID="media-info-text">
                         🎵 {mediaAction.toUpperCase()}
                         {mediaInfo.title ? ` - ${mediaInfo.title}` : ''}
                         {mediaInfo.artist ? ` (${mediaInfo.artist})` : ''}
+                        {mediaPosition ? ` [${mediaPosition.position.toFixed(1)}/${mediaPosition.duration.toFixed(1)}s]` : ''}
                     </Text>
+                    <View style={styles.mediaControls}>
+                        <IconButton testID="media-previoustrack" icon="⏮" onPress={() => geckoRef.current?.mediaPreviousTrack()} theme={theme} size={16} />
+                        <IconButton testID="media-seekbackward" icon="⏪" onPress={() => geckoRef.current?.mediaSeekBy(-5000)} theme={theme} size={16} />
+                        <IconButton testID="media-play" icon="▶️" onPress={() => geckoRef.current?.mediaPlay()} theme={theme} size={16} />
+                        <IconButton testID="media-pause" icon="⏸" onPress={() => geckoRef.current?.mediaPause()} theme={theme} size={16} />
+                        <IconButton testID="media-stop" icon="⏹" onPress={() => geckoRef.current?.mediaStop()} theme={theme} size={16} />
+                        <IconButton testID="media-seekforward" icon="⏩" onPress={() => geckoRef.current?.mediaSeekBy(5000)} theme={theme} size={16} />
+                        <IconButton testID="media-nexttrack" icon="⏭" onPress={() => geckoRef.current?.mediaNextTrack()} theme={theme} size={16} />
+                        <IconButton testID="media-seekto15" icon="15s" onPress={() => geckoRef.current?.mediaSeekTo(15000)} theme={theme} size={16} />
+                    </View>
                 </View>
             )}
 
@@ -1472,6 +1524,12 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 13,
         textAlign: 'center',
+    },
+    mediaControls: {
+        flexDirection: 'row',
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginTop: 4,
     },
     contentArea: {
         flex: 1,

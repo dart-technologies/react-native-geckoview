@@ -118,6 +118,16 @@ export interface GeckoViewProps extends ViewProps {
     sessionKey?: string;
     /** When true, requests system audio focus while media plays. */
     handleAudioFocus?: boolean;
+    /**
+     * Wire names of platform transport commands the host intercepts:
+     * 'play' | 'pause' | 'stop' | 'seekforward' | 'seekback' | 'nexttrack' |
+     * 'previoustrack' | 'seekto'. An intercepted command is still emitted in
+     * `onMediaSessionAction` as action `transportcommand` but never executes
+     * by default — the host drives the imperative media API (identical
+     * control path) instead. This is the host override point for platform
+     * media keys, launcher widgets, and voice transport.
+     */
+    interceptedMediaCommands?: string[];
     /** Enables Gecko's built-in content blocking (tracking protection). */
     contentBlockingEnabled?: boolean;
     /**
@@ -290,6 +300,24 @@ export interface GeckoViewRef {
      * `evaluateJavaScript` for trusted script execution.
      */
     loadUrl: (url: string) => void;
+    /** Play the active media element. Rejects when the page never declared
+     * play support (`MEDIA_CAPABILITY_UNSUPPORTED`), nothing is playing
+     * (`MEDIA_INACTIVE`), the key has no open session (`SESSION_NOT_FOUND`),
+     * or the playback gate is closed (`PLAYBACK_RESTRICTED`). */
+    mediaPlay: () => Promise<void>;
+    /** Pause the active media element; same rejection taxonomy as mediaPlay. */
+    mediaPause: () => Promise<void>;
+    /** Stop the active media element; same rejection taxonomy as mediaPlay. */
+    mediaStop: () => Promise<void>;
+    /** Seek the active media element to an absolute position (ms). */
+    mediaSeekTo: (positionMs: number) => Promise<void>;
+    /** Seek the active media element by a signed delta (ms) — page-defined
+     * increments apply through the native seekForward/seekBackward controls. */
+    mediaSeekBy: (deltaMs: number) => Promise<void>;
+    /** Skip to the next track where the page declares track support. */
+    mediaNextTrack: () => Promise<void>;
+    /** Skip to the previous track where the page declares track support. */
+    mediaPreviousTrack: () => Promise<void>;
     /** Override the user-agent string. Empty string resets to default mobile UA. */
     setUserAgent: (userAgent: string) => void;
 }

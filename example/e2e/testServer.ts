@@ -16,3 +16,4 @@
 export const TEST_ORIGIN = 'http://10.0.2.2:8799';
 export const PAGE_ONE = `${TEST_ORIGIN}/one`;
 export const PAGE_TWO = `${TEST_ORIGIN}/two`;
+export const MEDIA_PAGE = `${TEST_ORIGIN}/media`;

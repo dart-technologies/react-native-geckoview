@@ -5,7 +5,7 @@
 
 import React from 'react';
 // Import from 'pure' which doesn't auto-register afterEach cleanup hooks
-import { render, fireEvent, RenderResult, cleanup } from '@testing-library/react-native/pure';
+import { render, fireEvent, RenderResult, cleanup, waitFor } from '@testing-library/react-native/pure';
 import App from '../App';
 
 // The example app reads live window insets through safe-area-context; the
@@ -161,6 +161,22 @@ describe('App', () => {
     });
 
     describe('Error Recovery Budget', () => {
+        /**
+         * The mount effect's initial navigation can resolve after render's
+         * act flush, so tests that count loadUrl calls race it: observed as
+         * the example.com initial load landing mid-loop and producing 106
+         *calls where 105 were fired (4/5 local reproductions under
+         * test-name filtering, once on CI). renderApp waits for the initial
+         * load before returning, so counts reflect only what the test fires.
+         */
+        const renderApp = async () => {
+            const result = await render(<App />);
+            await waitFor(() =>
+                expect(mockGeckoViewRef.loadUrl).toHaveBeenCalledWith('https://example.com/')
+            );
+            return result;
+        };
+
         const fireError = async (geckoView: any, uri: string) => {
             await fireEvent(geckoView, 'onPageError', {
                 nativeEvent: { uri, errorCode: -2, errorCategory: 'Network', errorMessage: 'boom' }
@@ -168,7 +184,7 @@ describe('App', () => {
         };
 
         it('retries a failing https URI once, then surfaces the error', async () => {
-            const { getByTestId, queryByText } = await render(<App />);
+            const { getByTestId, queryByText } = await renderApp();
             const geckoView = getByTestId('geckoview');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -184,7 +200,7 @@ describe('App', () => {
         });
 
         it('does not retry non-http(s) error URIs at all', async () => {
-            const { getByTestId } = await render(<App />);
+            const { getByTestId } = await renderApp();
             const geckoView = getByTestId('geckoview');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -195,7 +211,7 @@ describe('App', () => {
         });
 
         it('an explicit user re-entry resets the spent budget despite normalization', async () => {
-            const { getByTestId, getByPlaceholderText } = await render(<App />);
+            const { getByTestId, getByPlaceholderText } = await renderApp();
             const geckoView = getByTestId('geckoview');
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
@@ -222,7 +238,7 @@ describe('App', () => {
         });
 
         it('the budget is globally bounded — oldest keys are evicted past the cap', async () => {
-            const { getByTestId } = await render(<App />);
+            const { getByTestId } = await renderApp();
             const geckoView = getByTestId('geckoview');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -249,7 +265,7 @@ describe('App', () => {
         });
 
         it('the reload button resets the current URI budget', async () => {
-            const { getByTestId, getByText } = await render(<App />);
+            const { getByTestId, getByText } = await renderApp();
             const geckoView = getByTestId('geckoview');
 
             // Navigate somewhere, then spend its budget.
@@ -272,7 +288,7 @@ describe('App', () => {
         });
 
         it('a search-fallback submission also clears the spent budget', async () => {
-            const { getByTestId, getByPlaceholderText } = await render(<App />);
+            const { getByTestId, getByPlaceholderText } = await renderApp();
             const geckoView = getByTestId('geckoview');
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
@@ -296,7 +312,7 @@ describe('App', () => {
             // Blocked-popup targets arrive through this same funnel: the
             // parser must not https-prefix opaque schemes — "about:blank"
             // became the meaningless https://about:blank and never loaded.
-            const { getByPlaceholderText } = await render(<App />);
+            const { getByPlaceholderText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -307,7 +323,7 @@ describe('App', () => {
         });
 
         it('a bare domain still earns the https prefix', async () => {
-            const { getByPlaceholderText } = await render(<App />);
+            const { getByPlaceholderText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -322,7 +338,7 @@ describe('App', () => {
             // legal scheme characters), so a naive scheme test treats the
             // host as a scheme and rejects the input. The numeric-port
             // remainder is the giveaway of a bare host.
-            const { getByPlaceholderText } = await render(<App />);
+            const { getByPlaceholderText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -333,7 +349,7 @@ describe('App', () => {
         });
 
         it('localhost with a port earns the https prefix', async () => {
-            const { getByPlaceholderText } = await render(<App />);
+            const { getByPlaceholderText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -344,7 +360,7 @@ describe('App', () => {
         });
 
         it('an about: URL with a fragment loads verbatim', async () => {
-            const { getByPlaceholderText } = await render(<App />);
+            const { getByPlaceholderText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -357,7 +373,7 @@ describe('App', () => {
         it('an uppercase ABOUT: submission still loads rather than erroring', async () => {
             // The raw-input scheme comparison is lowercased by hand because
             // the on-device URL polyfill may preserve case in protocol.
-            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const { getByPlaceholderText, queryByText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -369,7 +385,7 @@ describe('App', () => {
         });
 
         it('a hostless address-bar submission surfaces feedback instead of silently swallowing', async () => {
-            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const { getByPlaceholderText, queryByText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -390,7 +406,7 @@ describe('App', () => {
             // telephone URI with no hostname, and rewriting it to
             // https://tel:12345/ would silently navigate to a nonsense host
             // instead of telling the user the input cannot load.
-            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const { getByPlaceholderText, queryByText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -402,7 +418,7 @@ describe('App', () => {
         });
 
         it('an opaque mailto URI surfaces the unsupported-input error', async () => {
-            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const { getByPlaceholderText, queryByText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -418,7 +434,7 @@ describe('App', () => {
             // separator. Because the scheme contains dots, the host:port
             // heuristic would otherwise classify it as a bare host and load
             // the meaningless "https://custom.scheme://host/path".
-            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const { getByPlaceholderText, queryByText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -438,7 +454,7 @@ describe('App', () => {
         it('an explicitly qualified https URL with a port loads verbatim', async () => {
             // The "://" rule must not break ordinary qualified input: the
             // URL loads under its own scheme, never re-prefixed.
-            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const { getByPlaceholderText, queryByText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -450,7 +466,7 @@ describe('App', () => {
         });
 
         it('an uppercase explicit HTTPS scheme loads normalized', async () => {
-            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const { getByPlaceholderText, queryByText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -466,7 +482,7 @@ describe('App', () => {
             // label is a well-known non-network scheme: local-network hosts
             // are commonly single labels, and rejecting them would break
             // development workflows (loopback fixtures, LAN devices).
-            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const { getByPlaceholderText, queryByText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -482,7 +498,7 @@ describe('App', () => {
             // reading left is a host named custom.scheme on port 8080 —
             // the digits-remainder ambiguity resolution is documented in
             // loadUrlOrSearch.
-            const { getByPlaceholderText } = await render(<App />);
+            const { getByPlaceholderText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -497,7 +513,7 @@ describe('App', () => {
             // can navigate anywhere. The hostless exemption exists for
             // about:blank, not for hierarchical schemes — handing it to
             // Gecko would bypass the validation the address bar exists for.
-            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const { getByPlaceholderText, queryByText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -509,7 +525,7 @@ describe('App', () => {
         });
 
         it('a bare http:// scheme separator surfaces the unsupported-input error', async () => {
-            const { getByPlaceholderText, queryByText } = await render(<App />);
+            const { getByPlaceholderText, queryByText } = await renderApp();
             const input = getByPlaceholderText('Enter URL or search');
             mockGeckoViewRef.loadUrl.mockClear();
 
@@ -542,7 +558,7 @@ describe('App', () => {
             }
             global.URL = PolyfillEmulatedURL as typeof RealURL;
             try {
-                const { getByPlaceholderText, queryByText } = await render(<App />);
+                const { getByPlaceholderText, queryByText } = await renderApp();
                 const input = getByPlaceholderText('Enter URL or search');
                 mockGeckoViewRef.loadUrl.mockClear();
 
@@ -673,7 +689,24 @@ describe('App', () => {
 });
 
 describe('Narrow layout', () => {
-    afterEach(() => {
+    beforeEach(() => {
+        // Mirror the App describe's timer discipline: fake timers keep the
+        // mounted tree's pending effects in the fake queue, where
+        // clearAllTimers can kill them before cleanup — a real-timer cleanup
+        // here hangs on effects that never settle.
+        jest.useFakeTimers({ advanceTimers: true });
+    });
+
+    afterEach(async () => {
+        // This describe is top-level, so the App describe's cleanup does not
+        // cover it — without unmounting, the rendered instances' pending
+        // effects (initial-load chain, theme hook) schedule renders that fire
+        // after Jest's environment teardown, where react-native's lazy
+        // useWindowDimensions getter throws on a dead module registry and the
+        // uncaught error fails the process despite green tests.
+        jest.clearAllTimers();
+        await cleanup();
+        jest.useRealTimers();
         jest.restoreAllMocks();
     });
 
