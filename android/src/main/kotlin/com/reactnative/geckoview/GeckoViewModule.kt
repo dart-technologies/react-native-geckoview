@@ -1104,6 +1104,19 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         cleanupSnapshotsForSession(sessionKey)
     }
 
+    override fun initialize() {
+        super.initialize()
+        // Media-library deep-link routing: services fire on the native side,
+        // host JS receives DeviceEventEmitter 'onGeckoMediaLibraryDeepLink'
+        // with {mediaId}. Registered once per module instance — the single
+        // slot is correct for the one-RN-instance-per-process embedding
+        // shape every supported host uses.
+        GeckoMediaLibraryEvents.registerEmitter { mediaId ->
+            val params = Arguments.createMap().apply { putString("mediaId", mediaId) }
+            sendEvent(GeckoMediaLibraryEvents.DEEP_LINK_EVENT, params)
+        }
+    }
+
     fun sendEvent(eventName: String, params: WritableMap?) {
         GeckoLog.d(TAG, "Sending global event")
         reactApplicationContext.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)

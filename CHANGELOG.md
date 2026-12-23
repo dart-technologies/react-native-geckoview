@@ -15,6 +15,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (D-pad, rotary, voice), never an ad blocker. Mechanism analysis and host
   automation guidance in `docs/DESIGN-skipad-decision.md` and ADVANCED.md.
 
+### Media-library scaffold (B1/B2)
+
+- **Added**: `GeckoMediaLibraryService` — a Media3 `MediaLibraryService`
+  scaffold hosts subclass to expose their browse tree to launchers and
+  voice assistants. The composite `GeckoLibraryPlayer` mirrors the active
+  gecko playback session through the new `GeckoMediaPlatformRegistry`, so
+  transport controls (lock screen, launcher, voice) dispatch into the same
+  per-session command path physical media keys use — feature-gated, UXR
+  enforcement included.
+- **Added**: deep-link initiation — a launcher tap on a browsable item
+  (`onSetMediaItems` resolution) dispatches `mediaLibraryDeepLink` through
+  the library bus by default, carrying the mediaId. Hosts subscribe in JS
+  with `addMediaLibraryDeepLinkListener` and route into their surfaces;
+  native-side overrides remain available for hosts that need them.
+- **Added**: `media3-session` is now an `api` dependency — host service
+  subclasses reference media3 types on their compile classpath.
+- **Reference implementation**: the example app ships a reference service
+  over the hermetic harness content plus an e2e lane that drives it
+  through a real `MediaBrowser` client — the same binder path an AAOS
+  launcher uses.
+
+
 ### Navigation-capability events + audio-session-type surfacing (C3/C4)
 
 - **Added**: `onGeckoNavigationCapabilityChange` view event — the atomic
