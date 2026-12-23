@@ -94,6 +94,7 @@ class GeckoMediaPlayer(
             anchoredPlaying = playing
         }
         invalidateState()
+        GeckoMediaPlatformRegistry.notifyStateChanged(this)
     }
 
     /**
@@ -261,6 +262,26 @@ class GeckoMediaPlayer(
         }
         delegate.dispatchTransportCommand(command)
         return Futures.immediateVoidFuture()
+    }
+
+    // --- Library-service seams (internal; not host surface) ---
+
+    /** Whether the owning delegate currently has activated media. */
+    internal fun hasActivatedMedia(): Boolean = delegate.hasActivatedMedia()
+
+    /**
+     * The current snapshot for the composite mirror. [getState] is protected
+     * in SimpleBasePlayer — the composite lives in the same module but is not
+     * a subclass, so the snapshot crosses through this internal accessor.
+     */
+    internal fun snapshotState(): State = getState()
+
+    /**
+     * Transport dispatch passthrough for the composite — rides the identical
+     * feature-gated, host-interception-consulting path as direct commands.
+     */
+    internal fun forwardTransport(command: TransportCommand) {
+        delegate.dispatchTransportCommand(command)
     }
 
     companion object {

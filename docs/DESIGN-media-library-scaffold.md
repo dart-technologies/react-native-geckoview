@@ -120,3 +120,49 @@ and asserts playback establishment — the B2 device verification.
 - Multi-window/multi-display routing — v1.x per PRD.
 - Any emulation of in-player rendering. The impedance mismatch is a fact,
   not a problem to hide.
+
+## §7 Implementation verdict — the resolution-gate trap (device-verified)
+
+The scaffold landed with one non-obvious Media3 integration trap that every
+host implementing this pattern will hit, recorded here because the failure
+mode is silent:
+
+**`MediaSessionStub` gates the resolution callback itself on player
+commands.** `queueSessionTaskWithPlayerCommand` checks
+`isPlayerCommandAvailable(controller, COMMAND_CHANGE_MEDIA_ITEMS)` and
+drops the task with `ERROR_PERMISSION_DENIED` *before*
+`Callback.onSetMediaItems` ever runs (media3 1.11.1,
+MediaSessionStub.java:347). A composite player advertising only transport
+commands — or an empty command set, the natural first implementation of a
+mirror — produces a service where browsing works perfectly and launcher
+taps vanish without a log line anywhere. The session even goes active
+(play crosses independently), so the evidence shape is "everything
+connects, nothing resolves."
+
+The fix is semantic, not ceremonial: item acceptance must be advertised in
+**every** composite state — including the nothing-playing IDLE state —
+because launcher-selection-before-anything-plays is the canonical
+cold-start case. `COMMAND_SET_MEDIA_ITEM`, `COMMAND_CHANGE_MEDIA_ITEMS`,
+and `COMMAND_PREPARE` (launcher flows are prepare-then-play shaped,
+including the AAOS template) union into both the empty state and the
+mirrored active state. `handleSetMediaItems`/`handlePrepare` accept as
+no-ops: acceptance *is* the deep-link semantics, since the session callback
+dispatches initiation before the player application runs.
+
+Verified on phone37 (API 37) with the example reference service driven by a
+real in-process `MediaBrowser` client — the same binder path an AAOS
+launcher uses:
+
+| leg | result |
+|---|---|
+| browse tree contract through real client | green |
+| launcher tap → deep-link dispatch → JS navigation → playback establishment | green |
+| url surface reflects deep-link navigation | green |
+
+Auxiliary harness trap recorded for future lane authors: every
+`MediaController`/`MediaBrowser` method — including `release()` — is
+main-thread-confined, *including the builder connection itself*.
+`@ReactMethod` entry points run on the native-modules thread, and
+`MoreExecutors.directExecutor` fires callbacks on binder threads; both
+must hop to the main looper or the wrong-thread enforcement throws inside
+callback chains.

@@ -279,6 +279,7 @@ class MediaDelegate(
             val player = GeckoMediaPlayer(Looper.getMainLooper(), this)
             platformPlayer = player
             platformSession = factory(applicationContext, player)
+            GeckoMediaPlatformRegistry.register(player)
             GeckoLog.d(TAG, "Platform media session published")
         } catch (t: Throwable) {
             // The platform bridge is additive: media playback, events, and
@@ -614,6 +615,7 @@ class MediaDelegate(
         // The platform surface dies with the GeckoSession — the launcher
         // stops presenting playback within a frame of the gate closing or
         // the session going away (A7).
+        platformPlayer?.let { GeckoMediaPlatformRegistry.unregister(it) }
         platformSession?.release()
         platformSession = null
         platformPlayer = null
