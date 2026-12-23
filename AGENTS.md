@@ -150,7 +150,10 @@ observable.
 
 ## Notes for AI Assistants
 
-1. **Run tests after changes**: `yarn test` (JS) and `./gradlew testDebugUnitTest` + `testReleaseUnitTest` (Kotlin)
+1. **Run tests after changes**: `yarn test --ci --coverage` (JS — CI runs jest
+   with coverage floors: functions 99%, lines/statements 97%, branches 94%;
+   bare `yarn test` passes while CI fails, learned the hard way in #40) and
+   `./gradlew testDebugUnitTest` + `testReleaseUnitTest` (Kotlin)
 2. **Use shared mocks**: All test files use `setupReactNativeMock()` from testUtils.ts
 3. **Use fixtures**: Prefer `fixtures.urls.example` over hardcoded URLs
 4. **Android-only**: No iOS support (GeckoView is Android-specific)

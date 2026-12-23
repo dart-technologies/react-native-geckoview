@@ -1,7 +1,11 @@
 # Decision record: `skipAd` surfacing (C6)
 
-**Status: analysis complete, implementation gated on legal review — but the
-review question is now much narrower than the sprint plan assumed.**
+**Status: implemented (v0.6.0).** The analysis below concluded the legal
+questions are host-product territory rather than library territory — the
+library exposes a capability, the automation pattern lives entirely in host
+code — and the verb shipped on that basis with the host guidance in
+ADVANCED.md. Original framing: implementation gated on legal review — but
+the review question is much narrower than the sprint plan assumed.
 Sprint v0.4.0 workstream C6 scoped this as "legal/consent review outcome
 documented; no implementation without it." This document is the crawl step:
 what the mechanism actually is, which concerns it dissolves, and the precise
