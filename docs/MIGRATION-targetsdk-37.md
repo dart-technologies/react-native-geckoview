@@ -69,6 +69,29 @@ Operational note in the migration guide; no code action.
 
 `targetSdkVersion` 36 → 37 in the example, plus the manifest permission.
 The library takes the host's targetSdk via `safeExtGet` — no library-side
-pin. Verification: the e2e matrix re-run at target 37 is the empirical
-audit — if the enforcement analysis above is wrong about 10.0.2.x counting
-as local network, establishment failures will show it immediately.
+pin.
+
+## Empirical verdicts (API-37 device probe, phone37 AVD, 2026-12-23)
+
+targetSdk-37 apk on an Android 17 emulator:
+
+1. **Full harness function confirmed** — navigation 5/5 green. Since the
+   lock-free MessageQueue and static-final restrictions are target-gated
+   and active on this combination, both audit verdicts are now empirical,
+   not analytical: espresso 3.7.0 idles correctly against DeliQueue, and
+   the feature-flag override mechanism survives the static-final
+   restriction (the app renders — the interop bridge is live).
+2. **ACCESS_LOCAL_NETWORK enforcement is NOT observable on the emulator**:
+   with the permission revoked (`granted=false` verified in pm dump),
+   navigation to the 10.0.2.2 hermetic origin still passed 5/5. The
+   emulator's NAT alias apparently is not LAN-classified — traffic routes
+   over the virtual radio interface, not a real LAN broadcast domain.
+   **This does not weaken the host guidance**: on physical hardware, LAN
+   content is genuinely LAN-routed and enforcement will apply. The
+   permission declaration stays — correct on real devices, harmless on
+   emulators — but enforcement behavior for kiosk fleets can only be
+   validated on hardware or through the platform's compat tooling, and the
+   harness cannot regression-test it.
+3. Install-time forward-compat confirmed both directions: the API-36
+   device installs and runs the apk with the unknown permission ignored;
+   the API-37 device grants it via `install -g` (`granted=true` verified).
