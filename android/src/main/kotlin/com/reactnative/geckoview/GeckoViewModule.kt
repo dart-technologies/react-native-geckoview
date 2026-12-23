@@ -665,6 +665,117 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     }
 
     @ReactMethod
+    fun captureSessionState(sessionKey: String, promise: Promise) {
+        // flush + state delivery are UI-thread operations; the waiter
+        // correlation and the timeout both live there too, so the whole
+        // capture is confined.
+        UiThreadUtil.runOnUiThread {
+            try {
+                captureSessionStateOnUiThread(sessionKey, promise)
+            } catch (e: Exception) {
+                promise.reject("SESSION_STATE_ERROR", e.message ?: "captureSessionState failed", e)
+            }
+        }
+    }
+
+    private fun captureSessionStateOnUiThread(sessionKey: String, promise: Promise) {
+        val session = GeckoSessionManager.getOpenSession(sessionKey)
+        if (session == null) {
+            // Nothing live to capture. Null rather than a rejection: a host
+            // checkpointing on a backgrounding hook cannot know which
+            // sessions are currently open, and "no state" is a correct
+            // answer there, not an error.
+            promise.resolve(null)
+            return
+        }
+
+        val staleFallback = GeckoSessionStateCache.latest(session)
+        var settled = false
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+        val waiter: (org.mozilla.geckoview.GeckoSession.SessionState?) -> Unit = { state ->
+            if (!settled) {
+                settled = true
+                promise.resolve(state?.toString())
+            }
+        }
+        val timeout = Runnable {
+            if (!settled) {
+                settled = true
+                GeckoSessionStateCache.dropWaiter(session, waiter)
+                // Flush delivery never arrived — answer with whatever the
+                // continuous stream last published. Stale-but-real beats
+                // empty: the checkpoint is for process death, where the
+                // difference is seconds of user state, not correctness.
+                promise.resolve(staleFallback?.toString())
+            }
+        }
+
+        if (!GeckoSessionStateCache.awaitNext(session, waiter)) {
+            promise.reject(
+                "SESSION_STATE_BUSY",
+                "Too many overlapping captures for session: $sessionKey"
+            )
+            return
+        }
+        handler.postDelayed(timeout, 1500)
+        try {
+            session.flushSessionState()
+        } catch (t: Throwable) {
+            handler.removeCallbacks(timeout)
+            GeckoSessionStateCache.dropWaiter(session, waiter)
+            if (!settled) {
+                settled = true
+                // A closed-mid-capture session still has its last published
+                // state — the same answer the timeout path would give.
+                promise.resolve(staleFallback?.toString())
+            }
+        }
+    }
+
+    @ReactMethod
+    fun restoreSessionState(sessionKey: String, serialized: String, promise: Promise) {
+        UiThreadUtil.runOnUiThread {
+            try {
+                restoreSessionStateOnUiThread(sessionKey, serialized, promise)
+            } catch (e: Exception) {
+                promise.reject("SESSION_STATE_ERROR", e.message ?: "restoreSessionState failed", e)
+            }
+        }
+    }
+
+    private fun restoreSessionStateOnUiThread(sessionKey: String, serialized: String, promise: Promise) {
+        val state = try {
+            org.mozilla.geckoview.GeckoSession.SessionState.fromString(serialized)
+        } catch (t: Throwable) {
+            promise.reject(
+                "SESSION_STATE_MALFORMED",
+                "Serialized state is not a GeckoView session state: ${t.message}"
+            )
+            return
+        }
+        // The empty-state guard is load-bearing upstream behavior, not
+        // caution: restoring an empty state destroys the session's existing
+        // history under some GeckoView versions (bug 1687523).
+        if (state == null || state.isEmpty()) {
+            promise.resolve(false)
+            return
+        }
+
+        val session = GeckoSessionManager.getOpenSession(sessionKey)
+        if (session != null) {
+            session.restoreState(state)
+            promise.resolve(true)
+            return
+        }
+        // Restore-before-mount: the process-death recovery flow restores
+        // before any view exists. Stash for the session's next open — the
+        // point-in-time checkpoint applies exactly once (see the manager).
+        GeckoSessionManager.stashPendingRestore(sessionKey, state)
+        promise.resolve(true)
+    }
+
+    @ReactMethod
     fun captureSnapshot(sessionKey: String, promise: Promise) {
         // GeckoView's ScreenshotBuilder.capture asserts the UI thread, and React
         // calls this on the native-modules thread. The capture's GeckoResult

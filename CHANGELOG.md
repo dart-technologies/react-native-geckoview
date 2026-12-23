@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Session-state save/restore (C1)
+
+- **Added**: `captureSessionState()` / `restoreSessionState()` — GeckoView
+  `SessionState` checkpointing for process-death recovery on kiosk and AAOS
+  hosts. Capture flushes pending state first and serializes history, form
+  data, and scroll position as an opaque string the host persists itself.
+  Restore applies immediately to an open session or stashes for the
+  session's next open — the recovery flow is restore-before-mount shaped.
+  Follows Mozilla's cache-on-delivery pattern (android-components
+  `GeckoEngineSession`): the latest state published through
+  `onSessionStateChange` is cached write-through, so capture answers from
+  the cache instead of racing asynchronous delivery. Empty states are
+  never restored (the bug-1687523 guard) — `restoreSessionState` resolves
+  false rather than clobbering a live session with nothing.
+
 ### Media-library scaffold (B1/B2)
 
 - **Added**: `GeckoMediaLibraryService` — a Media3 `MediaLibraryService`

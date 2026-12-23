@@ -68,6 +68,8 @@ interface NativeGeckoViewModule {
     setEnhancedTrackingProtectionLevel(level: EnhancedTrackingProtectionLevel): Promise<void>;
     setCookieBannerMode(mode: CookieBannerMode): Promise<void>;
     captureSnapshot(sessionKey: string): Promise<string>;
+    captureSessionState(sessionKey: string): Promise<string | null>;
+    restoreSessionState(sessionKey: string, serialized: string): Promise<boolean>;
     evaluateJavaScript(sessionKey: string, code: string): Promise<EvaluateJavaScriptResult>;
     mediaPlay(sessionKey: string): Promise<void>;
     mediaPause(sessionKey: string): Promise<void>;
@@ -292,6 +294,8 @@ const GeckoView = forwardRef<GeckoViewRef, GeckoViewProps>((props, ref) => {
             sendWebExtensionMessage: (extensionId, message) =>
                 GeckoViewModule.sendWebExtensionMessage(sessionKey, extensionId, message),
             captureSnapshot: () => GeckoViewModule.captureSnapshot(sessionKey),
+            captureSessionState: () => GeckoViewModule.captureSessionState(sessionKey),
+            restoreSessionState: (serialized) => GeckoViewModule.restoreSessionState(sessionKey, serialized),
             evaluateJavaScript: <T = EvaluateJavaScriptResult,>(code: string) =>
                 GeckoViewModule.evaluateJavaScript(sessionKey, code) as Promise<T>,
             resolvePrompt: (promptId, confirm, text, username, password) =>

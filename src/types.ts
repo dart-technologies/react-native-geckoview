@@ -336,6 +336,19 @@ export interface GeckoViewRef {
     sendWebExtensionMessage: (extensionId: string, message: string) => Promise<void>;
     /** Capture a PNG snapshot of the current page; resolves to a file path. */
     captureSnapshot: () => Promise<string>;
+    /** Serialize the session's checkpointable state (history, form data,
+     * scroll) as an opaque string for the host to persist. Flushes pending
+     * state first and answers post-flush freshness where delivery cooperates;
+     * null when the session has nothing live to capture. Hosts persist the
+     * string themselves — process death destroys the in-process cache, which
+     * is the entire point of checkpointing. */
+    captureSessionState: () => Promise<string | null>;
+    /** Restore a previously captured state string. Applies immediately when
+     * the session is open; otherwise stashes for the session's next open —
+     * the process-death recovery flow is restore-before-mount shaped.
+     * Resolves false for empty/unusable states (the bug-1687523 guard);
+     * rejects on malformed input. */
+    restoreSessionState: (serialized: string) => Promise<boolean>;
     /**
      * Evaluate JavaScript against the current document through the trusted
      * internal WebExtension bridge.
