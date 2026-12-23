@@ -57,7 +57,11 @@ write, and a host with a slow backend overrides `async` naturally through
 the future-returning variant if ever needed (v1 keeps it simple — the sync
 interface is the freeze surface).
 
-- `rootItem(): MediaItem` — browsable root
+- `rootItem(params: LibraryParams?): MediaItem` — browsable root; params
+  carry the connecting controller's root hints verbatim (AAOS root-structure
+  keys in `extras` for legacy browsers, typed `isRecent`). Static conformant
+  trees ignore them; the AAOS-adaptive pattern reads them here. Added in the
+  B3 audit — see docs/VERIFICATION-b3-aaos-template-alignment.md.
 - `childrenOf(parentId: String): List<MediaItem>` — empty list for leaves
 - `item(mediaId: String): MediaItem?` — resolution for deep-links
 - `search(query: String): List<MediaItem>` — default empty; implement for

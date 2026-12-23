@@ -99,7 +99,7 @@ abstract class GeckoMediaLibraryService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<MediaItem>> = guard { errorItem ->
-            Futures.immediateFuture(LibraryResult.ofItem(tree.rootItem(), params))
+            Futures.immediateFuture(LibraryResult.ofItem(tree.rootItem(params), params))
         }
 
         override fun onGetChildren(
@@ -116,17 +116,7 @@ abstract class GeckoMediaLibraryService : MediaLibraryService() {
                 GeckoLog.w(TAG, "Browse tree threw in childrenOf($parentId)", t)
                 emptyList()
             }
-            // Media3 page semantics: the platform paginates, the service is
-            // entitled to return everything for small host trees — the
-            // catalog shapes this scaffold targets are memory-resident by
-            // contract. Slicing is still honored when the platform asks.
-            val sliced = if (pageSize > 0 && children.size > pageSize) {
-                val from = (page * pageSize).coerceAtMost(children.size)
-                val to = (from + pageSize).coerceAtMost(children.size)
-                children.subList(from, to)
-            } else {
-                children
-            }
+            val sliced = slicePage(children, page, pageSize)
             return Futures.immediateFuture(
                 LibraryResult.ofItemList(ImmutableList.copyOf(sliced), params)
             )
@@ -216,8 +206,9 @@ abstract class GeckoMediaLibraryService : MediaLibraryService() {
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
             val results = if (query == lastSearchQuery) lastSearchResults else emptyList()
+            val sliced = slicePage(results, page, pageSize)
             return Futures.immediateFuture(
-                LibraryResult.ofItemList(ImmutableList.copyOf(results), params)
+                LibraryResult.ofItemList(ImmutableList.copyOf(sliced), params)
             )
         }
 
@@ -234,5 +225,19 @@ abstract class GeckoMediaLibraryService : MediaLibraryService() {
 
     companion object {
         private const val TAG = "GeckoMediaLibrarySvc"
+
+        /**
+         * Media3 page semantics: AAOS/Auto never paginate (documented — the
+         * page/pageSize params must not be load-bearing), but a controller
+         * that does ask gets a correct slice: a page beyond the end answers
+         * empty, never the whole list repeated. Non-positive pageSize means
+         * the controller didn't ask for paging at all.
+         */
+        internal fun <T> slicePage(items: List<T>, page: Int, pageSize: Int): List<T> {
+            if (pageSize <= 0) return items
+            val from = (page * pageSize).coerceAtMost(items.size)
+            val to = (from + pageSize).coerceAtMost(items.size)
+            return items.subList(from, to)
+        }
     }
 }

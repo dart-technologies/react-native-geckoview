@@ -1,6 +1,7 @@
 package com.reactnative.geckoview
 
 import androidx.media3.common.MediaItem
+import androidx.media3.session.MediaLibraryService
 
 /**
  * Host-provided browse content for [GeckoMediaLibraryService] — the tree
@@ -20,8 +21,21 @@ import androidx.media3.common.MediaItem
  *   interprets them, only passes them back.
  */
 interface GeckoBrowseTreeProvider {
-    /** The browsable root item the launcher starts from. */
-    fun rootItem(): MediaItem
+    /**
+     * The browsable root item the launcher starts from. [params] carries the
+     * connecting controller's root hints verbatim — for AAOS/Auto legacy
+     * browsers these include the documented root-structure keys
+     * (`BROWSER_ROOT_HINTS_KEY_ROOT_CHILDREN_LIMIT`,
+     * `BROWSER_ROOT_HINTS_KEY_ROOT_CHILDREN_SUPPORTED_FLAGS` in media3's
+     * legacy `MediaConstants`) inside `params.extras`. Hosts with a static
+     * conformant tree (at most four browsable-only root children — the
+     * documented default when hints are absent) may ignore them entirely;
+     * hosts that adapt their root shape per-controller (the AAOS docs'
+     * nest-root-playables-under-browsables pattern) read the hints here —
+     * the scaffold passes them through rather than swallowing them, because
+     * root-shape policy is content and content belongs to the host.
+     */
+    fun rootItem(params: MediaLibraryService.LibraryParams?): MediaItem
 
     /** Children of a browsable parent; empty list for leaves or unknown ids. */
     fun childrenOf(parentId: String): List<MediaItem>
