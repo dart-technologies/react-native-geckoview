@@ -1,0 +1,122 @@
+# Design — Media library scaffold (browse trees + deep links)
+
+**Status:** design record for the v0.6.0 B-workstream · **Depends on:**
+PRD §5 v1.0 entry criteria (D3), E1 freeze discipline · **Audience:**
+hosts exposing content to launchers (AAOS media surface, voice assistant)
+
+## 1. Why this exists
+
+The v0.3.0 platform bridge publishes playback *state* to the platform —
+launchers see what is playing and can drive transport. What they cannot do
+is **initiate** anything: there is no browse tree for a launcher to render,
+and no path for a launcher tap or voice request to reach playback. PRD D3
+makes both mandatory for v1.0. This document fixes the architecture before
+the implementation, because the scaffold/host boundary is freeze-sensitive
+surface (E1): once hosts subclass it, the shape is pinned.
+
+## 2. The impedance mismatch that shapes everything
+
+Media3's `MediaLibraryService` model assumes the session's **player renders
+media items**: the launcher sends `setMediaItems`+`play`, the player loads
+the item's URI, playback happens inside the player. Gecko playback does not
+work that way — media plays inside a web page in a GeckoSession, and the
+library's `GeckoMediaPlayer` is a *projection* of element state, not a
+pipeline. No player in this library can "load a media item" in the Media3
+sense.
+
+So the scaffold does not pretend. The contract split:
+
+- **The service is the discovery and initiation surface** — browse tree,
+  search, deep-link reception.
+- **Playback establishment stays where it always was** — the host navigates
+  a GeckoView surface to the content, the page plays, the per-session
+  platform projection publishes it (the v0.3.0 path, already
+  launcher-visible and transport-verified by the uxr lanes).
+
+## 3. The boundary
+
+```
+host provides                          library provides
+─────────────                          ─────────────────
+GeckoBrowseTreeProvider                GeckoMediaLibraryService (abstract)
+  root item                              MediaLibrarySession wiring
+  children(parentId)                     browse callback plumbing
+  item(mediaId)                          deep-link resolution + dispatch
+  search(query) [optional]               voice entry points
+                                         GeckoLibraryPlayer (composite)
+manifest declaration                   platform-player registry
+onPlayMediaIdRequested(mediaId)        docs + reference integration
+  → navigates GeckoView
+```
+
+### Host interface — `GeckoBrowseTreeProvider`
+
+Synchronous-returning by design: Media3 expects `ListenableFuture` and the
+scaffold wraps, so a host with an in-memory tree has zero async plumbing to
+write, and a host with a slow backend overrides `async` naturally through
+the future-returning variant if ever needed (v1 keeps it simple — the sync
+interface is the freeze surface).
+
+- `rootItem(): MediaItem` — browsable root
+- `childrenOf(parentId: String): List<MediaItem>` — empty list for leaves
+- `item(mediaId: String): MediaItem?` — resolution for deep-links
+- `search(query: String): List<MediaItem>` — default empty; implement for
+  voice-search support
+
+MediaItems the host marks *playable* are the deep-link targets; *browsable*
+items are folders. Media3 idioms, no invention.
+
+### Host callback — `onPlayMediaIdRequested(mediaId: String)`
+
+The scaffold's single initiation contract. Fires when a launcher/voice path
+resolves a playable mediaId. The host navigates its GeckoView surface to
+the content — page playback and platform projection follow the normal path.
+The scaffold deliberately does not model "playback succeeded/failed" back
+into Media3 in v1: the deep-link is best-effort initiation, exactly like a
+launcher tapping an app shortcut. Honest contract, documented, freeze-safe.
+
+## 4. `GeckoLibraryPlayer` — the composite
+
+`MediaLibraryService` cannot exist without a `Player` at construction. The
+scaffold supplies a stable composite `SimpleBasePlayer` that:
+
+- mirrors the state of the currently-active registered `GeckoMediaPlayer`
+  (a process-wide registry tracks players as delegates create/release them;
+  most-recently-state-changed wins — the same recency rule the per-session
+  surface already uses), and
+- forwards transport commands to it.
+
+Why the composite matters rather than a dummy player: voice transport and
+the launcher's now-playing surface bind to the *service* session. With a
+dummy the voice path would control nothing. The composite makes the service
+session a faithful mirror with correct command routing, while the
+per-session projections remain exactly as they are.
+
+What it deliberately does not do in v1: timeline/playlist fidelity beyond
+the single active item, `onPlaybackResumption` (that is the C1 SessionState
+intersection — the freeze doc cross-references it), and multi-item queues.
+
+## 5. Voice entry points
+
+- Voice *transport* ("pause", "resume") — works through the composite with
+  no additional code: the assistant drives the active session, which is the
+  mirror. B4 certifies it.
+- Voice *initiation* ("play X") — routes through `onSearch` →
+  provider results → the same deep-link dispatch as a launcher tap.
+
+## 6. Reference integration (example app)
+
+The example ships a small static tree (the harness media pages as playable
+items) — this is simultaneously the host reference shape and the e2e
+instrument: the harness connects a `MediaBrowser` client, browses, taps,
+and asserts playback establishment — the B2 device verification.
+
+## 7. Explicitly not in v1
+
+- Playback-resumption after process death — C1 SessionState intersection,
+  designed there.
+- Async tree loading callbacks — the sync interface covers the reference
+  and kiosk catalog shapes; async is an additive v1.x evolution.
+- Multi-window/multi-display routing — v1.x per PRD.
+- Any emulation of in-player rendering. The impedance mismatch is a fact,
+  not a problem to hide.
