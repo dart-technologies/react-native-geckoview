@@ -173,6 +173,61 @@ class GeckoViewNavigationDelegateTest {
         verify { module.sendViewEvent(testViewId, "onGeckoLocationChange", any()) }
     }
 
+    // onGeckoNavigationCapabilityChange — combined nav-capability event
+
+    @Test
+    fun `onCanGoBack emits combined capability event on transition`() {
+        navigationDelegate.onCanGoBack(session, true)
+        verify {
+            module.sendViewEvent(
+                testViewId,
+                "onGeckoNavigationCapabilityChange",
+                match<com.facebook.react.bridge.WritableMap> {
+                    it.getBoolean("canGoBack") && !it.getBoolean("canGoForward")
+                }
+            )
+        }
+    }
+
+    @Test
+    fun `capability event carries the atomic pair across both transitions`() {
+        navigationDelegate.onCanGoBack(session, true)
+        navigationDelegate.onCanGoForward(session, true)
+        verify {
+            module.sendViewEvent(
+                testViewId,
+                "onGeckoNavigationCapabilityChange",
+                match<com.facebook.react.bridge.WritableMap> {
+                    it.getBoolean("canGoBack") && it.getBoolean("canGoForward")
+                }
+            )
+        }
+    }
+
+    @Test
+    fun `duplicate capability reports are suppressed`() {
+        navigationDelegate.onCanGoBack(session, true)
+        navigationDelegate.onCanGoBack(session, true)
+        verify(exactly = 1) {
+            module.sendViewEvent(testViewId, "onGeckoNavigationCapabilityChange", any())
+        }
+    }
+
+    @Test
+    fun `capability transitions back to false emit`() {
+        navigationDelegate.onCanGoBack(session, true)
+        navigationDelegate.onCanGoBack(session, false)
+        verify {
+            module.sendViewEvent(
+                testViewId,
+                "onGeckoNavigationCapabilityChange",
+                match<com.facebook.react.bridge.WritableMap> {
+                    !it.getBoolean("canGoBack") && !it.getBoolean("canGoForward")
+                }
+            )
+        }
+    }
+
     @Test
     fun `onLocationChange sends correct viewId`() {
         navigationDelegate.onLocationChange(session, "https://example.com", mutableListOf(), false)

@@ -56,6 +56,10 @@ interface NativeProps extends ViewProps {
     onGeckoLocationChange?: CodegenTypes.DirectEventHandler<{
         url: string;
     }>;
+    onGeckoNavigationCapabilityChange?: CodegenTypes.DirectEventHandler<{
+        canGoBack: boolean;
+        canGoForward: boolean;
+    }>;
     onPageError?: CodegenTypes.DirectEventHandler<{
         uri: string;
         errorCode: CodegenTypes.Int32;
@@ -82,6 +86,7 @@ interface NativeProps extends ViewProps {
         canPreviousTrack?: boolean;
         command?: string;
         positionMs?: CodegenTypes.Double;
+        audioSessionType?: string;
     }>;
     onGeckoAlert?: CodegenTypes.DirectEventHandler<{
         promptId: string;

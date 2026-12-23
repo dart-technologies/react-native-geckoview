@@ -77,6 +77,7 @@ class GeckoViewManager :
         "topGeckoProgressChange" to mapOf("registrationName" to "onGeckoProgressChange"),
         "topGeckoSecurityChange" to mapOf("registrationName" to "onGeckoSecurityChange"),
         "topGeckoLocationChange" to mapOf("registrationName" to "onGeckoLocationChange"),
+        "topGeckoNavigationCapabilityChange" to mapOf("registrationName" to "onGeckoNavigationCapabilityChange"),
         "topPageError" to mapOf("registrationName" to "onPageError"),
         "topMediaSessionAction" to mapOf("registrationName" to "onMediaSessionAction"),
         "topGeckoAlert" to mapOf("registrationName" to "onGeckoAlert"),

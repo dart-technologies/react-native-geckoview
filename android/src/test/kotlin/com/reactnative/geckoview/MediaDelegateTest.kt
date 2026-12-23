@@ -765,6 +765,15 @@ class MediaDelegateTest {
     }
 
     @Test
+    fun `onAudioSessionTypeChanged retains internal state alongside emission`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+
+        mediaDelegate.onAudioSessionTypeChanged(session, mediaSession, "playback")
+
+        assertEquals("playback", mediaDelegate.mediaSessionStates[mediaSession]?.audioSessionType)
+    }
+
+    @Test
     fun `onFeatures emits decoded capabilities and the raw bitmask`() {
         mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         val mask = MediaSession.Feature.PLAY or
@@ -818,12 +827,24 @@ class MediaDelegateTest {
     }
 
     @Test
-    fun `onAudioSessionTypeChanged updates internal state without emitting events`() {
+    fun `onAudioSessionTypeChanged emits and updates internal state`() {
         mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
 
         mediaDelegate.onAudioSessionTypeChanged(session, mediaSession, "content")
 
-        verify(exactly = 0) { module.sendViewEvent(any(), any(), any()) }
+        // The audioSessionType surface is evented since the v0.6 coverage
+        // completion — the internal-only pin here was the pre-surfacing
+        // contract. (onFullscreen above remains internal-only.)
+        verify {
+            module.sendViewEvent(
+                testViewId,
+                "onMediaSessionAction",
+                match<WritableMap> {
+                    it.getString("action") == "audiosessiontype" &&
+                        it.getString("audioSessionType") == "content"
+                }
+            )
+        }
         assertEquals("content", mediaDelegate.mediaSessionStates[mediaSession]?.audioSessionType)
     }
 

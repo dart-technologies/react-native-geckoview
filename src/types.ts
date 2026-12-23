@@ -9,6 +9,7 @@ import type {
     FocusExitPayload,
     LocationChangePayload,
     MediaSessionActionPayload,
+    NavigationCapabilityPayload,
     PageErrorPayload,
     PageStartPayload,
     PageStopPayload,
@@ -33,6 +34,7 @@ export type {
     FocusExitPayload,
     LocationChangePayload,
     MediaSessionActionPayload,
+    NavigationCapabilityPayload,
     PageErrorPayload,
     PageStartPayload,
     PageStopPayload,
@@ -214,6 +216,12 @@ export interface GeckoViewProps extends ViewProps {
     onGeckoSecurityChange?: GeckoEventHandler<SecurityChangePayload>;
     /** Fired when the document location (URL) changes. */
     onGeckoLocationChange?: GeckoEventHandler<LocationChangePayload>;
+    /** Fired when navigation capability transitions: history appears or
+     * empties behind/ahead of the current entry. The payload is the atomic
+     * pair — both values consistent at emission — so nav chrome can
+     * enable/disable without tracking two independent event streams.
+     * Sessions start with both false. */
+    onGeckoNavigationCapabilityChange?: GeckoEventHandler<NavigationCapabilityPayload>;
 
     /** Fired when a page load fails. */
     onPageError?: GeckoEventHandler<PageErrorPayload>;

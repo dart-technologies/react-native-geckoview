@@ -39,6 +39,35 @@ class GeckoViewNavigationDelegate(
         handleExternalNavigation(url)
     }
 
+    // Navigation-capability state for the combined event. GeckoView reports
+    // the two capabilities in separate callbacks, but hosts rendering nav
+    // chrome consume them as a pair — delivered separately they can be
+    // momentarily inconsistent across a fast navigate-back, so the view
+    // event carries both values atomically, re-emitted from either callback.
+    // Both start false: a fresh session has empty history by definition.
+    private var canGoBack = false
+    private var canGoForward = false
+
+    override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+        if (this.canGoBack == canGoBack) return
+        this.canGoBack = canGoBack
+        emitNavigationCapability()
+    }
+
+    override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+        if (this.canGoForward == canGoForward) return
+        this.canGoForward = canGoForward
+        emitNavigationCapability()
+    }
+
+    private fun emitNavigationCapability() {
+        val params = com.facebook.react.bridge.Arguments.createMap().apply {
+            putBoolean("canGoBack", canGoBack)
+            putBoolean("canGoForward", canGoForward)
+        }
+        module.sendViewEvent(viewId, "onGeckoNavigationCapabilityChange", params)
+    }
+
     override fun onNewSession(
         session: GeckoSession,
         uri: String
