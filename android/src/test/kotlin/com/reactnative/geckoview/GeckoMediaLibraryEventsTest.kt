@@ -82,4 +82,28 @@ class GeckoMediaLibraryEventsTest {
         GeckoMediaLibraryEvents.onJsListenerAttached()
         assertEquals(listOf("reloaded:gamma"), delivered)
     }
+
+    @Test
+    fun `concurrent dispatch and attachment never lose an initiation`() {
+        // Regression pin for the atomicity fix: pre-synchronization, a
+        // dispatch deciding to buffer just as attachment drained the empty
+        // stash stranded the initiation permanently. The hammer cannot
+        // force that exact interleaving, but under it any atomicity hole
+        // surfaces as a lost or duplicated emission within a few hundred
+        // rounds — pre-fix this fails quickly on multicore.
+        val emitted = java.util.Collections.synchronizedList(mutableListOf<String>())
+        repeat(200) { round ->
+            GeckoMediaLibraryEvents.registerEmitterInternalForTest { emitted.add(it) }
+            val t1 = Thread { GeckoMediaLibraryEvents.dispatchDeepLink("id-$round") }
+            val t2 = Thread { GeckoMediaLibraryEvents.onJsListenerAttached() }
+            t1.start(); t2.start()
+            t1.join(); t2.join()
+            // Whether dispatch won or lost the race against attach, the
+            // initiation must be delivered: live-emitted, or stashed then
+            // replayed by this or a subsequent attach. Drain anything left.
+            GeckoMediaLibraryEvents.onJsListenerAttached()
+        }
+        val ids = emitted.filter { it.startsWith("id-") }.toSet()
+        assertEquals(200, ids.size)
+    }
 }

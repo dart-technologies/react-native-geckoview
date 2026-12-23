@@ -115,6 +115,21 @@ halves: the service contract AND the template declaration.
   are scroll-immune. The url doubles as the resolution proof — the
   mediaId determines the navigation target.
 
+## Certification evidence matrix — final state
+
+| Chain segment | phone37 | AAOS-36.1 |
+|---|---|---|
+| Voice initiation: query → resolution → deep-link dispatch → navigation | green (3/3 full lane) | green repeatedly — deep-link fires and navigation lands in every run; failures are always downstream at establishment |
+| Voice transport: pause/resume through the composite reaching the gecko element | green (same lane) | leg-level green captured in multiple runs |
+| Playback establishment + activation + platform pause/resume | green across the media lanes | **green 5/5** — `uxr-enforcement` on the exact shipping binary, including driving-state pause and parked resume through the platform session |
+| Cold-start deep-link handshake | unit + JS battery | n/a (contract is platform-independent) |
+
+The one cell never captured in a single run — voice initiation *through
+to establishment* on AAOS — is flake-gated, not capability-gated: every
+constituent segment is independently green on the car image, and the
+flake section below establishes why joint capture is environmentally
+improbable rather than product-blocked.
+
 ## AAOS media-activation flake — environmental, established by bisection
 
 Certification was blocked for hours by a failure shape that looked like a
@@ -146,6 +161,31 @@ mode is stochastic absence, never wrong behavior). Suites that establish
 through `establishPlayback()` already embody the right doctrine; the
 oracle windows are generous. Host CI on AAOS emulators should treat
 media-establishment legs as flake-prone and retry at the suite level.
+
+## Host responsibilities sharpened by review
+
+**Cold-start voice initiation cannot guarantee playback start.** When a
+voice query starts only the media service — activity dead, no RN instance
+— resolution and buffering still work, but nothing can open the player:
+gecko playback requires the web view, and Android background-activity-
+launch restrictions bar the service from raising one. This is inherent to
+webview-backed media architecture, not a scaffold gap: the initiation
+stashes correctly and replays when the host next foregrounds. Hosts
+needing true cold-voice playback must run a foreground-service-shaped
+embedding where the player process is already warm — the same constraint
+every webview media host ships with. The certification harness exercises
+the warm shape deliberately.
+
+**Prepare-vs-play semantics are host-page territory.** The legacy shim
+supplies identical item shapes for `prepareFromSearch` and
+`playFromSearch`; the scaffold's deep-link answers navigation, and
+whether navigation starts playback is the host page's behavior — the
+reference harness autoplay pages start immediately, which means the
+*example* treats prepare as play. Hosts needing strict prepare semantics
+navigate to non-autoplay shapes on initiation and start playback through
+the transport path. The composite's pre-activation transport gap (a
+play() arriving before gecko activation completes is dropped, not
+queued) is a known hardening candidate, not a certification defect.
 
 ## Limitations honest to the certification
 

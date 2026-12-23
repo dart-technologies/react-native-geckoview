@@ -16,9 +16,18 @@
       android:networkSecurityConfig="@xml/network_security_config"
       android:theme="@style/AppTheme">
       <uses-library android:name="android.car" android:required="false" />
-      <!-- AAOS media template declaration — see res/xml/automotive_app_desc.xml -->
+      <!-- Automotive media declarations — see res/xml/automotive_app_desc.xml.
+           Two keys, two platforms: com.google.android.gms.car.application is
+           the Android Auto (phone-projection) discovery key;
+           com.android.automotive is the AAOS-native discovery key — the car
+           media center reads only the latter when deciding whether the app is
+           a media-template participant, which is why the single Auto key left
+           the service invisible to the car (logcat: "No opt-in info found"). -->
       <meta-data
         android:name="com.google.android.gms.car.application"
+        android:resource="@xml/automotive_app_desc" />
+      <meta-data
+        android:name="com.android.automotive"
         android:resource="@xml/automotive_app_desc" />
       <activity
         android:name=".MainActivity"
