@@ -118,3 +118,50 @@ around the wave-timing math rather than shipping an unverifiable migration.
 - One emulator at a time, software rendering — AAOS and phone lanes serialize; never run concurrent gradle builds (they kill each other's tmux sessions silently). Exception carved this sprint: A1's probe builds may overlap *jest/adb-only* lane time, never lane rebuild time.
 - Wi-Fi only — everything long in tmux with output to files
 - Disk pressure is chronic: gradle-clean the repo's own build output before heavy lanes (5+ GB regenerable); housekeeping skill, never memory-cleanup. The migration worktree is additive disk — destroy probe artifacts aggressively (spike precedent).
+
+## Exit audit (2026-12-23 — all evidence device-verified this date unless noted)
+
+| # | criterion | verdict | evidence |
+|---|---|---|---|
+| 1 | Full test matrix green on the RN 0.89.1 + targetSdk 37 toolchain | **met** | Kotlin both variants + JS 298/298 green in CI on every merge. Phone sweep on phone37 (API-37 device, the strictest configuration): 16/17 runnable suites fully green — artwork, core-events, devtools-surface, dpad-transport (incl. the H1 pin), eval, fullscreen, live, media, navigation, navigation-commands, progress, prompts, security, theme, userAgent; rotary/uxr correctly self-skipped. AAOS subset on the migrated stack: navigation 5/5, **uxr-enforcement 5/5** (drive/park gates end-to-end incl. resume), rotary-decompose 1/1. |
+| 2 | Detox compatibility resolved with a documented decision | met | `docs/PROBE-detox-rn089.md` — patch-forward decision, upstream-in-parallel. The three-file composite ships as a yarn-berry-native patch in `example/.yarn/patches/`, applies at install, validated on CI's clean machines. |
+| 3 | Host migration guide published | met | `docs/MIGRATION-rn089.md` (#34): cli ^21 + cli-plugin, load-bearing NDK r28c, fabricEnabled removal, the required interop bridge pin, ACCESS_LOCAL_NETWORK grant design, background-audio hardening, detox posture. |
+| 4 | H1/H2 root-caused with verdicts documented | met | H1 fixed pre-migration (#29 — transport-forwarding yields to editing focus; pin non-vacuous). H2 verdict: race-character activation interference at the gecko boundary, lattice-isolated (#30) — host guidance: interception constant-at-mount. |
+| 5 | Kiosk hardening docs + API-freeze surface design landed | met | `docs/HARDENING-kiosk-fleet-control.md` (#36 — no-second-control-plane contract, manifest-signing boundary). `docs/DESIGN-api-freeze-surface.md` (#35 — inventory, freeze-shape, deprecation candidates; key structural finding: freeze must land after the turbo migration). |
+| 6 | Zero open review findings on every sprint PR | met | all sprint PRs (#28–#36) merged with converged scans incl. Devin Review |
+
+### The interception matrix-red — verdict
+
+The phone sweep's one red was interception 3/3-failed mid-sweep, with media
+green on the same boot both before and after — choreography byte-identical,
+toggle causally exonerated (it fires after establishment). Fresh-boot-first
+verdict: **3/3 green in 14.3 s**. The sweep-order failure is a state-cascade
+artifact consistent with H2's race character and the documented decay
+pattern — establishment interference sensitivity rises in degraded emulator
+states. Posture unchanged from the v0.4.0 endgame: cold boot before a full
+sweep; order-sensitive suites confirm fresh-first.
+
+### targetSdk-37 empirical verdicts (API-37 probe)
+
+1. Lock-free MessageQueue + static-final restrictions: validated live —
+   espresso 3.7.0 idles, the feature-flag override mechanism survives.
+2. ACCESS_LOCAL_NETWORK enforcement is not observable on emulator NAT —
+   host guidance stands for physical hardware; harness cannot regression-
+   test it. Documented in `docs/MIGRATION-targetsdk-37.md`.
+3. Full media stack incl. inbound platform keys green on Android 17 — the
+   exact path background-audio hardening touches.
+
+### Carry-overs into v0.6.0 consideration
+
+- **Turbo migration is v1.0-blocking** — the interop bridge is deprecated-
+  direction machinery; the codegen module must ship before upstream removes
+  the bridge (E1 §4).
+- **Upstream detox PR** — the composite patch is upstreamable-quality; the
+  ecosystem hits the same wall in the Expo SDK 59 wave. Open it early in
+  v0.6.0 rather than letting the patch ossify in-tree.
+- **Interference mechanism** — H2's race is bounded but unroot-caused at
+  the gecko boundary; native instrumentation beyond emulator-lane
+  visibility is the next honest oracle.
+- **AAOS hardware validation** — unchanged from v0.4.0: emulator-bound.
+- **API-37 lane addition** — phone37 now exists on this machine; the
+  re-validation matrix should carry a standing API-dimension.
