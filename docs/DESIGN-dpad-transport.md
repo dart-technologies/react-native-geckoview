@@ -46,6 +46,32 @@ kill. The consequence — intercepted keys cannot reach the page even when
 the page might have used them — is managed by configuration and gating,
 not by ordering cleverness.
 
+### Ordering supplement: the editing-focus yield (forwarding path)
+
+The ordering analysis above covers the page. A second ordering constraint
+surfaced in practice (H1, root-caused 2026-12-23): the activity-forwarding
+integration evaluates keys **ahead of the window's entire dispatch** — so
+without a correction, a mapped `enter` is consumed as `togglePlayPause`
+even when the window's focus is a native text field the user is typing in.
+The visible failure: the url bar accepts typed text but submit toggles
+playback instead of navigating, through both the IME and the hardware
+input pipeline. Every chrome layout with a search/url field hits this the
+moment media plays.
+
+The resolution: **while any editable text field in the window holds focus,
+forwarding yields completely** — every key belongs to the editor/IME, and
+transport interception is invisible exactly as if media were inactive.
+Typing is never the moment media transport is the surface's primary
+function, so the yield loses nothing the feature is for. The natural focus
+chain needs no equivalent guard: keys arrive at the view through it only
+after the focused view has already declined them.
+
+Two boundaries, deliberately unchanged: page-rendered inputs inside the
+gecko surface do NOT yield (gecko exposes no native editable for them, so
+the focus owner is the GeckoView itself, and the media-active page-keys
+contract applies as designed); and the yield is window-scoped — focus in
+another window (a dialog, the IME itself) does not engage it.
+
 ### Gating: interception exists only while media is active
 
 The swallow risk concentrates in one fact: `DPAD_CENTER` is also the

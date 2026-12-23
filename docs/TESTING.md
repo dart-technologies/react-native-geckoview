@@ -181,15 +181,19 @@ do not rediscover them.
   correct. Re-runs convert; a deterministic red across repeats is a real
   signal. Cold-booting before a full sweep is the reliable procedure
   because long runs decay the emulator further.
-- **Mid-suite navigation is swallowed while live media plays.** Observed
-  during the live-stream witness (D3): with media active, typing into the
-  URL bar lands correctly but submit never navigates — even real adb
-  keyevents through the platform input pipeline. Not the
-  same-url-stale-closure theory; settle delays do not help. Root cause
-  not established (app/focus-level, possibly the media session holding
-  the input path). Workaround used by the live suite: eval-driven
-  `window.location` navigation. Any suite needing mid-playback navigation
-  should use the eval path until this is root-caused.
+- **Mid-suite navigation swallow — ROOT-CAUSED and fixed (2026-12-23).**
+  The transport interception's activity-forwarding integration evaluated
+  keys ahead of the window's entire dispatch, so with media active and
+  `enter` mapped, the url bar's submit key became a play/pause toggle —
+  through the IME and the hardware pipeline alike — while typing itself
+  (unmapped characters) landed fine. This was never a harness artifact:
+  any host with chrome inputs shipping the documented forwarding pattern
+  had the defect. The fix is the editing-focus yield in the library's
+  forwarding path (docs/DESIGN-dpad-transport.md — ordering supplement);
+  mid-playback chrome navigation works again and the pin lives in the
+  dpad-transport suite. The eval-driven workaround in the live suite is
+  now legacy choreography, kept because the control needs no chrome
+  realism, not because the swallow still exists.
 - **The eval bridge runs in an isolated world.** `document` is shared but
   page-script `window` properties are invisible to eval expressions.
   DOM/element state is the readable oracle; page globals are not.

@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Editing-focus yield in transport forwarding
+
+- **Fixed**: the activity-forwarding integration for focus-independent
+  transport evaluated keys ahead of the window's entire dispatch, so with
+  media active and `enter` transport-mapped, a focused text field's submit
+  key was consumed as a play/pause toggle — through the IME and the
+  hardware input pipeline alike — while unmapped characters typed
+  normally. Any host with chrome inputs (url bars, search fields)
+  following the documented forwarding pattern shipped the defect. The
+  forwarding path now yields completely while any editable field in the
+  window holds focus; the natural-dispatch path was never affected, and
+  the media-active page-keys contract is unchanged. Root cause chain and
+  ordering analysis in `docs/DESIGN-dpad-transport.md` (ordering
+  supplement); regression pinned in unit (`GeckoTransportViewTest`) and
+  e2e (dpad-transport suite) coverage.
+
 ### Live-stream platform semantics
 
 - **Fixed**: live/unbounded streams no longer publish gecko's `Infinity`
