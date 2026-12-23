@@ -15,7 +15,9 @@ node_modules/
 npm-debug.log*
 yarn-error.log
 yarn-debug.log
-.yarn/
+**/.yarn/*
+!**/.yarn/patches
+!**/.yarn/releases
 .pnp.*
 
 # ===================

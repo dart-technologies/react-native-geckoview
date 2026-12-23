@@ -146,7 +146,7 @@ class MainActivity : ReactActivity() {
    * which allows you to enable New Architecture with a single boolean flags [fabricEnabled]
    */
   override fun createReactActivityDelegate(): ReactActivityDelegate =
-      object : DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled = true) {
+      object : DefaultReactActivityDelegate(this, mainComponentName) {
         // The artwork path reaches JS as an initial prop rather than a
         // hardcoded constant: filesDir is per-user on multi-user devices,
         // so a compile-time /data/data path points at user zero's files
