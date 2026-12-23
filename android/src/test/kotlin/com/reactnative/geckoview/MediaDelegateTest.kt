@@ -998,6 +998,33 @@ class MediaDelegateTest {
     }
 
     @Test
+    fun `skipAd dispatches when the publisher declares the feature`() {
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.SKIP_AD)
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SKIP_AD)
+
+        verify { mediaSession.skipAd() }
+    }
+
+    @Test
+    fun `skipAd is gated off without the publisher feature bit`() {
+        // The load-bearing refusal: the verb must be inert for media the
+        // publisher never declared skippable — this is what keeps the API
+        // input-parity rather than an ad-stripper (DESIGN-skipad-decision).
+        mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
+        mediaDelegate.onActivated(session, mediaSession)
+        mediaDelegate.onPlay(session, mediaSession)
+        mediaDelegate.onFeatures(session, mediaSession, MediaSession.Feature.PLAY)
+
+        mediaDelegate.dispatchTransportCommand(TransportCommand.SKIP_AD)
+
+        verify(exactly = 0) { mediaSession.skipAd() }
+    }
+
+    @Test
     fun `seekBack subtracts the increment and clamps at zero`() {
         mediaDelegate = MediaDelegate(context, module, true, testViewId, null)
         mediaDelegate.onActivated(session, mediaSession)
