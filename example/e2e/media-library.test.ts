@@ -1,5 +1,5 @@
 import { element, by, expect, waitFor } from 'detox';
-import { launchReady, openDevtools, establishPlayback } from './helpers';
+import { launchReady, openDevtools, establishPlayback, tapDevtoolsControl, waitForUrlSurface } from './helpers';
 
 /**
  * Media-library scaffold verification (B1/B2): the example's reference
@@ -17,7 +17,7 @@ describe('Media library scaffold', () => {
     });
 
     it('browse exposes the tree contract through a real browser connection', async () => {
-        await element(by.id('launcher-browse-button')).tap();
+        await tapDevtoolsControl('launcher-browse-button');
         // Read the JSON tree once settled and assert contract shape — root
         // exists, the hermetic folder and playable items are present — rather
         // than exact content. Attribute reads are the harness's text oracle.
@@ -37,13 +37,11 @@ describe('Media library scaffold', () => {
     });
 
     it('launcher tap deep-links into navigation and playback establishes', async () => {
-        await element(by.id('launcher-tap-tone-button')).tap();
+        await tapDevtoolsControl('launcher-tap-tone-button');
 
         // The deep-link dispatch chain: service resolution → bus → JS
-        // navigation — observable at the event log.
-        await waitFor(element(by.text('media-library deep-link: hermetic-tone')).atIndex(0))
-            .toBeVisible()
-            .withTimeout(10000);
+        // navigation — proven at the url surface, the scroll-immune oracle.
+        await waitForUrlSurface('8799/media');
 
         // Playback establishment through the normal gecko activation path —
         // the same oracle the media suite uses. This is the end-to-end proof

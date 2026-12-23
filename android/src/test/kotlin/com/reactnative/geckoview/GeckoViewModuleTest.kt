@@ -1965,6 +1965,65 @@ class GeckoViewModuleTest {
         verify(exactly = 0) { result.complete(any()) }
     }
 
+    // ========== clearCaches ==========
+
+    @Test
+    fun `clearCaches resolves after eviction completes with ALL_CACHES flags`() {
+        mockkObject(GeckoRuntimeManager)
+        val runtime = mockk<org.mozilla.geckoview.GeckoRuntime>(relaxed = true)
+        val sc = mockk<org.mozilla.geckoview.StorageController>()
+        val result = mockk<org.mozilla.geckoview.GeckoResult<Void>>()
+        every { GeckoRuntimeManager.getRuntime() } returns runtime
+        every { runtime.storageController } returns sc
+        every { sc.clearData(org.mozilla.geckoview.StorageController.ClearFlags.ALL_CACHES) } returns result
+        every { result.accept(any(), any()) } answers {
+            firstArg<org.mozilla.geckoview.GeckoResult.Consumer<Void?>>().accept(null)
+            result
+        }
+
+        val promise: Promise = mockk(relaxed = true)
+        newModule().clearCaches(promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { sc.clearData(org.mozilla.geckoview.StorageController.ClearFlags.ALL_CACHES) }
+        verify { promise.resolve(null) }
+        verify(exactly = 0) { promise.reject(any(), any<String>()) }
+    }
+
+    @Test
+    fun `clearCaches rejects CACHE_CLEAR_FAILED when eviction errors`() {
+        mockkObject(GeckoRuntimeManager)
+        val runtime = mockk<org.mozilla.geckoview.GeckoRuntime>(relaxed = true)
+        val sc = mockk<org.mozilla.geckoview.StorageController>()
+        val result = mockk<org.mozilla.geckoview.GeckoResult<Void>>()
+        every { GeckoRuntimeManager.getRuntime() } returns runtime
+        every { runtime.storageController } returns sc
+        every { sc.clearData(any()) } returns result
+        every { result.accept(any(), any()) } answers {
+            secondArg<org.mozilla.geckoview.GeckoResult.Consumer<Throwable>>().accept(RuntimeException("disk gone"))
+            result
+        }
+
+        val promise: Promise = mockk(relaxed = true)
+        newModule().clearCaches(promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.reject("CACHE_CLEAR_FAILED", any<String>()) }
+        verify(exactly = 0) { promise.resolve(any()) }
+    }
+
+    @Test
+    fun `clearCaches rejects GECKO_RUNTIME when the runtime is not initialized`() {
+        mockkObject(GeckoRuntimeManager)
+        every { GeckoRuntimeManager.getRuntime() } returns null
+
+        val promise: Promise = mockk(relaxed = true)
+        newModule().clearCaches(promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.reject("GECKO_RUNTIME", any<String>()) }
+    }
+
     // ========== setEnhancedTrackingProtectionLevel / setCookieBannerMode ==========
 
     @Test
