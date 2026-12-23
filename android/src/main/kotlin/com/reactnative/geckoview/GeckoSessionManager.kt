@@ -186,6 +186,7 @@ object GeckoSessionManager {
         // for the full timeout, answerable for a dead page.
         val removed = synchronized(this) {
             openedSessionKeys.remove(key)
+            pendingRestores.remove(key)
             sessions.remove(key)
         }
         notifySessionsClosing(listOf(key))
@@ -194,6 +195,7 @@ object GeckoSessionManager {
             // the UI thread — neither needs this object's monitor, and close
             // must not run inside it (see the lock-order note above).
             views.remove(session)
+            GeckoSessionStateCache.evict(session)
             releaseAudioFocus(session)
             session.close()
         }
@@ -296,6 +298,34 @@ object GeckoSessionManager {
         }
         if (openedSessionKeys.contains(key)) {
             GeckoRuntimeManager.getWebExtensionController()?.bindInternalBridge(session)
+            applyPendingRestore(key, session)
+        }
+    }
+
+    /**
+     * Host-checkpointed state stashed for a session that did not exist or was
+     * not open at restore time — the process-death flow is restore-before-
+     * mount shaped, so the restore must not demand a live session. Applied
+     * once when the session next opens, then dropped: a restore is a point-
+     * in-time checkpoint, not a persistent override the session keeps
+     * snapping back to.
+     */
+    private val pendingRestores = HashMap<String, GeckoSession.SessionState>()
+
+    fun stashPendingRestore(key: String, state: GeckoSession.SessionState) {
+        synchronized(this) { pendingRestores[key] = state }
+    }
+
+    private fun applyPendingRestore(key: String, session: GeckoSession) {
+        val state = synchronized(this) { pendingRestores.remove(key) } ?: return
+        try {
+            session.restoreState(state)
+            GeckoLog.d(TAG, "Applied stashed session state for key $key")
+        } catch (t: Throwable) {
+            // A failed restore must not break session opening — the host's
+            // checkpoint may come from an older GeckoView serialization, and
+            // a blank session is always better than a dead one.
+            GeckoLog.w(TAG, "Stashed session state failed to apply for key $key", t)
         }
     }
 

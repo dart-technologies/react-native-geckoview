@@ -415,6 +415,11 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
     const [evalInput, setEvalInput] = useState<string>('1+1');
     const [evalResult, setEvalResult] = useState<string>('');
     const [launcherSimResult, setLauncherSimResult] = useState<string>('');
+    const [sessionStateInfo, setSessionStateInfo] = useState<string>('');
+    // The captured serialization lives outside react state: multi-kilobyte
+    // opaque strings don't belong in render, and the harness only needs the
+    // shape metadata for assertions.
+    const capturedStateRef = useRef<string | null>(null);
     const [snapshotResult, setSnapshotResult] = useState<string>('');
     const [etpLevel, setEtpLevel] = useState<number>(-1);
     const [cookieMode, setCookieMode] = useState<number>(-1);
@@ -1277,6 +1282,44 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                             </TouchableOpacity>
                         </View>
                         <Text testID="launcher-sim-result" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>{launcherSimResult}</Text>
+                        <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>Session State (C1)</Text>
+                        <View style={styles.devRow}>
+                            <TouchableOpacity
+                                testID="capture-state-button"
+                                style={[styles.devButton, { backgroundColor: theme.colors.primary }]}
+                                onPress={async () => {
+                                    try {
+                                        const captured = await geckoRef.current?.captureSessionState();
+                                        capturedStateRef.current = captured ?? null;
+                                        setSessionStateInfo(captured ? `captured len=${captured.length}` : 'captured: null');
+                                    } catch (err) {
+                                        setSessionStateInfo(`capture error: ${err}`);
+                                    }
+                                }}
+                            >
+                                <Text style={{ color: theme.colors.onPrimary }}>Capture</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                testID="restore-state-button"
+                                style={[styles.devButton, { backgroundColor: theme.colors.primary }]}
+                                onPress={async () => {
+                                    try {
+                                        const stashed = capturedStateRef.current;
+                                        if (!stashed) {
+                                            setSessionStateInfo('restore: nothing captured');
+                                            return;
+                                        }
+                                        const applied = await geckoRef.current?.restoreSessionState(stashed);
+                                        setSessionStateInfo(`restore applied=${applied}`);
+                                    } catch (err) {
+                                        setSessionStateInfo(`restore error: ${err}`);
+                                    }
+                                }}
+                            >
+                                <Text style={{ color: theme.colors.onPrimary }}>Restore</Text>
+                            </TouchableOpacity>
+                        </View>
+                        <Text testID="session-state-result" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>{sessionStateInfo}</Text>
 
                         <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>Engine Knobs</Text>
                         <View style={styles.devRow}>

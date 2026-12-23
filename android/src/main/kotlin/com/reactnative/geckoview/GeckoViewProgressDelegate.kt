@@ -29,6 +29,15 @@ class GeckoViewProgressDelegate(
         module.sendViewEvent(viewId, "onGeckoProgressChange", params)
     }
 
+    override fun onSessionStateChange(session: GeckoSession, state: GeckoSession.SessionState) {
+        // Continuous-delivery capture (bug 1463878 shape): the cache keeps
+        // the freshest snapshot per session so host checkpointing never
+        // needs correlation machinery of its own. No event to JS — delivery
+        // fires on scroll/form keystroke granularity and would flood the
+        // bridge; hosts read through captureSessionState when they care.
+        GeckoSessionStateCache.publish(session, state)
+    }
+
     override fun onSecurityChange(
         session: GeckoSession,
         securityInfo: GeckoSession.ProgressDelegate.SecurityInformation
