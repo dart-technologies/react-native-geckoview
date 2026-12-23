@@ -202,16 +202,29 @@ do not rediscover them.
   `navigator.userActivation.hasBeenActive` — fullscreen and other
   activation-gated paths must use real user-gesture surfaces in the
   fixture (e.g. a real button the test taps) or the documented pref seam.
-- **Toggling `interceptedMediaCommands` before navigation poisons media
-  activation** — observed deterministically in the interception suite
-  (4/4 establishment failures with the pre-navigation toggle tap, instant
-  conversion without it). The prop application itself is a benign field
-  assignment (`onAfterUpdateTransaction`); the mechanism is genuinely
-  open (prop timing vs tap interaction vs activation interference). The
-  suite now enables interception after establishment — its subject is key
-  events once interception is active, which never required it during
-  establishment. Hosts enabling interception before media exists are a
-  plausible embedding shape, so root-causing this is a real follow-up.
+- **Toggling `interceptedMediaCommands` before navigation interferes with
+  media activation — lattice-verified, race-character (2026-12-23).** A
+  five-arm controlled lattice on one healthy boot isolates the poison to
+  the interception write-through specifically: no-tap GREEN, neutral-tap
+  GREEN, a different GeckoView prop transaction (transportKeyMap) GREEN,
+  intercept-tap RED, intercept-tap-then-untap RED (net-zero state still
+  poisoned — the transaction, not the resulting state). Yet the element
+  layer is never affected — in the poisoned configuration the probe shows
+  the element playing fine (`paused:false, readyState:4`, play() promise
+  resolving, clock advancing) — and activation sometimes completes anyway
+  when nothing re-interferes (fine-probe run: `activated`/`play`/`metadata`
+  events ~8s after navigation, platform session PLAYING, focus GAIN). The
+  honest characterization: the write-through (`delegate.interceptedCommands`
+  assignment firing `invalidatePlatformState()`) is provably outbound-only
+  in statics, so the interference is a race at the gecko activation
+  boundary — probabilistic, amplified when anything else contends in the
+  activation window. Gecko-internal causality is beyond emulator-lane
+  visibility. **Host guidance**: apply interception as a constant prop at
+  mount rather than toggling it live; hosts enabling interception before
+  media exists remain a plausible embedding shape, and whether
+  constant-at-mount is race-free is the open probe (needs an example-app
+  mount-state change — deliberately not conflated into this verdict). The
+  suite choreography (enable after establishment) stays correct.
 - **Window focus is an oracle input, not a given.** Fresh boots can leave
   `mCurrentFocus=null` or an ANR dialog holding focus; espresso then
   fails every interaction with "root of the view hierarchy ... window
