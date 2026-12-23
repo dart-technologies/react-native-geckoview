@@ -1215,6 +1215,11 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         cleanupSnapshotsForSession(sessionKey)
     }
 
+    @ReactMethod
+    fun mediaLibraryDeepLinkListenerAttached() {
+        GeckoMediaLibraryEvents.onJsListenerAttached()
+    }
+
     override fun initialize() {
         super.initialize()
         // Media-library deep-link routing: services fire on the native side,

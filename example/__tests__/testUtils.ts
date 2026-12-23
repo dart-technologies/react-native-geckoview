@@ -68,6 +68,7 @@ export const createGeckoViewModuleMock = (): GeckoViewModuleMock => ({
     captureSnapshot: jest.fn().mockResolvedValue('/tmp/snapshot.png'),
     captureSessionState: jest.fn().mockResolvedValue('serialized-state'),
     restoreSessionState: jest.fn().mockResolvedValue(true),
+        mediaLibraryDeepLinkListenerAttached: jest.fn(),
     loadUrl: jest.fn(),
     setUserAgent: jest.fn(),
     mediaPlay: jest.fn().mockResolvedValue(undefined),

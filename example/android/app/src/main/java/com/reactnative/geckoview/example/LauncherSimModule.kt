@@ -178,6 +178,98 @@ class LauncherSimModule(private val reactContext: ReactApplicationContext) :
         }, executor)
     }
 
+    /**
+     * The voice-assistant initiation path, faithfully shaped: media3's
+     * legacy shim translates a legacy `playFromSearch(query)` into a
+     * synthetic MediaItem with an empty mediaId and the query in
+     * `requestMetadata.searchQuery` (bytecode-verified in the 1.11.1
+     * MediaSessionLegacyStub), then issues setMediaItems + play. The
+     * assistant is exactly such a legacy client, so reproducing that item
+     * shape IS the assistant path — anything less synthetic would not be.
+     */
+    @ReactMethod
+    fun voiceSearchPlay(query: String, promise: Promise) {
+        executor.execute { voiceSearchPlayOnMain(query, promise) }
+    }
+
+    private fun voiceSearchPlayOnMain(query: String, promise: Promise) {
+        Futures.addCallback(browserAsync(), object : FutureCallback<MediaBrowser> {
+            override fun onSuccess(browser: MediaBrowser) {
+                try {
+                    val requestItem = MediaItem.Builder()
+                        .setMediaId("")
+                        .setRequestMetadata(
+                            MediaItem.RequestMetadata.Builder()
+                                .setSearchQuery(query)
+                                .build()
+                        )
+                        .build()
+                    browser.setMediaItems(listOf(requestItem), 0, 0L)
+                    browser.prepare()
+                    browser.play()
+                    promise.resolve(true)
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        try { browser.release() } catch (_: Throwable) {}
+                    }, 3000)
+                } catch (t: Throwable) {
+                    browser.release()
+                    promise.reject("LAUNCHER_SIM", "voice search play failed: ${t.message}", t)
+                }
+            }
+
+            override fun onFailure(t: Throwable) {
+                promise.reject("LAUNCHER_SIM", "browser connect failed: ${t.message}", t)
+            }
+        }, executor)
+    }
+
+    /**
+     * Voice-transport certification path: assistant transport arrives as
+     * legacy TransportControls calls, which media3 translates to player
+     * commands on the session — indistinguishable from issuing the same
+     * player command through a controller. Commands: play, pause, stop,
+     * next, previous, seekforward, seekback. Resolves once issued;
+     * the gecko-side effect is the harness's separate assertion.
+     */
+    @ReactMethod
+    fun transport(command: String, promise: Promise) {
+        executor.execute { transportOnMain(command, promise) }
+    }
+
+    private fun transportOnMain(command: String, promise: Promise) {
+        Futures.addCallback(browserAsync(), object : FutureCallback<MediaBrowser> {
+            override fun onSuccess(browser: MediaBrowser) {
+                try {
+                    when (command) {
+                        "play" -> browser.play()
+                        "pause" -> browser.pause()
+                        "stop" -> browser.stop()
+                        "next" -> browser.seekToNext()
+                        "previous" -> browser.seekToPrevious()
+                        "seekforward" -> browser.seekForward()
+                        "seekback" -> browser.seekBack()
+                        else -> {
+                            browser.release()
+                            promise.reject("LAUNCHER_SIM", "unknown transport command: $command")
+                            return@onSuccess
+                        }
+                    }
+                    promise.resolve(true)
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        try { browser.release() } catch (_: Throwable) {}
+                    }, 3000)
+                } catch (t: Throwable) {
+                    browser.release()
+                    promise.reject("LAUNCHER_SIM", "transport $command failed: ${t.message}", t)
+                }
+            }
+
+            override fun onFailure(t: Throwable) {
+                promise.reject("LAUNCHER_SIM", "browser connect failed: ${t.message}", t)
+            }
+        }, executor)
+    }
+
     private fun itemToMap(item: MediaItem): WritableMap {
         val map = Arguments.createMap()
         map.putString("id", item.mediaId)

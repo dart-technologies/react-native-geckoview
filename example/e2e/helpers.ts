@@ -158,6 +158,47 @@ export async function ensureEvalInputReachable() {
 }
 
 /**
+ * Poll the address bar until it contains the needle — the scroll-immune
+ * navigation oracle. Event-log entries are visibility-asserted elsewhere,
+ * but the devtools panel's scroll state is whatever the reachability
+ * swipes left behind, so log entries can be present-yet-clipped; the url
+ * surface is outside the panel and attribute reads don't care about
+ * visibility at all.
+ */
+export async function waitForUrlSurface(needle: string, timeoutMs = 15000): Promise<string> {
+    const deadline = Date.now() + timeoutMs;
+    let text = '';
+    while (Date.now() < deadline) {
+        try {
+            const attrs = await element(by.id('url-input')).getAttributes();
+            text = (attrs as { text?: string }).text || '';
+            if (text.includes(needle)) return text;
+        } catch { /* mid-layout */ }
+        await new Promise((r) => setTimeout(r, 400));
+    }
+    throw new Error(`url surface never showed "${needle}" — last: "${text}"`);
+}
+
+/**
+ * Scroll the devtools panel until a control is tappable, then tap it.
+ * Panel sections overflow differently across form factors — a row visible
+ * on phone portrait clips below the fold on AAOS landscape — so fixed
+ * positions are meaningless and every devtools tap goes through here.
+ */
+export async function tapDevtoolsControl(testID: string) {
+    for (let i = 0; i < 10; i++) {
+        try {
+            await element(by.id(testID)).tap();
+            return;
+        } catch {
+            try { await element(by.id('devtools-panel')).swipe('up', 'fast', 0.5); } catch { /* end */ }
+        }
+    }
+    // Final attempt — the failure message should name the control.
+    await element(by.id(testID)).tap();
+}
+
+/**
  * Establish playback on the hermetic media page deterministically.
  *
  * Why this exists: autoplay establishment is a genuine race — the

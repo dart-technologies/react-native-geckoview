@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Voice-assistant surface certification + search-resolution fix (B4)
+
+- **Fixed**: voice initiation was dead on arrival — assistant queries
+  arrive as synthetic items with an empty mediaId and the query in
+  `requestMetadata.searchQuery` (media3 legacy-shim translation), but the
+  scaffold's resolution keyed on mediaId alone, so voice searches
+  dispatched a useless empty-string deep-link. Resolution now detects the
+  request shape, runs the query through the provider's `search()`
+  contract, and deep-links the top hit.
+- **Certified**: the full voice matrix on device — initiation (query →
+  resolution → deep-link → playback establishment) and transport (pause
+  and resume through the library session composite reaching the gecko
+  element). Certification method and host responsibilities in
+  `docs/VERIFICATION-b4-voice-assistant.md`.
+
 ### AAOS template alignment — browse root-hints pass-through (B3)
 
 - **Fixed**: the browse-tree provider contract swallowed the connecting
