@@ -47,7 +47,11 @@ is proven; this sprint spends it on surface.
   sims preferred for iOS lanes going forward)
 - [x] phone37 (API-37) and AAOS_35 lanes operational
 - [x] **AAOS_36.1 lane added** (2026-12-23 — newest automotive image in
-  catalog; no AAOS-37 exists yet, re-check per sprint)
+  catalog; no AAOS-37 exists yet, re-check per sprint). Variant lesson,
+  verified empirically: the **playstore flavor is a user build** —
+  `cmd car_service emulate-driving-state` is permission-denied there, so
+  uxr-enforcement fundamentally cannot run on production-like images.
+  The matrix lane must use the Google APIs (userdebug) flavor.
 - [ ] Dart TV integration channel — owner arranges host-side contact;
   workstream A is a feedback loop, not a solo activity
 
@@ -136,3 +140,6 @@ items that never completed.
   5554; cold boot before full sweeps — order-sensitive suites confirm
   fresh-first.
 - AAOS images catalog-checked per sprint; AAOS-37 does not exist yet.
+  Automotive images: Google APIs flavor = userdebug (driving-state
+  injection works), playstore flavor = user build (injection denied) —
+  matrix lanes always use the Google APIs flavor.
