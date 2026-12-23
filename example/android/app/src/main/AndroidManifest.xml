@@ -1,6 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Runtime permission (NEARBY_DEVICES group) mandatory for LAN access
+         at targetSdk 37. The e2e hermetic origin is 10.0.2.2 — RFC1918 —
+         so the harness itself needs this; detox's install -g grants it.
+         Kiosk hosts loading LAN content need their own grant design —
+         see docs/MIGRATION-targetsdk-37.md. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <application
       android:name=".MainApplication"
