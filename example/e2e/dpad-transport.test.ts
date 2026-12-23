@@ -154,6 +154,14 @@ describe('D-pad transport (B1)', () => {
         // editing-focus yield must let the submit through. Playback is
         // playing and interception is ON at this point in the suite — the
         // exact configuration that reproduced the swallow.
+        // Vacuity guard: with no active media the interception is gated off
+        // and navigation succeeds trivially — the pin would pass without
+        // exercising the yield at all. Playback must be active at entry.
+        const bar = await mediaBarText();
+        if (!bar.includes('Hermetic Tone')) {
+            throw new Error(`pin is vacuous without active playback (bar: ${bar.slice(0, 60)})`);
+        }
+
         await element(by.id('url-input')).clearText();
         await element(by.id('url-input')).typeText(PAGE_TWO);
         await element(by.id('url-input')).tapReturnKey();
