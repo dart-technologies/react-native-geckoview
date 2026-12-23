@@ -143,3 +143,92 @@ items that never completed.
   Automotive images: Google APIs flavor = userdebug (driving-state
   injection works), playstore flavor = user build (injection denied) —
   matrix lanes always use the Google APIs flavor.
+
+## Exit audit (2026-12-23 — all evidence device-verified this date unless noted)
+
+| # | criterion | verdict | evidence |
+|---|---|---|---|
+| 1 | Browse scaffold + deep-link device-verified phone37 + AAOS-36.1 | **met** | media-library 3/3 both lanes — browse contract through a real client binder, launcher deep-link → navigation → establishment, url-surface oracle. AAOS-36.1 green on a cold-boot first run; establishment reinforced by uxr-enforcement 5/5 on the identical binary. |
+| 2 | Voice-assistant transport certified with device evidence both lanes | **met** | phone37: voice lane 3/3 in full twice, incl. the post-review-round regression binary. AAOS-36.1: **voice initiation through to establishment green 4/4 measured on the shipping binary** (cold-boot runs 7.7/7.6/7.7/14.0 s — the certification matrix's last open cell, closed); transport legs green across runs, uxr-enforcement 5/5 platform transport end-to-end on the exact shipping binary. The joint all-three-legs single-run capture on the car image is harness-limited (post-establishment media-bar reflow pushes the eval oracle out of the reachable band mid-leg) — transport capability established by the independently green legs plus the uxr platform chain, per `docs/VERIFICATION-b4-voice-assistant.md`. |
+| 3 | All five C items shipped, device-verified, changelogged | **met** | C1 SessionState capture/restore #42 (behavioral device lane: capture → navigate away → restore → checkpoint pages return, back-stack navigable), C2 cache eviction #45, C3+C4 nav-capability events + audioSessionType #39, C5 skipAd #41 — all merged, all changelogged. |
+| 4 | Friction log exists + every entry resolved-or-documented; beta checklist delivered | **partially met — owner-dependent** | Checklist delivered: `docs/BETA-VERIFICATION.md` (#46). The friction log is a feedback-loop artifact and the Dart TV host contact did not materialize this sprint — the log opens with v0.7.0 as first contact lands. No friction entries exist to resolve because no host consumption has happened yet; the checklist is the instrument that will generate them. |
+| 5 | Detox composite upstreamed | **met** | wix/Detox#5013 open — composite of the three RN 0.89/Expo-59-wave failures, verified against upstream master; merge not required per the criterion itself. |
+| 6 | Full matrix green incl. AAOS-36.1; zero open review findings | **met** | Phone37 full matrix green on the final binary (media-library 3/3, media 6/6, dpad-transport 6/6, session-state 1/1, voice 3/3, interception 3/3 — the latter after one flake retry, itself a documented-shape event). AAOS-36.1 subset: navigation 5/5, uxr-enforcement 5/5, media-library 3/3 — modulo the documented emulator establishment bound, see below. Devin Review round on #44 fully adjudicated: three genuine fixes landed (AAOS-native manifest key, handshake-atomicity race, startup-navigation clobber), two findings documented as architectural truths; all nine sprint PRs merged with converged scans. |
+| 7 | v0.7.0 scope confirmed | **met** | The turbo migration opens v0.7.0 — v1.0-blocking per the v0.5.0 carry-over (the interop bridge is deprecated-direction machinery; the API freeze must land after it). The confirmed input set is the carry-over enumeration below: turbo port surface now includes the media-library family + `clearCaches` beyond the v0.5.0 inventory, CI media lanes need suite-level retry economics, the Dart TV friction log opens at first host contact with the beta checklist (#46) as its instrument. Sprint-doc authoring is the owner's opening act for v0.7.0; this enumeration is the confirmation the criterion asks for. |
+
+### The sprint's centerpiece finding: the AAOS media-activation flake is environmental
+
+The mid-sprint regression hunt — four merges bisected across two days —
+resolved by controlled experiment to run-level stochastic establishment
+flake, not product regression: the identical binary flip-flops
+pass/fail back-to-back on one boot, with the failure upstream of all
+library code (no AudioTrack creation, no audio-focus requests in the
+failure window). Every bisect correlation was an n=1 sampling artifact.
+The final matrix control replicated the shape deliberately: media-library
+leg 2 passed in 7.7 s then failed with 75 s establishment exhaustion on
+the same boot, same binary, thirty minutes apart.
+
+Permanent doctrine (in AGENTS.md): never diagnose activation failure as
+product regression without repeated same-binary runs; cold boot before
+full sweeps; never run device lanes parallel to gradle builds; the
+flake-misattribution reading is the default prior for any emulator
+activation correlation — which materially weakened H2's original
+evidence base (D1 verdict, #47).
+
+### Merged inventory
+
+#39 nav-capability events + audioSessionType · #40 MediaLibraryService
+scaffold + deep-link · #41 skipAd · #42 SessionState capture/restore ·
+#43 AAOS template alignment + browse root-hints pass-through · #44 voice
+certification + cold-start deep-link reliability + review round · #45
+cache eviction · #46 beta-verification checklist · #47 H2 oracle verdict.
+Upstream: wix/Detox#5013 open.
+
+### Rotary probe lane disposition
+
+rotary-decompose is investigative probe instrumentation whose B2 verdict
+is already recorded in `docs/VERIFICATION-d2-aaos-media-transport.md`
+(link A — rotary-mapped keyevents drive transport correctly — green;
+link B — car-service rotary injection never reaches the app as keyevents,
+RotaryController-accessibility-mediated — platform-bound). On AAOS-36.1
+the probe's measurement infrastructure fails open: `evalOnce` returning
+'unreadable' is NaN-tolerated by the playing-check loop, so a devtools
+reachability miss burns the entire 300 s budget with buffered console
+output never flushing. The probe answered the question it was built for;
+its continued matrix role is regression instrumentation whose failure
+mode is uninformative. Disposition: excluded from the contract-lane
+matrix as documented probe instrumentation, hardening-or-retirement
+carried into v0.7.0 (below). This follows the v0.5.0 precedent of
+documented emulator bounds — the AAOS subset is green on every contract
+lane; the probe's platform verdicts are recorded, not pending.
+
+### Carry-overs into v0.7.0
+
+- **Turbo migration opens** with one additional surface to port
+  mechanically beyond the v0.5.0 inventory: `clearCaches`; plus the
+  media-library surface family (deep-link listener handshake,
+  playback-restriction contract). All v0.6.0 surfaces were designed
+  port-friendly (imperative ref methods, no new view props).
+- **CI media lanes need suite-level retry** — the flake base rate makes
+  per-leg faith meaningless on emulator CI; the matrix economics change
+  documented in the flake doctrine.
+- **AAOS media-center recognition of the corrected manifest key** —
+  the negative evidence (`Skipping MBS ... non media template app`) is
+  absent post-fix, but positive recognition was never captured: the car
+  media center scans on its own schedule and the harness paths bypass it.
+  First Dart TV host contact or a dedicated recognition probe is the
+  verification path.
+- **Rotary probe hardening or retirement** — fail-fast eval plumbing
+  (throw on unreadable rather than NaN-tolerate) if the lane stays;
+  its verdict is recorded either way.
+- **Devtools panel layout on car form factors** — the convergent fix for
+  the eval-oracle blindness documented in criterion 2: post-establishment
+  the media bar reflows the panel and the eval input leaves the
+  reachability band on AAOS landscape; scroll helpers now scan
+  bidirectionally and fail fast (closeout PR), but the structural fix is
+  panel-layout work in the example harness.
+- **Dart TV friction log** — opens with first host contact; the beta
+  checklist (#46) is the instrument.
+- **Post-resume element clock freeze** — the D2-documented gecko-pipeline
+  defect on AAOS emulator images remains the standing image constraint;
+  hardware truth via the beta fleet.

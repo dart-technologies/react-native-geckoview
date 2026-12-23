@@ -145,16 +145,28 @@ export async function evalOnce(expr: string): Promise<string> {
  * landscape/narrow layouts the input starts below the fold; espresso taps
  * on off-screen elements are no-ops, so reachability must be established
  * before any eval driving.
+ *
+ * The scan is bidirectional because the input's position relative to the
+ * viewport is scroll-state-dependent, not fixed: the input sits in the
+ * upper half of the panel content (right after the ever-growing event
+ * log), so after a deep control tap scrolled the panel toward its bottom
+ * the input is *above* the viewport and up-swipes alone can never bring
+ * it back. Throws on total failure — the silent-exit version of this
+ * helper turned reachability death into downstream eval errors that cost
+ * a lane-length investigation to attribute.
  */
 export async function ensureEvalInputReachable() {
-    for (let i = 0; i < 8; i++) {
-        try {
-            await element(by.id('eval-input')).replaceText('');
-            return;
-        } catch {
-            try { await element(by.id('devtools-panel')).swipe('up', 'fast', 0.6); } catch { /* end */ }
+    for (const dir of ['up', 'down'] as const) {
+        for (let i = 0; i < 6; i++) {
+            try {
+                await element(by.id('eval-input')).replaceText('');
+                return;
+            } catch {
+                try { await element(by.id('devtools-panel')).swipe(dir, 'fast', 0.5); } catch { /* end */ }
+            }
         }
     }
+    throw new Error('eval input never became reachable in either scroll direction');
 }
 
 /**
@@ -186,12 +198,17 @@ export async function waitForUrlSurface(needle: string, timeoutMs = 15000): Prom
  * positions are meaningless and every devtools tap goes through here.
  */
 export async function tapDevtoolsControl(testID: string) {
-    for (let i = 0; i < 10; i++) {
-        try {
-            await element(by.id(testID)).tap();
-            return;
-        } catch {
-            try { await element(by.id('devtools-panel')).swipe('up', 'fast', 0.5); } catch { /* end */ }
+    // Bidirectional for the same reason as ensureEvalInputReachable: after
+    // a prior deep tap the target can be above the viewport, where up-swipes
+    // never converge.
+    for (const dir of ['up', 'down'] as const) {
+        for (let i = 0; i < 5; i++) {
+            try {
+                await element(by.id(testID)).tap();
+                return;
+            } catch {
+                try { await element(by.id('devtools-panel')).swipe(dir, 'fast', 0.5); } catch { /* end */ }
+            }
         }
     }
     // Final attempt — the failure message should name the control.
