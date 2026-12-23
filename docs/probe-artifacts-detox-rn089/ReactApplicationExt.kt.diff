@@ -1,0 +1,19 @@
+7d6
+< import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint
+30a30,33
+>  * On New Architecture-only versions (RN 0.84+) this short-circuits without
+>  * reading DefaultNewArchitectureEntryPoint.fabricEnabled, which React Native
+>  * 0.89 removed; the field is read reflectively so this still compiles against
+>  * versions where it does not exist.
+33c36,44
+<     return DefaultNewArchitectureEntryPoint.fabricEnabled
+---
+>     if (ReactNativeInfo.isNewArchitectureOnlyVersion()) {
+>         return true
+>     }
+>     return try {
+>         val clazz = Class.forName("com.facebook.react.defaults.DefaultNewArchitectureEntryPoint")
+>         clazz.getDeclaredField("fabricEnabled").getBoolean(null)
+>     } catch (e: Throwable) {
+>         true
+>     }
