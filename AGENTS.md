@@ -129,7 +129,11 @@ the reliable procedure. Media-dependent suites establish playback through
 `establishPlayback()` (eval-driven, deterministic): autoplay races the
 permission grant round-trip under espresso instrumentation, and the race
 is run-level stochastic — never diagnose it as product regression without
-the manual-playback check. The hermetic server lifecycle is self-healing:
+the manual-playback check. Never run device lanes parallel to gradle
+builds or test suites: the host load perturbs establishment timing into
+exactly this failure shape (observed in the B3 lane, Dec 2026 — red under
+parallel load, 3/3 green on the identical binary once the machine was
+quiet). The hermetic server lifecycle is self-healing:
 a listener already on 8799 is killed by port, never reused, because a
 reused zombie serves fixture content frozen at its spawn time.
 
