@@ -1,7 +1,7 @@
 import { element, by, waitFor } from 'detox';
 import { execSync } from 'child_process';
-import { launchReady, establishPlayback } from './helpers';
-import { MEDIA_PAGE } from './testServer';
+import { launchReady, establishPlayback, openDevtools, evalOnce } from './helpers';
+import { MEDIA_PAGE, PAGE_TWO } from './testServer';
 
 /**
  * E2E B1 coverage: focus-independent D-pad transport end to end.
@@ -144,5 +144,27 @@ describe('D-pad transport (B1)', () => {
 
         // Restore for other suites — the toggle is app state.
         await element(by.id('dpad-transport-button')).tap();
+    });
+
+    it('mid-playback url-input submit navigates — the editing-focus yield', async () => {
+        // Regression pin for the navigation-swallow defect (H1, root-caused
+        // 2026-12-23): with media active and enter transport-mapped, the
+        // activity-forwarding path ate the url bar's submit key as
+        // togglePlayPause ahead of window dispatch. The library's
+        // editing-focus yield must let the submit through. Playback is
+        // playing and interception is ON at this point in the suite — the
+        // exact configuration that reproduced the swallow.
+        await element(by.id('url-input')).clearText();
+        await element(by.id('url-input')).typeText(PAGE_TWO);
+        await element(by.id('url-input')).tapReturnKey();
+        await new Promise((r) => setTimeout(r, 5000));
+
+        await openDevtools();
+        const loc = await evalOnce('location.href');
+        if (!loc.includes('/two')) {
+            throw new Error(`mid-playback submit did not navigate (location: ${loc}) — editing-focus yield regressed`);
+        }
+        // Panel stays open; the media bar assertions of later tests read
+        // through it fine (established choreography in every suite).
     });
 });

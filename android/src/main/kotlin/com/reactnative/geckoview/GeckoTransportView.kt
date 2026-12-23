@@ -2,6 +2,7 @@ package com.reactnative.geckoview
 
 import android.content.Context
 import android.view.KeyEvent
+import android.widget.EditText
 import org.mozilla.geckoview.GeckoView
 
 /**
@@ -195,6 +196,18 @@ class GeckoTransportView(context: Context) : GeckoView(context) {
             synchronized(activeViews) { activeViews.clear() }
         }
 
+        /**
+         * Whether a focused view owns keys ahead of transport. Only editable
+         * text fields qualify: their keys — submit keys above all — are the
+         * editing interaction in progress, and no embedding treats transport
+         * as primary mid-typing. Page inputs inside the gecko surface do NOT
+         * qualify: gecko renders them without native editables, so the focus
+         * owner is the GeckoView itself and the documented page-keys contract
+         * (keys lost exactly while media is active) applies unchanged.
+         */
+        internal fun isEditingFocus(focused: android.view.View?): Boolean =
+            focused is EditText
+
         @JvmStatic
         fun dispatchKeyEventToActiveView(event: KeyEvent): Boolean {
             val views = synchronized(activeViews) {
@@ -203,6 +216,18 @@ class GeckoTransportView(context: Context) : GeckoView(context) {
             }
             for (view in views) {
                 if (view.transportKeyCodes.isNullOrEmpty()) continue
+                // Editing-focus yield (ordering contract, scan-independent
+                // defect class): a forward evaluates ahead of the window's
+                // normal dispatch, so without this rule a focused text field
+                // never receives its own keys while media plays — enter
+                // becomes a play/pause toggle instead of the field's submit,
+                // which is exactly the failure a host with chrome search
+                // ships to every user. While any editable field in the
+                // window holds focus, every key belongs to the editor/IME:
+                // typing is never the moment media transport is primary.
+                // The natural focus chain needs no such guard — keys arrive
+                // at this view only after the focused view declined them.
+                if (isEditingFocus(view.rootView?.findFocus())) continue
                 // Interception only — never the view's full dispatch, or
                 // unconsumed keys would gain a second path into page content
                 // through the forward. Unconsumed means untouched, always.
