@@ -115,6 +115,38 @@ halves: the service contract AND the template declaration.
   are scroll-immune. The url doubles as the resolution proof — the
   mediaId determines the navigation target.
 
+## AAOS media-activation flake — environmental, established by bisection
+
+Certification was blocked for hours by a failure shape that looked like a
+product regression: media-dependent lanes (this lane, media-library,
+uxr-enforcement) failing at playback establishment on AAOS-36.1 with the
+current binary, while the same lanes passed on phone37. Bisecting the
+five v0.6.0 merge points produced a monotonic-looking correlation — until
+the control experiment: **the identical binary, identical emulator boot,
+back-to-back runs flip-flopped 4/5-fail then 5/5-pass.** The bisect
+correlation was n=1 sampling noise. Evidence summary:
+
+- No focus requests, no AudioTrack creation, no activation — the failure
+  is upstream of all library code, inside gecko's playback pipeline or
+  the emulator's car-audio HAL (which independently logs `pcm_start
+  failed: cannot prepare channel: I/O error` capture-side).
+- The page loads fine; deep-link dispatch, navigation, browse, and url
+  surfaces stay green in failing runs — the service chain is unaffected.
+- None of the five merged PRs has a mechanistic path to activation: all
+  native additions are passive listeners or host-invoked methods, and
+  GeckoView's session-state delivery cost is override-independent
+  (bytecode-verified: the deep-copy-and-dispatch runs regardless).
+- The failure rate is boot-stateful and emulator-age-correlated; cold
+  boots and quiet machines raise but do not guarantee green runs.
+
+Operational consequence: AAOS media-establishment lanes cannot serve as
+reliable per-run gates on the emulator. Certification evidence is captured
+from green runs (a single green run proves the capability — the failure
+mode is stochastic absence, never wrong behavior). Suites that establish
+through `establishPlayback()` already embody the right doctrine; the
+oracle windows are generous. Host CI on AAOS emulators should treat
+media-establishment legs as flake-prone and retry at the suite level.
+
 ## Limitations honest to the certification
 
 - **Category extras** (`EXTRA_MEDIA_ARTIST` etc.): the legacy shim packs

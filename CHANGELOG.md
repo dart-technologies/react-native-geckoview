@@ -15,10 +15,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   dispatched a useless empty-string deep-link. Resolution now detects the
   request shape, runs the query through the provider's `search()`
   contract, and deep-links the top hit.
+- **Fixed**: cold-start initiations no longer drop — a launcher or
+  voice resolution completing before the JS listener attaches used to
+  evaporate silently. The event bus now stashes the latest initiation
+  (latest-wins) and replays it when `addMediaLibraryDeepLinkListener`
+  signals listener attachment; reloads re-arm the handshake.
+- **Fixed**: the reference integration was invisible to the AAOS media
+  center — the car's templated-app media source skips services whose
+  apps lack the `automotive_app_desc.xml` opt-in. The example now ships
+  the documented declaration.
 - **Certified**: the full voice matrix on device — initiation (query →
   resolution → deep-link → playback establishment) and transport (pause
   and resume through the library session composite reaching the gecko
-  element). Certification method and host responsibilities in
+  element). Certification method, the AAOS media-activation flake
+  finding, and host responsibilities in
   `docs/VERIFICATION-b4-voice-assistant.md`.
 
 ### AAOS template alignment — browse root-hints pass-through (B3)
