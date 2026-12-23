@@ -1,6 +1,6 @@
 import { element, by, expect, waitFor } from 'detox';
 import { launchReady, openDevtools } from './helpers';
-import { PAGE_ONE, PAGE_TWO } from './testServer';
+import { PAGE_ONE, PAGE_TWO, TEST_ORIGIN } from './testServer';
 
 /**
  * Session-state checkpoint/restore (C1) — the kiosk/AAOS process-death
@@ -47,11 +47,15 @@ describe('Session state checkpoint/restore', () => {
             throw new Error(`capture did not produce a state: "${info}"`);
         }
 
-        // Navigate away from the hermetic origin entirely — the restored
-        // history must bring it back, proving the checkpoint carried content
-        // rather than being a no-op accept.
-        await navigateTo('https://example.com');
-        await waitFor(element(by.text('locationChange https://example.com/')).atIndex(0))
+        // Navigate away from the checkpoint pages entirely — the restored
+        // history must bring them back, proving the checkpoint carried content
+        // rather than being a no-op accept. The away page stays on the
+        // hermetic origin: external origins are a documented fast-fail flake
+        // vector on software-rendered emulators, and unknown paths on the
+        // hermetic server serve trivial HTML with no media interference.
+        const AWAY_PAGE = `${TEST_ORIGIN}/elsewhere`;
+        await navigateTo(AWAY_PAGE);
+        await waitFor(element(by.text(`locationChange ${AWAY_PAGE}`)).atIndex(0))
             .toBeVisible()
             .withTimeout(20000);
 
