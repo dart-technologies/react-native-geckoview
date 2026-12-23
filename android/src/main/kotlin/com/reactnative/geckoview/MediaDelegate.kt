@@ -835,6 +835,7 @@ class MediaDelegate(
             TransportCommandKind.NEXT_TRACK -> features and MediaSession.Feature.NEXT_TRACK != 0L
             TransportCommandKind.PREVIOUS_TRACK -> features and MediaSession.Feature.PREVIOUS_TRACK != 0L
             TransportCommandKind.SEEK_TO -> features and MediaSession.Feature.SEEK_TO != 0L
+            TransportCommandKind.SKIP_AD -> features and MediaSession.Feature.SKIP_AD != 0L
         }
         if (!allowed) {
             GeckoLog.d(TAG, "Transport command ${command.wireName} gated off by page features")
@@ -874,6 +875,12 @@ class MediaDelegate(
                     it.anchorRealtimeMs = clock()
                 }
             }
+            // The publisher's own skip affordance, remote-controlled: the
+            // feature bit exists only while the publisher's skip UI is
+            // available, so this can never skip anything the publisher did
+            // not declare skippable — input parity for surfaces without a
+            // precise pointing device (docs/DESIGN-skipad-decision.md).
+            TransportCommandKind.SKIP_AD -> active.skipAd()
         }
         return true
     }

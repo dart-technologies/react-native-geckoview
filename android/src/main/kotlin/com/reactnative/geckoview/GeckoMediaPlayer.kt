@@ -307,7 +307,7 @@ class GeckoMediaPlayer(
 
 /** The transport commands the platform can send into a page. */
 enum class TransportCommandKind {
-    PLAY, PAUSE, STOP, SEEK_FORWARD, SEEK_BACK, NEXT_TRACK, PREVIOUS_TRACK, SEEK_TO
+    PLAY, PAUSE, STOP, SEEK_FORWARD, SEEK_BACK, NEXT_TRACK, PREVIOUS_TRACK, SEEK_TO, SKIP_AD
 }
 
 class TransportCommand private constructor(
@@ -325,6 +325,7 @@ class TransportCommand private constructor(
             TransportCommandKind.NEXT_TRACK -> "nexttrack"
             TransportCommandKind.PREVIOUS_TRACK -> "previoustrack"
             TransportCommandKind.SEEK_TO -> "seekto"
+            TransportCommandKind.SKIP_AD -> "skipad"
         }
 
     companion object {
@@ -335,6 +336,7 @@ class TransportCommand private constructor(
         val SEEK_BACK = TransportCommand(TransportCommandKind.SEEK_BACK)
         val NEXT_TRACK = TransportCommand(TransportCommandKind.NEXT_TRACK)
         val PREVIOUS_TRACK = TransportCommand(TransportCommandKind.PREVIOUS_TRACK)
+        val SKIP_AD = TransportCommand(TransportCommandKind.SKIP_AD)
         fun seekTo(positionMs: Long) = TransportCommand(TransportCommandKind.SEEK_TO, positionMs)
 
         /**

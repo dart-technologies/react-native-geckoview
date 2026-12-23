@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### skipAd transport verb (C5)
+
+- **Added**: `mediaSkipAd()` imperative verb — invokes the publisher's own
+  skip affordance through the identical feature-gated control path every
+  other transport command rides. Inert for media the publisher never
+  declared skippable: input parity for surfaces without precise pointing
+  (D-pad, rotary, voice), never an ad blocker. Mechanism analysis and host
+  automation guidance in `docs/DESIGN-skipad-decision.md` and ADVANCED.md.
+
 ### Navigation-capability events + audio-session-type surfacing (C3/C4)
 
 - **Added**: `onGeckoNavigationCapabilityChange` view event — the atomic

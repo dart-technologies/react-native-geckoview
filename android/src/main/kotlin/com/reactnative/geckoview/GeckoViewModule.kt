@@ -216,6 +216,10 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         mediaTransport(sessionKey, TransportCommand.STOP, promise)
 
     @ReactMethod
+    fun mediaSkipAd(sessionKey: String, promise: Promise) =
+        mediaTransport(sessionKey, TransportCommand.SKIP_AD, promise)
+
+    @ReactMethod
     fun mediaSeekTo(sessionKey: String, positionMs: Double, promise: Promise) =
         mediaTransport(sessionKey, TransportCommand.seekTo(positionMs.toLong()), promise)
 

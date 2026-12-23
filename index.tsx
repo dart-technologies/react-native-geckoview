@@ -72,6 +72,7 @@ interface NativeGeckoViewModule {
     mediaPlay(sessionKey: string): Promise<void>;
     mediaPause(sessionKey: string): Promise<void>;
     mediaStop(sessionKey: string): Promise<void>;
+    mediaSkipAd(sessionKey: string): Promise<void>;
     mediaSeekTo(sessionKey: string, positionMs: number): Promise<void>;
     mediaSeekBy(sessionKey: string, deltaMs: number): Promise<void>;
     mediaNextTrack(sessionKey: string): Promise<void>;
@@ -292,6 +293,7 @@ const GeckoView = forwardRef<GeckoViewRef, GeckoViewProps>((props, ref) => {
             mediaPlay: () => GeckoViewModule.mediaPlay(sessionKey),
             mediaPause: () => GeckoViewModule.mediaPause(sessionKey),
             mediaStop: () => GeckoViewModule.mediaStop(sessionKey),
+            mediaSkipAd: () => GeckoViewModule.mediaSkipAd(sessionKey),
             mediaSeekTo: (positionMs) => GeckoViewModule.mediaSeekTo(sessionKey, positionMs),
             mediaSeekBy: (deltaMs) => GeckoViewModule.mediaSeekBy(sessionKey, deltaMs),
             mediaNextTrack: () => GeckoViewModule.mediaNextTrack(sessionKey),
