@@ -67,6 +67,7 @@ interface NativeGeckoViewModule {
     sendWebExtensionMessage(sessionKey: string, extensionId: string, message: string): Promise<void>;
     setEnhancedTrackingProtectionLevel(level: EnhancedTrackingProtectionLevel): Promise<void>;
     setCookieBannerMode(mode: CookieBannerMode): Promise<void>;
+    clearCaches(): Promise<void>;
     captureSnapshot(sessionKey: string): Promise<string>;
     captureSessionState(sessionKey: string): Promise<string | null>;
     restoreSessionState(sessionKey: string, serialized: string): Promise<boolean>;
@@ -313,6 +314,7 @@ const GeckoView = forwardRef<GeckoViewRef, GeckoViewProps>((props, ref) => {
             setEnhancedTrackingProtectionLevel: (level) =>
                 GeckoViewModule.setEnhancedTrackingProtectionLevel(level),
             setCookieBannerMode: (mode) => GeckoViewModule.setCookieBannerMode(mode),
+            clearCaches: () => GeckoViewModule.clearCaches(),
             loadUrl: (url) => GeckoViewModule.loadUrl(sessionKey, url),
             setUserAgent: (userAgent) => GeckoViewModule.setUserAgent(sessionKey, userAgent),
             // Media transport control. These ride the identical native path as

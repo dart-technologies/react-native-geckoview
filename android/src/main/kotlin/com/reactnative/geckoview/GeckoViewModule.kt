@@ -10,6 +10,7 @@ import com.facebook.react.uimanager.events.Event
 import java.util.Collections
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.StorageController
 
 /**
  * Generic view-level event for GeckoView. Wraps an event name + payload so a
@@ -664,6 +665,33 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
                 promise.reject("INVALID_COOKIE_BANNER_MODE", e.message ?: "Invalid cookie banner mode")
             } catch (e: Throwable) {
                 promise.reject("COOKIE_BANNER_SET_FAILED", e.message ?: "Failed to set cookie banner mode")
+            }
+        }
+    }
+
+    @ReactMethod
+    fun clearCaches(promise: Promise) {
+        // Same threading contract as the content-blocking setters. Scoped
+        // to ALL_CACHES deliberately: the kiosk/eviction use case is
+        // reclaiming network+image cache pressure without destroying
+        // cookies, auth sessions, permissions, or site data — the host
+        // fleet stays enrolled and logged in while storage pressure is
+        // relieved. Finer or broader eviction granularity is a follow-up
+        // surface decision, not a missing parameter.
+        UiThreadUtil.runOnUiThread {
+            try {
+                val runtime = GeckoRuntimeManager.getRuntime()
+                if (runtime == null) {
+                    promise.reject("GECKO_RUNTIME", "GeckoRuntime is not initialized")
+                    return@runOnUiThread
+                }
+                runtime.storageController.clearData(StorageController.ClearFlags.ALL_CACHES)
+                    .accept(
+                        { promise.resolve(null) },
+                        { error -> promise.reject("CACHE_CLEAR_FAILED", error?.message ?: "Failed to clear caches") }
+                    )
+            } catch (e: Throwable) {
+                promise.reject("CACHE_CLEAR_FAILED", e.message ?: "Failed to clear caches")
             }
         }
     }

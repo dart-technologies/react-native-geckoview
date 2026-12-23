@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Runtime cache eviction (C2)
+
+- **Added**: `clearCaches()` — evicts the shared runtime's network and
+  image caches (`StorageController.ClearFlags.ALL_CACHES`). Kiosk-scoped
+  by design: cookies, auth sessions, permissions, and site data survive,
+  so a fleet stays enrolled and logged in while storage pressure is
+  relieved — the periodic-hygiene primitive for long-lived kiosk sessions
+  that accumulate cache across content rotations.
+
 ### Voice-assistant surface certification + search-resolution fix (B4)
 
 - **Fixed**: voice initiation was dead on arrival — assistant queries
