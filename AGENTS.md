@@ -144,6 +144,17 @@ requests; the car-audio HAL independently logs pcm I/O errors), so treat
 AAOS media-establishment legs as flake-prone environment, never as
 regression signal without a same-binary control run: rerun before
 believing red, and capture certification evidence from green runs.
+AAOS form-factor lane trap: the car landscape layout clips devtools panel
+controls below the fold — espresso taps on clipped elements fail with
+visibility-constraint errors and `evalOnce`'s `replaceText` propagates.
+Every panel interaction goes through `tapDevtoolsControl` /
+`ensureEvalInputReachable` (swipe-to-reach helpers), and control taps
+themselves re-scroll the panel, so reachability must be re-established
+*after* a control tap before resuming eval driving. Assertion windows on
+the car image need 2-3x phone budgets: D2 measured multi-second transport
+latencies and each eval cycle costs ~2 s of the window, so an 8 s window
+holds only ~4 measurements and converts slow-but-correct behavior into
+false negatives.
 
 `uxr-enforcement.test.ts` is AAOS-only by construction: it injects
 driving state via `adb shell cmd car_service emulate-driving-state

@@ -120,15 +120,20 @@ halves: the service contract AND the template declaration.
 | Chain segment | phone37 | AAOS-36.1 |
 |---|---|---|
 | Voice initiation: query → resolution → deep-link dispatch → navigation | green (3/3 full lane) | green repeatedly — deep-link fires and navigation lands in every run; failures are always downstream at establishment |
+| Voice initiation *through to establishment* (the full leg-1 chain in one run) | green (same lane) | **green 4/4 measured** on the shipping binary (2026-12-23, cold-boot runs: 7.7 s, 7.6 s, 7.7 s, 14.0 s) — the cell this matrix previously recorded as uncaptured is closed |
 | Voice transport: pause/resume through the composite reaching the gecko element | green (same lane) | leg-level green captured in multiple runs |
 | Playback establishment + activation + platform pause/resume | green across the media lanes | **green 5/5** — `uxr-enforcement` on the exact shipping binary, including driving-state pause and parked resume through the platform session |
 | Cold-start deep-link handshake | unit + JS battery | n/a (contract is platform-independent) |
 
-The one cell never captured in a single run — voice initiation *through
-to establishment* on AAOS — is flake-gated, not capability-gated: every
-constituent segment is independently green on the car image, and the
-flake section below establishes why joint capture is environmentally
-improbable rather than product-blocked.
+The transport legs' joint capture in a single AAOS run remains
+harness-limited rather than capability-limited: after establishment the
+example's media bar reflows the devtools panel and the eval input leaves
+the reachable band on the car landscape layout, so the transport oracle
+goes blind mid-leg exactly when measurement should start (the scroll
+helpers now scan bidirectionally and fail fast — the convergent fix is
+panel-layout work, documented in the closeout). Transport capability
+itself is established by the independently green legs and the uxr
+platform chain.
 
 ## AAOS media-activation flake — environmental, established by bisection
 
