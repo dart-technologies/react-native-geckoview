@@ -231,6 +231,196 @@ class GeckoViewModuleTest {
         verify(exactly = 0) { promise.resolve(any()) }
     }
 
+    // ========== session-state checkpoint/restore (C1) ==========
+
+    @Test
+    fun `captureSessionState resolves null when no session is open`() {
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.getOpenSession(any()) } returns null
+
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        module.captureSessionState("session-none", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        // Null rather than rejection: the backgrounding-hook checkpoint
+        // cannot know which sessions are open, and empty is a correct answer.
+        verify { promise.resolve(null) }
+    }
+
+    @Test
+    fun `captureSessionState resolves the fresh serialized state when flush delivery arrives`() {
+        val session: GeckoSession = mockk(relaxed = true)
+        every { session.isOpen } returns true
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.getOpenSession("session-a") } returns session
+
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+        val captured = mutableListOf<Any?>()
+        every { promise.resolve(any()) } answers { captured.add(firstArg()); Unit }
+        every { promise.resolve(isNull()) } answers { captured.add(null); Unit }
+
+        module.captureSessionState("session-a", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        // Simulate gecko answering the flush: the delegate publishes and the
+        // one-shot waiter completes with post-flush freshness.
+        val state: GeckoSession.SessionState = mockk(relaxed = true)
+        every { state.toString() } returns "fresh-serialized"
+        GeckoSessionStateCache.publish(session, state)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        assertEquals(listOf<Any?>("fresh-serialized"), captured)
+    }
+
+    @Test
+    fun `captureSessionState falls back to the last published state when flush delivery never arrives`() {
+        val session: GeckoSession = mockk(relaxed = true)
+        every { session.isOpen } returns true
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.getOpenSession("session-a") } returns session
+
+        // A stale-but-real publication predates the capture.
+        val stale: GeckoSession.SessionState = mockk(relaxed = true)
+        every { stale.toString() } returns "stale-serialized"
+        GeckoSessionStateCache.resetForTesting()
+        GeckoSessionStateCache.publish(session, stale)
+        // The waiter must survive the publish — re-await happens inside
+        // capture. Publishing consumed nothing because no waiter existed.
+
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+        val captured = mutableListOf<Any?>()
+        every { promise.resolve(any()) } answers { captured.add(firstArg()); Unit }
+
+        module.captureSessionState("session-a", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        // No delivery arrives — advance past the 1500ms capture timeout.
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1600))
+
+        assertEquals(listOf<Any?>("stale-serialized"), captured)
+    }
+
+    @Test
+    fun `captureSessionState resolves null on timeout when nothing was ever published`() {
+        val session: GeckoSession = mockk(relaxed = true)
+        every { session.isOpen } returns true
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.getOpenSession("session-a") } returns session
+        GeckoSessionStateCache.resetForTesting()
+
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+        val captured = mutableListOf<Any?>()
+        every { promise.resolve(isNull()) } answers { captured.add(null); Unit }
+
+        module.captureSessionState("session-a", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1600))
+
+        assertEquals(listOf<Any?>(null), captured)
+    }
+
+    @Test
+    fun `restoreSessionState resolves false for unparseable garbage — lenient-parser reality`() {
+        mockkObject(GeckoSessionManager)
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        // The real parser is lenient: garbage does not throw, it yields an
+        // empty state — so the empty guard is what answers malformed input
+        // in practice, and the contract hosts observe is resolve(false).
+        module.restoreSessionState("session-a", "garbage-not-a-state", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.resolve(false) }
+    }
+
+    @Test
+    fun `restoreSessionState rejects when parsing throws — structurally-corrupt input`() {
+        mockkObject(GeckoSessionManager)
+        // The throw path is real but unreachable with lenient-parse inputs:
+        // structurally-valid-but-corrupt serializations throw deeper in.
+        // Stubbed because constructing such input requires gecko internals.
+        mockkStatic(GeckoSession.SessionState::class)
+        every { GeckoSession.SessionState.fromString("corrupt") } throws RuntimeException("corrupt state")
+
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        module.restoreSessionState("session-a", "corrupt", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.reject("SESSION_STATE_MALFORMED", any<String>()) }
+        verify(exactly = 0) { promise.resolve(any()) }
+    }
+
+    @Test
+    fun `restoreSessionState resolves true and stashes when no session is open`() {
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.getOpenSession("session-a") } returns null
+        every { GeckoSessionManager.stashPendingRestore(any(), any()) } returns Unit
+
+        // A parseable, non-empty state: static parsing is stubbed because
+        // the serialization format is gecko-internal and untestable here.
+        mockkStatic(GeckoSession.SessionState::class)
+        val state: GeckoSession.SessionState = mockk(relaxed = true)
+        every { state.isEmpty() } returns false
+        every { GeckoSession.SessionState.fromString("valid") } returns state
+
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        module.restoreSessionState("session-a", "valid", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.resolve(true) }
+        verify { GeckoSessionManager.stashPendingRestore("session-a", state) }
+    }
+
+    @Test
+    fun `restoreSessionState applies directly when the session is open`() {
+        val session: GeckoSession = mockk(relaxed = true)
+        every { session.isOpen } returns true
+        mockkObject(GeckoSessionManager)
+        every { GeckoSessionManager.getOpenSession("session-a") } returns session
+
+        mockkStatic(GeckoSession.SessionState::class)
+        val state: GeckoSession.SessionState = mockk(relaxed = true)
+        every { state.isEmpty() } returns false
+        every { GeckoSession.SessionState.fromString("valid") } returns state
+
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        module.restoreSessionState("session-a", "valid", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { session.restoreState(state) }
+        verify { promise.resolve(true) }
+        verify(exactly = 0) { GeckoSessionManager.stashPendingRestore(any(), any()) }
+    }
+
+    @Test
+    fun `restoreSessionState resolves false for an empty state — the bug-1687523 guard`() {
+        mockkObject(GeckoSessionManager)
+        mockkStatic(GeckoSession.SessionState::class)
+        val state: GeckoSession.SessionState = mockk(relaxed = true)
+        every { state.isEmpty() } returns true
+        every { GeckoSession.SessionState.fromString("emptyish") } returns state
+
+        val module = newModule()
+        val promise: Promise = mockk(relaxed = true)
+
+        module.restoreSessionState("session-a", "emptyish", promise)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        verify { promise.resolve(false) }
+        verify(exactly = 0) { GeckoSessionManager.getOpenSession(any()) }
+    }
+
     @Test
     fun `captureSnapshot rejects with SNAPSHOT_TOO_LARGE when view exceeds MAX_SNAPSHOT_PIXELS`() {
         val view: GeckoView = mockk(relaxed = true)
