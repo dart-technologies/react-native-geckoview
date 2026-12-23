@@ -285,6 +285,78 @@ class GeckoTransportViewTest {
 
 
     @Test
+    fun `editing focus decision — editables own keys, everything else does not`() {
+        // The pure half of the yield contract: only editable text fields
+        // qualify. Null (nothing focused — the TV normal), chrome buttons,
+        // and the browser surface itself all leave transport interception
+        // live.
+        val editText = android.widget.EditText(RuntimeEnvironment.getApplication())
+        val plainView = android.view.View(RuntimeEnvironment.getApplication())
+        assertTrue(GeckoTransportView.isEditingFocus(editText))
+        assertFalse(GeckoTransportView.isEditingFocus(plainView))
+        assertFalse(GeckoTransportView.isEditingFocus(null))
+    }
+
+    @Test
+    fun `forwarded enter with a focused text field in the window is never intercepted`() {
+        // Regression pin for the navigation-swallow defect (H1): activity
+        // forwarding evaluates ahead of normal dispatch, so without the
+        // yield a media-active transport map eats the url bar's submit key —
+        // the user watches playback toggle instead of navigating. With any
+        // editable focused in the window the forward must fall through,
+        // even with active media and a mapped enter.
+        bindSession()
+        every { delegate.hasActivatedMedia() } returns true
+        every { delegate.isAnythingPlaying() } returns true
+        view.transportKeyCodes = mapOf(KeyEvent.KEYCODE_ENTER to "togglePlayPause")
+
+        val root = android.widget.FrameLayout(RuntimeEnvironment.getApplication())
+        val editText = android.widget.EditText(RuntimeEnvironment.getApplication())
+        root.addView(view)
+        root.addView(editText)
+        editText.isFocusable = true
+        editText.isFocusableInTouchMode = true
+        editText.requestFocus()
+        assertTrue("robolectric focus plumbing must grant the field focus", editText.isFocused)
+        view.registerForForwarding()
+
+        assertFalse(
+            GeckoTransportView.dispatchKeyEventToActiveView(
+                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+            )
+        )
+        verify(exactly = 0) { delegate.dispatchTransportCommand(any()) }
+    }
+
+    @Test
+    fun `forwarded enter with non-editing focus in the window is intercepted`() {
+        // The yield is scoped, not a blanket disable: focus on anything
+        // non-editable — the TV steady state — leaves transport primary.
+        bindSession()
+        every { delegate.hasActivatedMedia() } returns true
+        every { delegate.isAnythingPlaying() } returns true
+        every { delegate.dispatchTransportCommand(any()) } just Runs
+        view.transportKeyCodes = mapOf(KeyEvent.KEYCODE_ENTER to "togglePlayPause")
+
+        val root = android.widget.FrameLayout(RuntimeEnvironment.getApplication())
+        val button = android.widget.Button(RuntimeEnvironment.getApplication())
+        root.addView(view)
+        root.addView(button)
+        button.isFocusable = true
+        button.isFocusableInTouchMode = true
+        button.requestFocus()
+        assertTrue(button.isFocused)
+        view.registerForForwarding()
+
+        assertTrue(
+            GeckoTransportView.dispatchKeyEventToActiveView(
+                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+            )
+        )
+        verify { delegate.dispatchTransportCommand(TransportCommand.PAUSE) }
+    }
+
+    @Test
     fun `held toggle key repeats are consumed but never re-dispatched`() {
         // Scan round 1: DPAD keys auto-repeat when held — a repeating
         // toggle would oscillate playback within one press.
