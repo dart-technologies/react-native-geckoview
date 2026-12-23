@@ -35,6 +35,14 @@ export interface LocationChangePayload {
     url: string;
 }
 
+export interface NavigationCapabilityPayload {
+    /** Atomic pair — both values are always the consistent snapshot at
+     * emission time, never two independent events that can disagree across
+     * a fast navigate-back. Sessions start with both false (empty history). */
+    canGoBack: boolean;
+    canGoForward: boolean;
+}
+
 export interface PageErrorPayload {
     uri: string;
     errorCode: number;
@@ -52,7 +60,8 @@ export interface MediaSessionActionPayload {
         | 'metadata'
         | 'positionstate'
         | 'features'
-        | 'transportcommand';
+        | 'transportcommand'
+        | 'audiosessiontype';
     title?: string;
     artist?: string;
     album?: string;
@@ -83,6 +92,11 @@ export interface MediaSessionActionPayload {
      * imperative media API, which rides the identical control path. */
     command?: string;
     positionMs?: number;
+    /** `audiosessiontype` action: gecko's verbatim audio-session type for
+     * the element (the W3C audio-session vocabulary — 'auto', 'playback',
+     * 'transient', ...). Focus-policy refinement input: hosts can treat
+     * transient-type elements as interruption-class. */
+    audioSessionType?: string;
 }
 
 export interface AlertPromptPayload {

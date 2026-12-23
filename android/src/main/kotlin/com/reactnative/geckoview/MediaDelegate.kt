@@ -583,8 +583,18 @@ class MediaDelegate(
         mediaSession: MediaSession,
         audioSessionType: String
     ) {
-        // Likewise internal-only: focus-policy refinement is v0.4 scope.
         stateFor(mediaSession).audioSessionType = audioSessionType
+        // Pass-through surface: the type string is gecko's verbatim report
+        // (the W3C audio-session vocabulary — 'auto', 'playback',
+        // 'transient', ...). Hosts use it to refine focus policy — e.g. a
+        // kiosk can treat transient-type elements as interruption-class and
+        // skip pause-resume bookkeeping for them. The delegate keeps its own
+        // copy regardless, so a host that never subscribes loses nothing.
+        val params = Arguments.createMap().apply {
+            putString("action", "audiosessiontype")
+            putString("audioSessionType", audioSessionType)
+        }
+        module?.sendViewEvent(viewId, "onMediaSessionAction", params)
     }
 
     /**
