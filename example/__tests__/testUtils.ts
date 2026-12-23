@@ -72,7 +72,6 @@ export const createGeckoViewModuleMock = (): GeckoViewModuleMock => ({
     restoreSessionState: jest.fn().mockResolvedValue(true),
     mediaLibraryDeepLinkListenerAttached: jest.fn(),
     clearCaches: jest.fn().mockResolvedValue(undefined),
-    mediaLibraryDeepLinkListenerAttached: jest.fn(),
     loadUrl: jest.fn(),
     setUserAgent: jest.fn(),
     mediaPlay: jest.fn().mockResolvedValue(undefined),
