@@ -16,7 +16,6 @@ object GeckoMediaLibraryEvents {
 
     const val DEEP_LINK_EVENT = "onGeckoMediaLibraryDeepLink"
 
-    @Volatile
     private var emitter: ((String) -> Unit)? = null
 
     /**
@@ -24,7 +23,6 @@ object GeckoMediaLibraryEvents {
      * drops events with no attached listener silently, so emitting is only
      * meaningful while this holds.
      */
-    @Volatile
     private var jsAttached = false
 
     /**
@@ -35,9 +33,9 @@ object GeckoMediaLibraryEvents {
      * is up. Latest-wins is correct: initiation is about the most recent
      * request, never a queue.
      */
-    @Volatile
     private var pending: String? = null
 
+    @Synchronized
     internal fun registerEmitter(emit: (String) -> Unit) {
         emitter = emit
         // A fresh module instance means a fresh bridge — any prior listener
@@ -65,6 +63,7 @@ object GeckoMediaLibraryEvents {
      * safe, and the benign worst case is a stash replaying microseconds
      * after a live emit would have landed.
      */
+    @Synchronized
     fun onJsListenerAttached() {
         jsAttached = true
         val stashed = pending
@@ -81,6 +80,7 @@ object GeckoMediaLibraryEvents {
      * cold-start case. Delivery is therefore unconditional in structure;
      * the timing depends only on when host JS comes up.
      */
+    @Synchronized
     fun dispatchDeepLink(mediaId: String) {
         val emit = emitter
         if (emit != null && jsAttached) {

@@ -961,13 +961,22 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
     // Initial Load
     // ========================================================================
 
+    // A media deep-link navigation accepted during startup supersedes the
+    // default homepage — otherwise the unconditional timer below clobbers
+    // the deep-link target half a second after the replayed initiation
+    // lands (exactly the cold-start voice shape: the car boots, the
+    // selection replays at attach, and example.com would navigate over it).
+    const deepLinkNavigatedRef = useRef(false);
+
     useEffect(() => {
         // Load initial URL after component mounts. This must not depend on
         // inputUrl — every address-bar keystroke would re-arm the load — so
         // the effect reads the module constant rather than the state it
         // seeds, and the dependency list stays honest.
         const timer = setTimeout(() => {
-            loadUrlOrSearch(INITIAL_URL);
+            if (!deepLinkNavigatedRef.current) {
+                loadUrlOrSearch(INITIAL_URL);
+            }
         }, 500);
         return () => clearTimeout(timer);
     }, [loadUrlOrSearch]);
@@ -986,6 +995,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
             logEvent(`media-library deep-link: ${mediaId}`);
             const url = mediaLibraryUrls[mediaId];
             if (url) {
+                deepLinkNavigatedRef.current = true;
                 loadUrlOrSearch(url);
             }
         });
