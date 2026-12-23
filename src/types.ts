@@ -397,6 +397,18 @@ export interface GeckoViewRef {
      */
     setCookieBannerMode: (mode: CookieBannerMode) => Promise<void>;
     /**
+     * Evict the shared runtime's network and image caches
+     * (`StorageController.ClearFlags.ALL_CACHES`). Kiosk-scoped by design:
+     * cookies, auth sessions, permissions, and site data survive, so a
+     * fleet stays enrolled and logged in while storage pressure is
+     * relieved — the correct periodic-hygiene primitive for long-lived
+     * kiosk sessions that accumulate cache across content rotations.
+     * Runtime-global like the other privacy surfaces, exposed through the
+     * ref for API coherence. Rejects with `CACHE_CLEAR_FAILED` if the
+     * eviction itself errors.
+     */
+    clearCaches: () => Promise<void>;
+    /**
      * Load a new URL in this view's session.
      *
      * **Security:** only `http`, `https`, and `about` schemes are accepted.

@@ -19,19 +19,74 @@ object GeckoMediaLibraryEvents {
     @Volatile
     private var emitter: ((String) -> Unit)? = null
 
+    /**
+     * Whether host JS has signalled a live listener. DeviceEventEmitter
+     * drops events with no attached listener silently, so emitting is only
+     * meaningful while this holds.
+     */
+    @Volatile
+    private var jsAttached = false
+
+    /**
+     * The cold-start buffer. Launcher initiation is cold-start-shaped by
+     * nature — a car boots, the user taps media, the app process is not
+     * even running — so resolution can fire before the RN module exists,
+     * and commonly before JS has attached a listener even when the module
+     * is up. Latest-wins is correct: initiation is about the most recent
+     * request, never a queue.
+     */
+    @Volatile
+    private var pending: String? = null
+
     internal fun registerEmitter(emit: (String) -> Unit) {
         emitter = emit
+        // A fresh module instance means a fresh bridge — any prior listener
+        // died with the old one. Stashes accumulate until the new JS side
+        // attaches and replays.
+        jsAttached = false
     }
 
     /**
-     * Fire a deep-link initiation toward host JS. Returns whether a JS
-     * endpoint was registered — services surface `false` in their logs as
-     * "deep-link arrived but nobody is listening", which almost always
-     * means the host forgot the JS-side subscription, not a library bug.
+     * Test seam: the stash itself is never resettable production-side — a
+     * deep-link must survive everything short of replay — but tests need
+     * isolation. Clearing pending here is what makes each test independent;
+     * registerEmitter alone deliberately preserves it.
      */
-    fun dispatchDeepLink(mediaId: String): Boolean {
-        val emit = emitter ?: return false
-        emit(mediaId)
-        return true
+    internal fun registerEmitterInternalForTest(emit: (String) -> Unit) {
+        pending = null
+        registerEmitter(emit)
+    }
+
+    /**
+     * Host JS attached a deep-link listener (through the library helper —
+     * the only supported subscription path). Replays the cold-start stash
+     * if one accumulated. Called on the native-modules thread; dispatch
+     * runs on the main thread — the volatile fields make the handshake
+     * safe, and the benign worst case is a stash replaying microseconds
+     * after a live emit would have landed.
+     */
+    fun onJsListenerAttached() {
+        jsAttached = true
+        val stashed = pending
+        if (stashed != null) {
+            pending = null
+            GeckoLog.d("GeckoMediaLibraryEvents", "replaying stashed deep-link: $stashed")
+            emitter?.invoke(stashed)
+        }
+    }
+
+    /**
+     * Fire a deep-link initiation toward host JS. When no JS listener is
+     * attached yet the mediaId stashes for replay at attach time — the
+     * cold-start case. Delivery is therefore unconditional in structure;
+     * the timing depends only on when host JS comes up.
+     */
+    fun dispatchDeepLink(mediaId: String) {
+        val emit = emitter
+        if (emit != null && jsAttached) {
+            emit(mediaId)
+        } else {
+            pending = mediaId
+        }
     }
 }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AAOS media-app template opt-in. Without this declaration the car's media
+  center skips the app's MediaBrowserService entirely — logcat-verified on
+  AAOS-36.1: "Skipping MBS ... belonging to non media template app". Direct
+  browser connections (the harness path) work regardless; this is about the
+  launcher surface seeing the app at all. Hosts copying the reference
+  integration need both this file and the manifest meta-data below.
+-->
+<automotiveApp>
+    <uses name="media"/>
+</automotiveApp>
