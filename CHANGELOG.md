@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Navigation-capability events + audio-session-type surfacing (C3/C4)
+
+- **Added**: `onGeckoNavigationCapabilityChange` view event — the atomic
+  `{canGoBack, canGoForward}` pair, emitted on either capability's
+  transition. GeckoView reports the two through independent delegate
+  callbacks that can disagree momentarily across a fast navigate-back;
+  the event always carries the consistent snapshot pair so nav chrome
+  never renders a torn state. Sessions start with both false.
+- **Added**: `onMediaSessionAction` action `audiosessiontype` — gecko's
+  verbatim audio-session type for the element (W3C vocabulary: 'auto',
+  'playback', 'transient', ...). Focus-policy refinement input: hosts can
+  treat transient-type elements as interruption-class. Completes the
+  v0.4-scope item that was tracked internally but never surfaced.
+
 ### Editing-focus yield in transport forwarding
 
 - **Fixed**: the activity-forwarding integration for focus-independent
