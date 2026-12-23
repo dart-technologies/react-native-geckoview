@@ -136,6 +136,14 @@ parallel load, 3/3 green on the identical binary once the machine was
 quiet). The hermetic server lifecycle is self-healing:
 a listener already on 8799 is killed by port, never reused, because a
 reused zombie serves fixture content frozen at its spawn time.
+AAOS-specific establishment flake (bisected Dec 2026): media-activation
+legs fail stochastically on the AAOS emulator regardless of binary — the
+identical binary flip-flops 4/5-fail to 5/5-pass back-to-back on one boot.
+The failure is upstream of library code (no AudioTrack creation, no focus
+requests; the car-audio HAL independently logs pcm I/O errors), so treat
+AAOS media-establishment legs as flake-prone environment, never as
+regression signal without a same-binary control run: rerun before
+believing red, and capture certification evidence from green runs.
 
 `uxr-enforcement.test.ts` is AAOS-only by construction: it injects
 driving state via `adb shell cmd car_service emulate-driving-state

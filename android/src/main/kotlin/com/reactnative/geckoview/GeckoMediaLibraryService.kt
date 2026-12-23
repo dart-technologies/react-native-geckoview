@@ -48,10 +48,7 @@ abstract class GeckoMediaLibraryService : MediaLibraryService() {
      * Media3 in v1.
      */
     protected open fun onPlayMediaIdRequested(mediaId: String) {
-        val delivered = GeckoMediaLibraryEvents.dispatchDeepLink(mediaId)
-        if (!delivered) {
-            GeckoLog.w(TAG, "Deep-link for $mediaId arrived with no JS endpoint registered — host missing the onGeckoMediaLibraryDeepLink subscription?")
-        }
+        GeckoMediaLibraryEvents.dispatchDeepLink(mediaId)
     }
 
     private var librarySession: MediaLibrarySession? = null
@@ -140,6 +137,43 @@ abstract class GeckoMediaLibraryService : MediaLibraryService() {
         }
 
         /**
+         * One item's resolution against the tree. Two shapes arrive here:
+         *
+         * 1. id-shaped — a launcher browse-tap; the mediaId resolves against
+         *    the tree for metadata enrichment.
+         * 2. request-shaped — a voice-assistant play-from-search. Media3's
+         *    legacy shim synthesizes these with an EMPTY mediaId and the
+         *    query in `requestMetadata.searchQuery` (verified in the 1.11.1
+         *    `MediaSessionLegacyStub` bytecode): an implementation that only
+         *    resolves mediaIds — the natural first shape — dispatches a
+         *    useless empty-string deep-link and voice initiation silently
+         *    dies. The query runs through the provider's search contract and
+         *    the top hit becomes the item: relevance ordering is the host's
+         *    content decision, the scaffold plays the first thing the host
+         *    calls relevant. No hits means nothing can initiate — the
+         *    synthetic item passes through unresolved and no deep-link fires
+         *    (its empty mediaId is filtered at dispatch).
+         */
+        private fun resolveRequestItem(item: MediaItem): MediaItem {
+            val query = item.requestMetadata.searchQuery
+            if (query != null) {
+                val hits = try {
+                    tree.search(query)
+                } catch (t: Throwable) {
+                    GeckoLog.w(TAG, "Browse tree threw in search($query)", t)
+                    emptyList()
+                }
+                val top = hits.firstOrNull()
+                GeckoLog.d(TAG, "voice query '$query' -> ${hits.size} hits, top=${top?.mediaId}")
+                return top ?: item
+            }
+            if (item.mediaId.isNotEmpty()) {
+                return (try { tree.item(item.mediaId) } catch (t: Throwable) { null }) ?: item
+            }
+            return item
+        }
+
+        /**
          * The deep-link resolution point. A launcher browse-tap (or a voice
          * result selection) arrives here as the items the controller wants
          * played. The scaffold resolves them against the tree and dispatches
@@ -156,14 +190,10 @@ abstract class GeckoMediaLibraryService : MediaLibraryService() {
             startPositionMs: Long
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             GeckoLog.d(TAG, "onSetMediaItems: ${mediaItems.size} items, first=${mediaItems.firstOrNull()?.mediaId}, startIndex=$startIndex")
-            val resolved = mediaItems.map { item ->
-                if (item.mediaId != null) {
-                    (try { tree.item(item.mediaId) } catch (t: Throwable) { null }) ?: item
-                } else item
-            }
+            val resolved = mediaItems.map { item -> resolveRequestItem(item) }
             val focusedIndex = if (startIndex in resolved.indices) startIndex else 0
             val focused = resolved.getOrNull(focusedIndex)
-            focused?.mediaId?.let { mediaId ->
+            focused?.mediaId?.takeIf { it.isNotEmpty() }?.let { mediaId ->
                 GeckoLog.d(TAG, "deep-link resolution firing for $mediaId")
                 try {
                     onPlayMediaIdRequested(mediaId)

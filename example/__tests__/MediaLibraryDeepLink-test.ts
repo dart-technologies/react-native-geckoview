@@ -5,7 +5,7 @@
  * contract: subscription through NativeEventEmitter and unsubscribe shape.
  */
 import { addMediaLibraryDeepLinkListener } from '../../index';
-import { NativeEventEmitter } from 'react-native';
+import { NativeEventEmitter, NativeModules } from 'react-native';
 
 describe('media library deep-link listener', () => {
     beforeEach(() => {
@@ -30,5 +30,15 @@ describe('media library deep-link listener', () => {
         const listener = jest.fn();
         addMediaLibraryDeepLinkListener(listener);
         expect(listener).not.toHaveBeenCalled();
+    });
+
+    it('signals listener attachment so cold-start stashes replay', () => {
+        // The handshake is the cold-start contract: a launcher initiation
+        // that beats JS subscription stashes natively and replays only when
+        // attachment is signalled. Forgetting the call reintroduces silent
+        // cold-start drops — pin it.
+        const listener = jest.fn();
+        addMediaLibraryDeepLinkListener(listener);
+        expect(NativeModules.GeckoViewModule.mediaLibraryDeepLinkListenerAttached).toHaveBeenCalled();
     });
 });

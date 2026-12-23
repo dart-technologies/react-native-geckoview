@@ -1280,6 +1280,48 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                             >
                                 <Text style={{ color: theme.colors.onPrimary }}>Tap tone</Text>
                             </TouchableOpacity>
+                            <TouchableOpacity
+                                testID="voice-search-tone-button"
+                                style={[styles.devButton, { backgroundColor: theme.colors.primary }]}
+                                onPress={async () => {
+                                    try {
+                                        await NativeModules.LauncherSim.voiceSearchPlay('tone');
+                                        logEvent('voice search: tone issued');
+                                    } catch (err) {
+                                        setLauncherSimResult(`voice error: ${err}`);
+                                    }
+                                }}
+                            >
+                                <Text style={{ color: theme.colors.onPrimary }}>Voice "tone"</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                testID="voice-pause-button"
+                                style={[styles.devButton, { backgroundColor: theme.colors.primary }]}
+                                onPress={async () => {
+                                    try {
+                                        await NativeModules.LauncherSim.transport('pause');
+                                        logEvent('voice transport: pause issued');
+                                    } catch (err) {
+                                        setLauncherSimResult(`voice pause error: ${err}`);
+                                    }
+                                }}
+                            >
+                                <Text style={{ color: theme.colors.onPrimary }}>V pause</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                testID="voice-play-button"
+                                style={[styles.devButton, { backgroundColor: theme.colors.primary }]}
+                                onPress={async () => {
+                                    try {
+                                        await NativeModules.LauncherSim.transport('play');
+                                        logEvent('voice transport: play issued');
+                                    } catch (err) {
+                                        setLauncherSimResult(`voice play error: ${err}`);
+                                    }
+                                }}
+                            >
+                                <Text style={{ color: theme.colors.onPrimary }}>V play</Text>
+                            </TouchableOpacity>
                         </View>
                         <Text testID="launcher-sim-result" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>{launcherSimResult}</Text>
                         <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>Session State (C1)</Text>

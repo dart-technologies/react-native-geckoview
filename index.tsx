@@ -67,9 +67,11 @@ interface NativeGeckoViewModule {
     sendWebExtensionMessage(sessionKey: string, extensionId: string, message: string): Promise<void>;
     setEnhancedTrackingProtectionLevel(level: EnhancedTrackingProtectionLevel): Promise<void>;
     setCookieBannerMode(mode: CookieBannerMode): Promise<void>;
+    clearCaches(): Promise<void>;
     captureSnapshot(sessionKey: string): Promise<string>;
     captureSessionState(sessionKey: string): Promise<string | null>;
     restoreSessionState(sessionKey: string, serialized: string): Promise<boolean>;
+    mediaLibraryDeepLinkListenerAttached(): void;
     evaluateJavaScript(sessionKey: string, code: string): Promise<EvaluateJavaScriptResult>;
     mediaPlay(sessionKey: string): Promise<void>;
     mediaPause(sessionKey: string): Promise<void>;
@@ -229,6 +231,12 @@ export function addMediaLibraryDeepLinkListener(
         'onGeckoMediaLibraryDeepLink',
         listener as (event: object) => void
     );
+    // Attach-then-signal ordering closes the handshake: any initiation that
+    // raced the subscription — launcher cold-starts are exactly this shape —
+    // stashed natively and replays now, through the already-attached
+    // listener. Without the signal the stash never flushes and cold-start
+    // initiations drop silently.
+    GeckoViewModule.mediaLibraryDeepLinkListenerAttached();
     return () => subscription.remove();
 }
 
@@ -306,6 +314,7 @@ const GeckoView = forwardRef<GeckoViewRef, GeckoViewProps>((props, ref) => {
             setEnhancedTrackingProtectionLevel: (level) =>
                 GeckoViewModule.setEnhancedTrackingProtectionLevel(level),
             setCookieBannerMode: (mode) => GeckoViewModule.setCookieBannerMode(mode),
+            clearCaches: () => GeckoViewModule.clearCaches(),
             loadUrl: (url) => GeckoViewModule.loadUrl(sessionKey, url),
             setUserAgent: (userAgent) => GeckoViewModule.setUserAgent(sessionKey, userAgent),
             // Media transport control. These ride the identical native path as
