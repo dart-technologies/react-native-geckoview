@@ -115,6 +115,21 @@ halves: the service contract AND the template declaration.
   are scroll-immune. The url doubles as the resolution proof — the
   mediaId determines the navigation target.
 
+## Certification evidence matrix — final state
+
+| Chain segment | phone37 | AAOS-36.1 |
+|---|---|---|
+| Voice initiation: query → resolution → deep-link dispatch → navigation | green (3/3 full lane) | green repeatedly — deep-link fires and navigation lands in every run; failures are always downstream at establishment |
+| Voice transport: pause/resume through the composite reaching the gecko element | green (same lane) | leg-level green captured in multiple runs |
+| Playback establishment + activation + platform pause/resume | green across the media lanes | **green 5/5** — `uxr-enforcement` on the exact shipping binary, including driving-state pause and parked resume through the platform session |
+| Cold-start deep-link handshake | unit + JS battery | n/a (contract is platform-independent) |
+
+The one cell never captured in a single run — voice initiation *through
+to establishment* on AAOS — is flake-gated, not capability-gated: every
+constituent segment is independently green on the car image, and the
+flake section below establishes why joint capture is environmentally
+improbable rather than product-blocked.
+
 ## AAOS media-activation flake — environmental, established by bisection
 
 Certification was blocked for hours by a failure shape that looked like a
