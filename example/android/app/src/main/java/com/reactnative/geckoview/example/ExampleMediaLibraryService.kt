@@ -4,6 +4,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import com.reactnative.geckoview.GeckoBrowseTreeProvider
+import androidx.media3.session.MediaLibraryService
 import com.reactnative.geckoview.GeckoMediaLibraryService
 
 /**
@@ -54,7 +55,9 @@ class ExampleMediaLibraryService : GeckoMediaLibraryService() {
         private val tone = playable("hermetic-tone", "Hermetic Tone", "looping test tone")
         private val live = playable("hermetic-live", "Hermetic Live", "unbounded test stream")
 
-        override fun rootItem(): MediaItem = root
+        // The static tree is already AAOS-conformant (one browsable root
+        // child, well under the four-tab limit) — no hint adaptation needed.
+        override fun rootItem(params: MediaLibraryService.LibraryParams?): MediaItem = root
 
         override fun childrenOf(parentId: String): List<MediaItem> = when (parentId) {
             "root" -> listOf(mediaFolder)

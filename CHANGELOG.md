@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### AAOS template alignment — browse root-hints pass-through (B3)
+
+- **Fixed**: the browse-tree provider contract swallowed the connecting
+  controller's root hints at the callback boundary, making the documented
+  AAOS root-shape adaptation impossible for hosts. `rootItem()` now
+  receives the `LibraryParams` verbatim — hosts with static conformant
+  trees ignore them, hosts that adapt root shape per-controller read the
+  standard hint keys. Pre-release interface change; full audit in
+  `docs/VERIFICATION-b3-aaos-template-alignment.md`.
+- **Fixed**: browse pagination edge case — a page request beyond the end
+  now answers empty rather than repeating the whole list.
+
 ### Session-state save/restore (C1)
 
 - **Added**: `captureSessionState()` / `restoreSessionState()` — GeckoView
