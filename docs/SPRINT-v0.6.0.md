@@ -1,0 +1,145 @@
+# Sprint v0.6.0 — "Surface Integration & Coverage"
+
+**Sprint thesis** (PRD §5, toward M4): pull forward everything the next
+**Dart TV release** needs to verify the modernized stack in beta-track
+vehicles — the platform browse/deep-link integration that is a hard v1.0
+requirement (PRD D3), the coverage enhancements justified by the fleet
+surfaces, and the remaining hardening carry-overs. The v0.5.0 toolchain
+is proven; this sprint spends it on surface.
+
+**Release-train decision (owner, 2026-12-23) — read first:**
+- No intermediate npm releases: the package has been at 0.2.0/unreleased
+  since April, and that is now deliberate. **v1.0 is the next published
+  release.** Version numbers cluster logical features as *implementation
+  sprints*, not publication events.
+- The PRD's soak requirement is re-sequenced, not dropped: **soak happens
+  last**, pre-release, via Dart TV in beta-track vehicles — the final
+  gate to catch field issues before the v1.0 cut. Sprint exit therefore
+  does not require soak; it requires the soak *target* to exist.
+- Cluster map: **v0.6.0 = surface integration + coverage** (this sprint)
+  → **v0.7.0 = turbo migration + freeze-shape cleanup** (architecture
+  cluster: turbo module port, `cookieBannerMode` removal, `shutdown()`
+  freeze-shape decision, `allowLegacyTitleFocusExit` deprecation —
+  E1 §4 requires the freeze to land on the codegen surface)
+  → **v1.0 = freeze + Dart TV soak gate + LTS/policy docs + first release
+  cut**. Turbo is deliberately not here: new surface lands on the legacy
+  bridge and ports mechanically; feature velocity for Dart TV is the
+  priority, and the architecture cluster is cleaner undiluted.
+
+**Carry-over context from v0.5.0 (read first):**
+- v0.5.0 exit audit on main — RN 0.89.1 + targetSdk 37 fully merged,
+  matrix green on phone37 + AAOS-35, all ten sprint PRs converged.
+- **AAOS validation remains emulator-bound by decision.** Hardware truth
+  arrives via the Dart TV beta fleet, not the lab.
+- H2 (interception-prop activation interference) verdict: race-character
+  at the gecko activation boundary, lattice-isolated, host guidance
+  documented. The mechanism past emulator visibility is unroot-caused —
+  D1 below.
+- **Operational lessons re-confirmed**: scan queue 15–75 min — push
+  early, parallelize scans against device lanes. Emulator traps: never
+  pipe emulator stdout (SIGPIPE kills silently — redirect to file);
+  delete stale `*.lock` after unclean death; media establishment is the
+  memory-pressure canary on this 8 GB box.
+
+**Prerequisites (before day 1):**
+- [x] Housekeeping — 15 GiB free post-CoreSimulator cull (14→3.4 G;
+  culled 7-week-stale devices incl. superseded Build 45; latest-gen
+  sims preferred for iOS lanes going forward)
+- [x] phone37 (API-37) and AAOS_35 lanes operational
+- [x] **AAOS_36.1 lane added** (2026-12-23 — newest automotive image in
+  catalog; no AAOS-37 exists yet, re-check per sprint). Variant lesson,
+  verified empirically: the **playstore flavor is a user build** —
+  `cmd car_service emulate-driving-state` is permission-denied there, so
+  uxr-enforcement fundamentally cannot run on production-like images.
+  The matrix lane must use the Google APIs (userdebug) flavor.
+- [ ] Dart TV integration channel — owner arranges host-side contact;
+  workstream A is a feedback loop, not a solo activity
+
+## Workstream A — Dart TV integration enablement (continuous)
+
+The sprint exists for this host. Library-side shape: a standing feedback
+loop plus the verification instrumentation the host needs — not host
+development (that lives in the host repo).
+
+| # | task | depends | notes |
+|---|---|---|---|
+| A1 | **Integration friction log + fix budget** — Dart TV consumes the mainline library on the RN 0.89/37 stack; every friction point is logged and either fixed library-side or documented host-side. The log is the sprint's host-truth artifact. | — | Continuous, all sprint. `docs/MIGRATION-rn089.md` is the entry doc — its real-world gaps surface here. |
+| A2 | **Beta-verification checklist** — the library-side deliverable for field verification: what Dart TV should measure in beta vehicles to verify the modernized stack (media session projection, transport latency, process-death behavior, background-audio posture per the targetSdk-37 audit). | — | Feeds the final v1.0 soak gate; this sprint produces the instrument, v1.0 reads it. |
+
+## Workstream B — platform browse & deep-link surface (v1.0 hard requirement)
+
+PRD D3: full platform-surface integration is mandatory for v1.0 — and it
+is the largest single engineering item on the path. It cannot be crammed
+into the freeze window; it lands here, where Dart TV can exercise it.
+
+| # | task | depends | notes |
+|---|---|---|---|
+| B1 | **Media3 `MediaLibraryService` scaffold** — library-provided plumbing so hosts expose browse trees (playlists/stations/catalogs) to launchers; host-provided content. Example-app integration as the reference shape. | — | The big rock. Design first: the scaffold/host boundary is the API-freeze-sensitive surface — shape it with E1's freeze discipline. |
+| B2 | **`onPlayFromMediaId` deep-link path** — launcher deep-links route into the host's GeckoView surfaces and reach playback. | B1 | Device-verified on emulator: simulated launcher deep-link → correct content playing. |
+| B3 | **AAOS media-app template alignment verification** — browse, playback, sign-in-free operation against car media app requirements. | B2 | Emulator-bound per standing decision; checklist verified on AAOS-36.1. |
+| B4 | **Voice-assistant media command surface certification** — end-to-end: voice transport reaches the session correctly. `GeckoMediaPlayer` is structurally visible to voice transport today; nothing certifies it. | B2 | Certification = documented test matrix + device evidence, both lanes. |
+
+## Workstream C — coverage enhancements (fold-ins + completions)
+
+Audit-justified pulls from the post-1.0 evaluation list — each is
+target-surface hardening, not speculative growth — plus the v0.4-scope
+items that never completed.
+
+| # | task | depends | notes |
+|---|---|---|---|
+| C1 | **`SessionState` save/restore** — kiosk/AAOS hosts facing process death can serialize and restore sessions instead of cold-restarting playback. The PRD audit names exactly these hosts. | — | Bytecode-verified unwired in 162. Design: host-triggered checkpoint/restore, pool-aware. |
+| C2 | **`StorageController` cache eviction surface** — kiosk fleet hosts looping media for weeks need cache/quota control; the fleet-hardening doc is silent on cache management — a real fleet gap. | — | Hardening-doc update is part of the deliverable. |
+| C3 | **`onCanGoBack`/`onCanGoForward` events** — completes navigation-capability observation; hosts currently cannot observe nav-capability transitions evented. | — | Trivial cost, freeze-relevant surface — cheap here, expensive after freeze. |
+| C4 | **`onAudioSessionTypeChanged` surfacing** — implemented internally since v0.3 ("focus-policy refinement is v0.4 scope" — never shipped). Complete it: typed event + focus-policy documentation. | — | Small; finish the abandoned scope. |
+| C5 | **`skipAd` surfacing** — owner-directed inclusion. Design: host-opt-in, off by default, with the publisher-consent implications documented in the API contract. Legal review routes outside engineering (lexy) — implementation proceeds on the opt-in shape regardless. | — | v0.4-scope item, resolved by directive 2026-12-23. |
+
+## Workstream D — hardening carry-overs
+
+| # | task | depends | notes |
+|---|---|---|---|
+| D1 | **H2 interference oracle** — native instrumentation past emulator-lane visibility; timeboxed investigation. The race is bounded and documented; this is the honest attempt at the mechanism. | — | Timebox discipline per H1/H2 precedent: verdict lands either way, investigation does not block the sprint. |
+| D2 | **Upstream detox PR** — the composite patch (fabricEnabled reflection, timers reflection, animations null-module) is upstreamable-quality and the ecosystem hits the same wall in the Expo SDK 59 wave. Open it before the in-tree patch ossifies. | — | Cheap, day-1-able. |
+| D3 | **Standing matrix + API dimension** — re-validation sweep posture maintained; AAOS-36.1 lane in the matrix; re-check the catalog for AAOS-37 images each sprint. | — | AAOS-36.1 added 2026-12-23. |
+
+## Ordering rationale
+
+1. **D2 first** (hours, independent, prevents ossification).
+2. **B1/B2 as the critical mass** — the big rock gets the long uninterrupted
+   device lanes; B3/B4 verify on top of it.
+3. **C items parallelize** as review/scan-window fill — they are small,
+   independent, and each is freeze-relevant surface that gets expensive
+   after v1.0.
+4. **A is continuous** — integration friction interrupts jump the queue;
+   the beta-verification checklist is a sprint-end deliverable.
+5. **D1 mid-sprint** on warm lanes, timeboxed.
+6. Scan-queue latency doctrine unchanged: push early, arbitrage device
+   time against scan windows.
+
+## Exit criteria (sprint-sharpened, soak explicitly excluded per owner decision)
+
+1. Browse scaffold + deep-link path device-verified on phone37 and
+   AAOS-36.1 — a simulated launcher deep-link reaches correct playback.
+2. Voice-assistant transport certified with device evidence both lanes.
+3. All five C items shipped, device-verified, changelogged.
+4. Dart TV integration friction log exists and every entry is resolved
+   or documented; beta-verification checklist delivered.
+5. Detox composite upstreamed (PR opened upstream; merge not required —
+   upstream timing is not ours to control).
+6. Full matrix green incl. the AAOS-36.1 lane; zero open review findings.
+7. v0.7.0 scope confirmed against what this sprint surfaced — the turbo
+   migration opens with current information.
+
+## Machine constraints (dartbot-worker)
+
+- 8 GB RAM: one emulator at a time; stop gradle daemons before device
+  lanes; media establishment starves first under swap pressure.
+- Disk healthy at 15 GiB post-cull; lanes stop below 6. CoreSimulator
+  now 3.4 G; AVDs/NDKs/gradle/yarn all P7-resident.
+- Emulator operations: redirect output to file never pipe; clear stale
+  `*.lock` after unclean death; `ANDROID_SERIAL` when the serial isn't
+  5554; cold boot before full sweeps — order-sensitive suites confirm
+  fresh-first.
+- AAOS images catalog-checked per sprint; AAOS-37 does not exist yet.
+  Automotive images: Google APIs flavor = userdebug (driving-state
+  injection works), playstore flavor = user build (injection denied) —
+  matrix lanes always use the Google APIs flavor.
