@@ -29,6 +29,7 @@ export interface GeckoViewModuleMock {
     captureSnapshot: jest.Mock;
     captureSessionState: jest.Mock;
     restoreSessionState: jest.Mock;
+    mediaLibraryDeepLinkListenerAttached: jest.Mock;
     mediaPlay: jest.Mock;
     mediaPause: jest.Mock;
     mediaStop: jest.Mock;
