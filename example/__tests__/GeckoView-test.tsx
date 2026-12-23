@@ -93,6 +93,9 @@ describe('GeckoView Component', () => {
         await ref.current!.mediaStop();
         expect(geckoModule.mediaStop).toHaveBeenCalledWith(fixtures.sessionKeys.default);
 
+        await ref.current!.mediaSkipAd();
+        expect(geckoModule.mediaSkipAd).toHaveBeenCalledWith(fixtures.sessionKeys.default);
+
         await ref.current!.mediaSeekTo(15000);
         expect(geckoModule.mediaSeekTo).toHaveBeenCalledWith(fixtures.sessionKeys.default, 15000);
 

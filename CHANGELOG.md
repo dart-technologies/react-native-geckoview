@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### skipAd transport verb (C5)
+
+- **Added**: `mediaSkipAd()` imperative verb — invokes the publisher's own
+  skip affordance through the identical feature-gated control path every
+  other transport command rides. Inert for media the publisher never
+  declared skippable: input parity for surfaces without precise pointing
+  (D-pad, rotary, voice), never an ad blocker. Mechanism analysis and host
+  automation guidance in `docs/DESIGN-skipad-decision.md` and ADVANCED.md.
+
 ### Media-library scaffold (B1/B2)
 
 - **Added**: `GeckoMediaLibraryService` — a Media3 `MediaLibraryService`
@@ -26,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   over the hermetic harness content plus an e2e lane that drives it
   through a real `MediaBrowser` client — the same binder path an AAOS
   launcher uses.
+
 
 ### Navigation-capability events + audio-session-type surfacing (C3/C4)
 

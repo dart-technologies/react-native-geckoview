@@ -475,9 +475,12 @@ await geckoRef.current?.mediaSeekTo(15000);  // ms, absolute
 await geckoRef.current?.mediaSeekBy(5000);   // ms, signed — negative seeks back
 await geckoRef.current?.mediaNextTrack();
 await geckoRef.current?.mediaPreviousTrack();
+await geckoRef.current?.mediaSkipAd();
 ```
 
-All seven reject when no media session is active, and ride the exact control path platform media keys use — including the page-feature gate: a command the page never declared a handler for does not execute (the promise still resolves; the command is a no-op). This is deliberate: kiosk and remote-management hosts drive paths identical to physical keys, so behavior can't diverge between input modes. GeckoView exposes no playback-rate setter — rate control is a page-side concern (`playbackRate` in the page, observable through `positionstate`).
+All eight reject when no media session is active, and ride the exact control path platform media keys use — including the page-feature gate: a command the page never declared a handler for does not execute (the promise still resolves; the command is a no-op). This is deliberate: kiosk and remote-management hosts drive paths identical to physical keys, so behavior can't diverge between input modes. GeckoView exposes no playback-rate setter — rate control is a page-side concern (`playbackRate` in the page, observable through `positionstate`).
+
+`mediaSkipAd` deserves one paragraph of its own. The verb invokes **the publisher's own skip affordance** — the same "Skip Ad" action the page exposes to touch users — and the feature gate means it is inert for anything the publisher did not declare skippable. It is input parity for surfaces without precise pointing (D-pad, rotary, voice), never an ad blocker. The legal exposure lives entirely in *host automation patterns*, not the verb: invoking skip programmatically the instant `canSkipAd` flips true constructs an effective ad-stripper out of publisher-granted capability, and ad-network terms differ on whether automation-of-a-consented-action counts as circumvention. Hosts operating commercial ad-supported surfaces should review their network agreements before automating, and should log skip invocations for dispute auditability. The full mechanism analysis is in `docs/DESIGN-skipad-decision.md`.
 
 ### Platform transport inbound — and intercepting it
 

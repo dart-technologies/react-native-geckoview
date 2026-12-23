@@ -402,6 +402,11 @@ export interface GeckoViewRef {
     mediaPause: () => Promise<void>;
     /** Stop the active media element; same rejection taxonomy as mediaPlay. */
     mediaStop: () => Promise<void>;
+    /** Invoke the publisher's own skip affordance — input parity for the
+     * publisher-controlled skip button, never an ad blocker. Rejects when the
+     * active media has not declared itself skippable. See
+     * docs/DESIGN-skipad-decision.md before automating. */
+    mediaSkipAd: () => Promise<void>;
     /** Seek the active media element to an absolute position (ms). */
     mediaSeekTo: (positionMs: number) => Promise<void>;
     /** Seek the active media element by a signed delta (ms) — page-defined
