@@ -33,6 +33,10 @@ jest.mock('react-native-geckoview', () => {
             const { View } = require('react-native');
             return <View testID="geckoview" {...props} />;
         }),
+        // The deep-link subscription is inert in unit tests — no native
+        // emitter exists under jest. Returns an unsubscribe no-op like the
+        // real contract.
+        addMediaLibraryDeepLinkListener: jest.fn(() => () => {}),
     };
 });
 

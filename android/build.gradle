@@ -160,7 +160,11 @@ dependencies {
     // Media3 publishes playback to the platform — launcher surfaces, media
     // buttons, voice transport. Common+session only: no ExoPlayer, since
     // Gecko owns the actual playback pipeline.
-    implementation "androidx.media3:media3-session:${nativeVersions.media3}"
+    // api, not implementation: the media-library scaffold's host boundary
+    // is expressed in media3 types (MediaItem trees, MediaLibraryService
+    // subclassing) — hosts must compile against them. The version stays
+    // library-pinned; consumer override rules are the freeze-doc's concern.
+    api "androidx.media3:media3-session:${nativeVersions.media3}"
 
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'io.mockk:mockk:1.13.13'

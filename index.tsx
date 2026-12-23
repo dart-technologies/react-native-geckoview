@@ -208,6 +208,27 @@ export function addPlaybackRestrictionListener(
     return () => subscription.remove();
 }
 
+/**
+ * Subscribe to media-library deep-link initiations. Fires when a launcher
+ * browse-tap or voice resolution selects a playable item from the host's
+ * published browse tree — the host navigates a GeckoView surface to the
+ * content here, and playback establishment then follows the normal gecko
+ * activation path. Requires a `GeckoMediaLibraryService` subclass declared
+ * in the manifest; see docs/DESIGN-media-library-scaffold.md. Payload:
+ * `{ mediaId: string }` — the host's own tree identifier, passed through
+ * verbatim. Returns an unsubscribe function.
+ */
+export function addMediaLibraryDeepLinkListener(
+    listener: (event: { mediaId: string }) => void
+): () => void {
+    const emitter = new NativeEventEmitter(GeckoViewModule as never);
+    const subscription = emitter.addListener(
+        'onGeckoMediaLibraryDeepLink',
+        listener as (event: object) => void
+    );
+    return () => subscription.remove();
+}
+
 // A default session key only has to be unique among this app's native sessions,
 // which can outlive a JS reload: a load-time stamp plus a counter is enough. The
 // key is not a secret; any code in the app can address a session by its key.

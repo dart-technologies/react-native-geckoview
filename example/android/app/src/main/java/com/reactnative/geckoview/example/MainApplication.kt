@@ -13,7 +13,13 @@ class MainApplication : Application(), ReactApplication {
   override val reactHost: ReactHost by lazy {
     getDefaultReactHost(
       context = applicationContext,
-      packageList = PackageList(this).packages,
+      packageList = PackageList(this).packages.apply {
+        // e2e-only launcher simulation — drives the media-library service
+        // through a real MediaBrowser client. Debug-and-test-surface only in
+        // spirit; the release example keeps it because the detox matrix runs
+        // release builds.
+        add(LauncherSimPackage())
+      },
       useDevSupport = BuildConfig.DEBUG,
     )
   }

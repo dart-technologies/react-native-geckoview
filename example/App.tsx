@@ -7,6 +7,7 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import {
     BackHandler,
+    NativeModules,
     StyleSheet,
     Text,
     View,
@@ -19,7 +20,7 @@ import {
     ScrollView,
     useWindowDimensions,
 } from 'react-native';
-import GeckoView, { GeckoViewRef, MediaSessionActionPayload } from 'react-native-geckoview';
+import GeckoView, { GeckoViewRef, MediaSessionActionPayload, addMediaLibraryDeepLinkListener } from 'react-native-geckoview';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // ============================================================================
@@ -413,6 +414,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
     const [eventLog, setEventLog] = useState<string[]>([]);
     const [evalInput, setEvalInput] = useState<string>('1+1');
     const [evalResult, setEvalResult] = useState<string>('');
+    const [launcherSimResult, setLauncherSimResult] = useState<string>('');
     const [snapshotResult, setSnapshotResult] = useState<string>('');
     const [etpLevel, setEtpLevel] = useState<number>(-1);
     const [cookieMode, setCookieMode] = useState<number>(-1);
@@ -965,6 +967,25 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
         return () => clearTimeout(timer);
     }, [loadUrlOrSearch]);
 
+    // Media-library deep-link routing: launcher/voice initiations arrive
+    // here with the host's own mediaId; the example's static tree keys map
+    // to the hermetic harness pages. The navigation itself is the entire
+    // contract — playback establishment and platform projection follow the
+    // normal path. The event log entry doubles as the e2e observation point.
+    useEffect(() => {
+        const mediaLibraryUrls: Record<string, string> = {
+            'hermetic-tone': 'http://10.0.2.2:8799/media',
+            'hermetic-live': 'http://10.0.2.2:8799/live',
+        };
+        return addMediaLibraryDeepLinkListener(({ mediaId }) => {
+            logEvent(`media-library deep-link: ${mediaId}`);
+            const url = mediaLibraryUrls[mediaId];
+            if (url) {
+                loadUrlOrSearch(url);
+            }
+        });
+    }, [loadUrlOrSearch, logEvent]);
+
     // ========================================================================
     // Render
     // ========================================================================
@@ -1222,6 +1243,40 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                             </TouchableOpacity>
                             <Text testID="snapshot-result" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>{snapshotResult}</Text>
                         </View>
+
+                        <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>Media Library (launcher sim)</Text>
+                        <View style={styles.devRow}>
+                            <TouchableOpacity
+                                testID="launcher-browse-button"
+                                style={[styles.devButton, { backgroundColor: theme.colors.primary }]}
+                                onPress={async () => {
+                                    try {
+                                        const tree = await NativeModules.LauncherSim.browseLibrary();
+                                        setLauncherSimResult(JSON.stringify(tree));
+                                        logEvent('launcher browse completed');
+                                    } catch (err) {
+                                        setLauncherSimResult(`browse error: ${err}`);
+                                    }
+                                }}
+                            >
+                                <Text style={{ color: theme.colors.onPrimary }}>Browse</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                testID="launcher-tap-tone-button"
+                                style={[styles.devButton, { backgroundColor: theme.colors.primary }]}
+                                onPress={async () => {
+                                    try {
+                                        await NativeModules.LauncherSim.tapMediaItem('hermetic-tone');
+                                        logEvent('launcher tap: hermetic-tone issued');
+                                    } catch (err) {
+                                        setLauncherSimResult(`tap error: ${err}`);
+                                    }
+                                }}
+                            >
+                                <Text style={{ color: theme.colors.onPrimary }}>Tap tone</Text>
+                            </TouchableOpacity>
+                        </View>
+                        <Text testID="launcher-sim-result" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>{launcherSimResult}</Text>
 
                         <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>Engine Knobs</Text>
                         <View style={styles.devRow}>
