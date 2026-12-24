@@ -43,6 +43,9 @@ class LauncherSimModule(private val reactContext: ReactApplicationContext) :
             reactContext,
             ComponentName(reactContext, ExampleMediaLibraryService::class.java)
         )
+        // e2e tracing, release-visible by design: this module exists only to
+        // instrument the harness, and the harness lanes run release binaries.
+        android.util.Log.w("LauncherSim", "browser connect starting")
         return MediaBrowser.Builder(reactContext, token).buildAsync()
     }
 
@@ -195,6 +198,7 @@ class LauncherSimModule(private val reactContext: ReactApplicationContext) :
     private fun voiceSearchPlayOnMain(query: String, promise: Promise) {
         Futures.addCallback(browserAsync(), object : FutureCallback<MediaBrowser> {
             override fun onSuccess(browser: MediaBrowser) {
+                android.util.Log.w("LauncherSim", "voiceSearchPlay: browser connected")
                 try {
                     val requestItem = MediaItem.Builder()
                         .setMediaId("")
@@ -207,17 +211,20 @@ class LauncherSimModule(private val reactContext: ReactApplicationContext) :
                     browser.setMediaItems(listOf(requestItem), 0, 0L)
                     browser.prepare()
                     browser.play()
+                    android.util.Log.w("LauncherSim", "voiceSearchPlay: commands issued")
                     promise.resolve(true)
                     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                         try { browser.release() } catch (_: Throwable) {}
                     }, 3000)
                 } catch (t: Throwable) {
+                    android.util.Log.w("LauncherSim", "voiceSearchPlay threw: ${t.message}")
                     browser.release()
                     promise.reject("LAUNCHER_SIM", "voice search play failed: ${t.message}", t)
                 }
             }
 
             override fun onFailure(t: Throwable) {
+                android.util.Log.w("LauncherSim", "voiceSearchPlay connect FAILED: ${t.message}")
                 promise.reject("LAUNCHER_SIM", "browser connect failed: ${t.message}", t)
             }
         }, executor)
@@ -239,6 +246,7 @@ class LauncherSimModule(private val reactContext: ReactApplicationContext) :
     private fun transportOnMain(command: String, promise: Promise) {
         Futures.addCallback(browserAsync(), object : FutureCallback<MediaBrowser> {
             override fun onSuccess(browser: MediaBrowser) {
+                android.util.Log.w("LauncherSim", "transport($command): browser connected")
                 try {
                     when (command) {
                         "play" -> browser.play()
@@ -254,6 +262,7 @@ class LauncherSimModule(private val reactContext: ReactApplicationContext) :
                             return@onSuccess
                         }
                     }
+                    android.util.Log.w("LauncherSim", "transport($command): command issued")
                     promise.resolve(true)
                     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                         try { browser.release() } catch (_: Throwable) {}
