@@ -250,9 +250,56 @@ export async function tapDevtoolsControl(testID: string) {
  * cycle rather than hammering play alone. Session evidence is the media
  * bar: it renders the title text only when mediaAction events flow.
  */
+/**
+ * Prime the autoplay permission grant before touching the real player.
+ *
+ * The grant is a round-trip: gecko fires the permission request when playback
+ * is first attempted, the example's JS handler auto-grants for the hermetic
+ * origin, and the resolution crosses the bridge back. Until that round-trip
+ * lands, every play() on the real element rejects with NotAllowedError — and
+ * a rejected play is dead permanently, which is why establishment was a race:
+ * whether the grant or the first attempt landed first decided the run.
+ *
+ * Probing with throwaway elements instead: a blocked probe costs nothing
+ * (the element is disposable), each retry re-triggers the permission request,
+ * and the first probe that reaches 'playing' proves the origin-wide grant is
+ * in place — after which the real element's first play proceeds outside the
+ * race entirely. NotAllowedError is the only retryable verdict; anything else
+ * is a media-load problem the permission flow can't explain.
+ */
+async function primeAutoplayGrant(): Promise<void> {
+    const fireProbe = "(function(){" +
+        "var p=document.getElementById('player');" +
+        "var src=p&&(p.currentSrc||p.src);" +
+        "if(!src){window.__apProbe='nosrc';return 1;}" +
+        "var a=new Audio(src);" +
+        "window.__apProbe='pending';" +
+        "a.play().then(function(){window.__apProbe='playing';a.pause();a.src='';})" +
+        ".catch(function(e){window.__apProbe='blocked:'+e.name;});" +
+        "return 1;})()";
+    await evalOnce("window.__apProbe=void 0,1");
+    await evalOnce(fireProbe);
+    const deadline = Date.now() + 12000;
+    let lastState = 'never-read';
+    while (Date.now() < deadline) {
+        const state = await evalOnce('String(window.__apProbe)');
+        lastState = state;
+        if (state.includes('playing')) return;
+        if (state.includes('blocked:') || state.includes('nosrc')) {
+            // Grant still in flight (or the page still initializing) — refire
+            // a fresh probe. The throwaway is disposable, so this reset costs
+            // nothing unlike real-element retries.
+            await evalOnce(fireProbe);
+        }
+        await new Promise((r) => setTimeout(r, 700));
+    }
+    throw new Error(`autoplay grant never landed — last probe state: ${lastState.slice(0, 120)}`);
+}
+
 export async function establishPlayback(maxAttempts = 4): Promise<void> {
     await openDevtools();
     await ensureEvalInputReachable();
+    await primeAutoplayGrant();
     for (let i = 0; i < maxAttempts; i++) {
         await evalOnce("(document.getElementById('player').play(), 1)");
         // The paused flip is NOT instant — eval play is fire-and-forget and
