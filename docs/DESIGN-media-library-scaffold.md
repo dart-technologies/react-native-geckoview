@@ -170,3 +170,37 @@ main-thread-confined, *including the builder connection itself*.
 `MoreExecutors.directExecutor` fires callbacks on binder threads; both
 must hop to the main looper or the wrong-thread enforcement throws inside
 callback chains.
+
+## §8 Known residual — foreground promotion while playback is idle
+
+Bytecode-verified against media3 1.11.1 (MediaNotificationManager): the
+service is promoted to foreground **only while a session reports
+`playWhenReady` with playback state READY or BUFFERING**
+(`isAnySessionUserEngaged` — `shouldRunInForeground` derives from it).
+`setShowNotificationForIdlePlayer` governs notification *visibility* only;
+it never promotes an idle service, and `updateNotificationInternal` with a
+disengaged session actively calls `stopForeground`.
+
+Consequence: if the service is *started* (as opposed to bound) while
+playback is idle — GeckoLibraryPlayer presents STATE_IDLE with an empty
+timeline before first establishment — `startForeground` is never called
+within the platform's foreground-service-start timeout and the host can
+ANR with "did not then call Service.startForeground", the same failure
+class the original FGS-contract fix eliminated for the playback-active
+paths. The residual exposure is narrower than it sounds: media3's own
+internal `startForegroundService` calls sit inside its promotion path and
+are self-satisfying, and browser/voice connects bind rather than start.
+The residual trigger set is platform-initiated service starts with idle
+playback — media-button restarts and head-unit boot-resume behaviors —
+which emulators exercise weakly and physical units may exercise for real.
+
+Disposition: **soak-observable watch item**, not a pre-emptive product
+change. The candidate mitigation — the composite reporting STATE_BUFFERING
+while a deep-link establishment is in flight, semantically true and
+engagement-satisfying — is a player-state-semantics design decision that
+warrants field evidence first: if physical-unit captures show the timeout
+signature, the evidence also disambiguates which initiation flow triggers
+it. Capture instructions: the ANR anatomy is `ActivityManager: Background
+crash` / `did not then call Service.startForeground` adjacent to a
+media-button or boot-completed event in the field-evidence recipe's
+tag set.
