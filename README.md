@@ -439,7 +439,7 @@ which must be called before the first `GeckoView` mount:
 | `enableConsoleOutput` | `boolean` | `false` | Forward page console output to logcat (debug builds only) |
 | `cookieBehavior` | `number` | `4` (`ACCEPT_NON_TRACKERS`) | GeckoView `ContentBlocking.CookieBehavior` constant applied at runtime init |
 | `maxSnapshotPixels` | `number` | `16777216` (4096×4096) | Max `captureSnapshot` size before it rejects with `SNAPSHOT_TOO_LARGE` |
-| `allowLegacyTitleFocusExit` | `boolean` | `false` | Honor the page-writable `__FOCUS_EXIT__:` title prefix — enable only for pre-3.x spatial-navigation (see SECURITY.md) |
+| `allowLegacyTitleFocusExit` | `boolean` | `false` | **Deprecated** — removal scheduled for the v1.x window. Honors the page-writable `__FOCUS_EXIT__:` title prefix — enable only for pre-3.x spatial-navigation (see SECURITY.md) |
 
 Security-sensitive APIs are marked in the JSDoc of
 [src/types.ts](src/types.ts) and [index.tsx](index.tsx).

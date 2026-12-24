@@ -9,9 +9,9 @@ freeze, not after. The freeze itself is a v1.0-scope decision.
 
 ### TypeScript surface (the component)
 
-**Configuration props (8):** `source`, `sessionKey`, `handleAudioFocus`,
+**Configuration props (7):** `source`, `sessionKey`, `handleAudioFocus`,
 `interceptedMediaCommands`, `transportKeyMap`, `contentBlockingEnabled`,
-`cookieBannerMode`, `desktopMode`.
+`desktopMode`.
 
 **Event props (20):** prompts — `onGeckoAlert`, `onGeckoConfirm`,
 `onGeckoPrompt`, `onGeckoPopup`, `onGeckoPopupBlocked`,
@@ -127,3 +127,52 @@ cleanup window closes (cookie-banner cluster out) → freeze commit.
    many. They differ in focus-independence and key-vs-command addressing,
    so unification is a design exercise, not a merge. Defer to the v1.0
    window with a concrete proposal.
+
+## 6. Freeze-shape verdicts (v0.7.0 — adjudicated)
+
+The §5 open questions are settled. Each verdict is the shape the freeze
+commit will pin.
+
+**F1 — `shutdown()` semantics: pinned as-is, with the blast radius
+documented.** The method tears down the process-wide GeckoRuntime: every
+session closes, in-flight evaluations reject immediately rather than
+waiting out their timeout, and the controller is released. The blast
+radius is real but honest — the name says exactly what it does, and the
+teardown is recoverable: the runtime re-creates on the next demand-driven
+`getRuntime`. The redesign alternative (an explicit runtime-lifecycle
+surface with scoped handles) solves a multiplicity problem no host has —
+there is exactly one runtime per process and nothing to scope. What the
+freeze pins is the *documentation*: process-wide, all-sessions,
+recoverable, and never implicit — no library code path calls it on the
+host's behalf.
+
+**F2 — `allowLegacyTitleFocusExit`: deprecation executed pre-freeze.**
+The option exists only for spatial-navigation extensions older than 3.x;
+3.x and later signal over the trusted native-messaging channel and are
+unaffected. Deprecation notice lands in the type documentation and the
+security comment (the option lets page content forge a trusted focus
+signal — its existence is a standing footgun). Removal is scheduled for
+the v1.x window, after the freeze: the frozen surface carries the option
+as deprecated, and its removal is the first post-freeze breaking change
+the deprecation policy covers.
+
+**F3 — the three remaining §5 items:**
+
+- *evaluateJavaScript wire contract* — **frozen as-is.** The
+  double-encoded string contract is ugly but documented, tested, and
+  host-deployed; the turbo spec pins it as `Promise<string>` with the
+  encoding contract in the wire documentation. The parsed-object
+  improvement is not worth a breaking change, and hosts that want parsing
+  are one `JSON.parse` away with the trust boundary exactly where the
+  security model wants it — in host code.
+- *`MediaSessionActionPayload.action`* — **pinned as open-union,
+  explicitly.** New actions post-freeze are additive events; hosts must
+  switch with a default arm. The freeze documentation states the
+  open-union rule rather than leaving it implicit.
+- *Interception-shape unification* — **deferred, with the decision
+  recorded as a non-goal for v1.0.** `interceptedMediaCommands` and
+  `transportKeyMap` differ in focus-independence and key-vs-command
+  addressing; unification is a design exercise with real host cost and
+  no host demand. Both shapes freeze as-is. If a unified shape emerges in
+  the v1.x window it arrives additively, and the two legacy shapes
+  deprecate under the standard policy.

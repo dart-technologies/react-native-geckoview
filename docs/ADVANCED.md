@@ -248,7 +248,9 @@ older than 3.x instead rewrote `document.title` with a `__FOCUS_EXIT__:`
 prefix — a channel any web page can write to. That fallback is **off by
 default**: a page could otherwise forge the trusted signal and steer host
 focus at will. If you are pinned to a pre-3.x extension, opt in explicitly
-before the first mount and plan the upgrade:
+before the first mount and plan the upgrade. **The option is deprecated and
+removal is scheduled for the v1.x window** — migrate to a 3.x-or-later
+extension rather than building new integrations on it:
 
 ```javascript
 import { configureGeckoViewSecurity } from 'react-native-geckoview';
