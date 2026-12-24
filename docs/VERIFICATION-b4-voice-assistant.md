@@ -130,7 +130,22 @@ Post-fix investigation produced evidence that complicates the clean
 Disposition: recognition is **state-dependent with the manifest shape
 necessary-but-not-sufficient**, parked as an open item for the beta
 soak window, where recognition on physical head units matters more than
-emulator fidelity. Next steps, in cost order: extract the exact meta
+emulator fidelity. **V4 probe refinement (2026-12-24, turbo-matrix window)**: simultaneous
+same-boot evidence resolves the apparent contradiction above into two
+distinct recognition paths. The launcher media-source surface listed
+`Open GeckoView Example` — the launchable-app entry path works — while
+the SAME boot's logcat carried `No opt-in info found` / `Skipping MBS
+... non media template app` for the browse integration. Recognition is
+therefore not a binary state variable but two gates: the launcher-listing
+gate (passing) and the template-app browse-consumption gate (skipping).
+The session itself registers fine — the media-button session is the
+example's (`media3.session.id.geckoview-…`) — so voice/transport reach
+the library regardless; what the skip costs is media-center tree
+browsing, not transport. For the beta soak this refines the host-facing
+risk: hosts whose UX depends on center browsing need physical-head-unit
+validation, while transport-dependent UX is unaffected.
+
+Next steps, in cost order: extract the exact meta
 shape of a recognized app from the emulator image itself; read AOSP
 `MediaSource` extraction logic from the matching car-image source drop
 (the public mirror fetch 404s); test whether first-install-scan versus

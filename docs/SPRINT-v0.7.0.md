@@ -121,3 +121,55 @@ a documented verdict rather than open-ended exploration:
 - AAOS voice play-resume root-cause beyond what beta field evidence
   requires (certification enhancement; capability already established)
 - Hardware-matrix expansion beyond phone37 + AAOS-36.1
+
+## Exit audit (evidence device-verified 2026-12-24 unless noted)
+
+| # | Criterion | Verdict | Evidence |
+|---|---|---|---|
+| 1 | Turbo migration complete — spec, port, `isTurboModule` flip, matrix re-verified green (phone37 full + AAOS subset, flake-adjusted) | **met** | spec `src/NativeGeckoViewModule.ts` (35/35 methods, verified correspondence both directions); module extends generated `NativeGeckoViewModuleSpec`; both-arch parity verified in RN framework source (legacy introspection walks the superclass for inherited `@ReactMethod`). **phone37 matrix: 18/18 flake-adjusted** — 16/18 green in the sweep including every heavy lane (eval, media, media-library, session-state, navigation, dpad-transport, interception, live); artwork red was the documented establishment race (green on rerun attempt 2/2); devtools-surface red was a harness oracle race, not product — the oracle read a bare-ellipsis mid-layout state, repaired to poll for the `ok:`/`err:` prefix like the eval oracle already did, then 3/3 green with captureSnapshot verified end-to-end through the turbo path. **AAOS-36.1 subset: all 4 lanes at pre-turbo signatures or better** (tally below). |
+| 2 | Cookie-banner cluster removed; F1–F3 verdicts documented | **met** | removal swept 23 files / 406 deletions in T1 with the verification ladder green throughout; verdicts appended to `docs/DESIGN-api-freeze-surface.md` §5/§6 — F1 `shutdown()` pinned as-is (process-wide, recoverable on next demand), F2 `allowLegacyTitleFocusExit` deprecated with v1.x removal timeline, F3 settled. |
+| 3 | v1.0 freeze proposal finalized; beta-soak package complete | **met** | R1 freeze inventory rebased to the turbo-era surface (7 props, spec is the wire truth); R2 beta checklist refreshed with the AAOS play-resume asymmetry as field item 2.4; R3 version `1.0.0-beta.0` set, `docs/RELEASE-NOTES-1.0.0.md` + `docs/SUPPORT-POLICY.md` skeletons written; review-driven addition: CONTRIBUTING release checklist now mandates `--tag beta` for pre-release publishes so the soak build never lands on `latest`. |
+| 4 | Rotary + media-center recognition dispositions closed | **met** | rotary probe retired with verdict (`b2f514c`) — library-side coverage already carried by contract lanes; recognition disposition written into `docs/VERIFICATION-b4-voice-assistant.md` — gms-key experiment negative, evidence more complicated than the narrative, honestly documented; V4 probe evidence below. |
+| 5 | Friction log — every entry resolved-or-documented | **met** | F1–F6 all carry dispositions in `docs/HOST-INTEGRATION-FRICTION-LOG.md`; F1 (interop pin) superseded by this sprint's turbo migration; no first-contact entries materialized — the anticipated-entry set is the complete instrument until host contact. |
+| 6 | Zero open review findings; sprint PRs merged with converged scans | **pending merge** | both Devin Review findings adjudicated and fixed (CHANGELOG breaking entry, publish-tag guidance); CI converged green on every push; PR #51 merge is the closing act. |
+
+### Matrix tallies
+
+**phone37 (API 37, full sweep, turbo binary):** 16/18 green in one pass —
+artwork, core-events, dpad-transport, eval, fullscreen, interception, live,
+media, media-library, navigation, navigation-commands, progress, prompts,
+security, session-state, theme green in-sweep; the two reds both resolved
+non-product (artwork = establishment flake, green on rerun; devtools-surface
+= harness oracle race, repaired and green). Flake-adjusted: **18/18**.
+
+**AAOS-36.1 (subset, turbo binary):** navigation green, uxr-enforcement
+green (attempt 1 — the driving-state lane on the turbo binary), media-library
+3/3 green after oracle repair, voice-assistant 2/3 with the red leg being
+exactly the documented pre-turbo open cell. Flake-adjusted and
+open-cell-adjusted: **4/4 lanes at their pre-turbo signatures or better** —
+the migration is behavior-preserving on the car image.
+
+The media-library red repaid investigation twice over. The browse test's
+visibility oracle timed out deterministically on AAOS while the element was
+visibly rendered on screen — uiautomator clip-chain math said 100% visible,
+screenshots showed the populated tree mid-screen, the sibling button passed
+espresso visibility in the same panel state. The discriminator probe
+settled it: espresso computes the element as 10–75% visible because its
+populated height (the tree JSON wraps tall) is clipped by the scroll
+viewport to a fraction that depends on where the harness's scroll fling
+settles — surface-dependent, run-dependent, nothing to do with product.
+The connect itself completes in ~80ms and the tree populates correctly
+through the real binder path on the turbo binary. Oracle repaired to the
+attribute-poll doctrine (same as devtools-surface); lane then 3/3 green on
+attempt 1 with the browse contract proven in 501ms. Doctrine codified in
+AGENTS.md — visibility gates on always-rendered in-panel elements never
+gate anything meaningful.
+
+The voice-assistant leg-3 red is the documented play-resume asymmetry —
+verbatim the pre-turbo open cell (`paused=true` while transport-play never
+actuates the element), explicitly scoped out of this sprint and carried as
+beta field item 2.4. Legs 1+2 green in-lane on the turbo binary: voice
+initiation resolves and playback establishes (12.7s), voice transport pause
+reaches the gecko element in 1.9s — the FGS contract fix holding under the
+turbo path. The turbo binary reproduces the pre-turbo lane signature
+exactly; nothing regressed, nothing silently fixed.

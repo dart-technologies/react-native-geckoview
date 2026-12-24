@@ -1,4 +1,4 @@
-import { element, by, expect, waitFor } from 'detox';
+import { element, by } from 'detox';
 import { launchReady, openDevtools, establishPlayback, tapDevtoolsControl, waitForUrlSurface } from './helpers';
 
 /**
@@ -21,10 +21,12 @@ describe('Media library scaffold', () => {
         // Read the JSON tree once settled and assert contract shape — root
         // exists, the hermetic folder and playable items are present — rather
         // than exact content. Attribute reads are the harness's text oracle.
+        // No visibility gate: the element is always-rendered inside the
+        // scrollable panel, and its populated height is clipped by the scroll
+        // viewport to a run-dependent fraction — espresso's 75% visibility
+        // oracle is scroll-settle stochastic on wide screens (AAOS), while
+        // attribute reads work on any attached view regardless of geometry.
         let json = '';
-        await waitFor(element(by.id('launcher-sim-result')))
-            .toBeVisible()
-            .withTimeout(10000);
         for (let i = 0; i < 20 && !json.includes('hermetic-tone'); i++) {
             const attrs = await element(by.id('launcher-sim-result')).getAttributes();
             json = (attrs as { text?: string }).text || '';
