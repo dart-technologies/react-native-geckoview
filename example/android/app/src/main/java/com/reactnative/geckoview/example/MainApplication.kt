@@ -29,10 +29,12 @@ class MainApplication : Application(), ReactApplication {
     loadReactNative(this)
     // Two RN 0.89 feature-flag pins, both load-bearing for this app:
     //
-    // useTurboModuleInterop: GeckoViewModule is a legacy (non-codegen)
-    // native module, and 0.89 defaults the interop bridge off — without
-    // this pin the JS runtime reports the package as unlinked. Consumer
-    // hosts need the same pin until the library ships its turbo module;
+    // useTurboModuleInterop: the LIBRARY no longer needs this — its
+    // module is turbo-ported as of v0.7.0. The pin stays for the
+    // example's own LauncherSimModule, the e2e-only harness driver,
+    // which is still a legacy ReactContextBaseJavaModule; without the
+    // pin the detox lanes can't see it. Consumer hosts that ship no
+    // legacy modules of their own need no pin for this library;
     // see the migration guide in docs/ADVANCED.md.
     //
     // enablePreparedTextLayout: harness-only. RN 0.89 renders Text as

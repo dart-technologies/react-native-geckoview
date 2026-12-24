@@ -30,8 +30,15 @@ export interface GeckoSecurityWireOptions {
     maxSnapshotPixels?: number;
     /**
      * Honor the legacy `__FOCUS_EXIT__:<direction>` document.title prefix as
-     * a focus-exit signal. Defaults to false. Security-sensitive — see the
-     * public type in types.ts.
+     * a focus-exit signal. Defaults to false.
+     *
+     * @deprecated Exists only for spatial-navigation extensions older than
+     * 3.x; 3.x and later signal over the trusted native-messaging channel
+     * and are unaffected. The title is fully page-controlled, so enabling
+     * this lets any web content forge the trusted spatial-navigation signal
+     * and steer host focus at will. Removal is scheduled for the v1.x
+     * window — the first post-freeze breaking change under the deprecation
+     * policy. Do not enable in new integrations.
      */
     allowLegacyTitleFocusExit?: boolean;
 }

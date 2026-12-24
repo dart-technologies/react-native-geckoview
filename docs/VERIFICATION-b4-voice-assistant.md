@@ -104,6 +104,53 @@ because certification is what exercised the car image against a live
 service — static audit cannot see runtime car behavior. Hosts need both
 halves: the service contract AND the template declaration.
 
+### Recognition disposition (2026-12-23 evening) — open, state-dependent
+
+Post-fix investigation produced evidence that complicates the clean
+"necessary and sufficient" reading above:
+
+- **Positive recognition observed**: with both keys in the manifest, the
+  AAOS launcher listed the example under Media Source during manual
+  validation — recognition demonstrably works with the shipped shape.
+- **Negative post-wipe evidence**: on a wiped boot of the same image,
+  the media center logged `MediaSource: No opt-in info found` and
+  `Skipping MBS ... non media template app` for the same binary.
+  Rebooting with the app already installed (the scan-timing hypothesis —
+  the center scans at boot before the install lands) changed nothing.
+- **The gms-key experiment was negative**: the Android automotive docs
+  instruct AAOS-native apps to omit the `com.google.android.gms.car.application`
+  projection key. A build with the key removed showed identical
+  non-recognition — the key's presence is not the gate either way.
+- **Comparative anomaly**: the recognized on-image `LocalMediaPlayer`
+  declares only the plain `android.media.browse.MediaBrowserService`
+  action — no template meta-data at all — yet is listed. The media
+  center's extraction logic evidently has a path the static manifest
+  audit doesn't predict.
+
+Disposition: recognition is **state-dependent with the manifest shape
+necessary-but-not-sufficient**, parked as an open item for the beta
+soak window, where recognition on physical head units matters more than
+emulator fidelity. **V4 probe refinement (2026-12-24, turbo-matrix window)**: simultaneous
+same-boot evidence resolves the apparent contradiction above into two
+distinct recognition paths. The launcher media-source surface listed
+`Open GeckoView Example` — the launchable-app entry path works — while
+the SAME boot's logcat carried `No opt-in info found` / `Skipping MBS
+... non media template app` for the browse integration. Recognition is
+therefore not a binary state variable but two gates: the launcher-listing
+gate (passing) and the template-app browse-consumption gate (skipping).
+The session itself registers fine — the media-button session is the
+example's (`media3.session.id.geckoview-…`) — so voice/transport reach
+the library regardless; what the skip costs is media-center tree
+browsing, not transport. For the beta soak this refines the host-facing
+risk: hosts whose UX depends on center browsing need physical-head-unit
+validation, while transport-dependent UX is unaffected.
+
+Next steps, in cost order: extract the exact meta
+shape of a recognized app from the emulator image itself; read AOSP
+`MediaSource` extraction logic from the matching car-image source drop
+(the public mirror fetch 404s); test whether first-install-scan versus
+update-scan ordering is the deciding state variable.
+
 ## Harness lessons folded back into the lanes
 
 - Devtools taps are reachability-gated through swipe-until-tappable —

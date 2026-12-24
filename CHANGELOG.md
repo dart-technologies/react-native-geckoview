@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Breaking: turbo-module migration (v0.7.0)
+
+- **Kotlin signature changes** (affect direct Kotlin consumers only — the
+  JS contract is unchanged): `setEnhancedTrackingProtectionLevel` and
+  `removeListeners` now take `Double` where they took `Int`, because
+  codegen `number` maps to primitive `double`. `GeckoViewModule` now
+  extends the codegen-generated `NativeGeckoViewModuleSpec`.
+- **New architecture native**: the module loads through the turbo path —
+  hosts no longer need the `useTurboModuleInterop` pin *for this
+  library* (keep it only if your own host or another dependency still
+  ships legacy modules). Legacy-architecture hosts are unaffected — the
+  module registers through RN's superclass-annotation walk either way.
+  No host-facing migration step beyond rebuilding.
+
 ### Breaking: cookie-banner surface removed
 
 - **Removed**: `cookieBannerMode` prop, `setCookieBannerMode()` imperative

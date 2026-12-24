@@ -109,7 +109,7 @@ assertions in `Security-test.tsx` will fail.
 |----------|-------|---------------|
 | JavaScript | 295 | ~85% |
 | Kotlin | 664 per variant | ~80% |
-| E2E | 47 across 15 suites; rotary-decompose + uxr-enforcement target AAOS | Integration |
+| E2E | 21 suites; uxr-enforcement + voice-assistant target AAOS (rotary-decompose retired in v0.7.0 — verdict in the D2 doc) | Integration |
 
 Kotlin suite runs under both `testDebugUnitTest` and `testReleaseUnitTest`;
 the release-variant assertion pass is where the runtime-config regression
@@ -155,6 +155,17 @@ the car image need 2-3x phone budgets: D2 measured multi-second transport
 latencies and each eval cycle costs ~2 s of the window, so an 8 s window
 holds only ~4 measurements and converts slow-but-correct behavior into
 false negatives.
+
+Oracle doctrine, learned twice in the v0.7.0 matrix: visibility gates
+(`waitFor(...).toBeVisible()`) on always-rendered elements inside the
+scrollable devtools panel never gate anything meaningful and are
+scroll-settle stochastic — espresso's 75% visible-rect threshold depends
+on where the harness's scroll fling happens to land, which is
+surface-dependent (phone vs wide-screen AAOS) and run-dependent. The
+attribute-poll loop reading `getAttributes().text` is the correct oracle:
+it works on any attached view regardless of scroll geometry. Both
+oracle-class reds in the matrix (devtools-surface captureSnapshot,
+media-library browse) were this defect class; neither implicated product.
 
 `uxr-enforcement.test.ts` is AAOS-only by construction: it injects
 driving state via `adb shell cmd car_service emulate-driving-state

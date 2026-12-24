@@ -1,7 +1,7 @@
 {
   "name": "react-native-geckoview",
   "title": "React Native GeckoView",
-  "version": "0.2.0",
+  "version": "1.0.0-beta.0",
   "description": "GeckoView component for React Native with Fabric support (Android-only)",
   "main": "lib/commonjs/index.js",
   "module": "lib/module/index.js",
