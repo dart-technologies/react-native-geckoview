@@ -214,3 +214,34 @@ observable.
    `GeckoRuntimeManagerTest` / `GeckoViewModuleTest` /
    `GeckoViewNavigationDelegateTest` — if a security test fails, fix the
    code, don't weaken the test.
+7. **Pre-push junction review** (distilled from the v0.7.0 post-mortem —
+   every sprint-escaped defect lived at a boundary, not in diff logic):
+   before pushing, apply three horizontal lenses the diff cannot show.
+   (a) *Process compliance* — does this change class trigger semver /
+   CHANGELOG / release-checklist obligations? A `feat!` commit message
+   without a CHANGELOG breaking entry is a defect. (b) *Downstream
+   consequence* — trace each artifact through its consumption mechanism:
+   a version string is only correct once `npm publish` dist-tag semantics
+   are traced through it. (c) *Data exposure* — every log line, capture
+   recipe, or report template flowing outward: user-derived strings
+   (voice queries, URLs with credentials, tokens) are PII in
+   release-visible output regardless of log level — log structure,
+   length, type, never content.
+8. **Defect-class trigger enumeration**: when fixing a defect, enumerate
+   ALL trigger paths of the class, not just the reproduced one — verify
+   or explicitly park each with rationale. The FGS-contract fix verified
+   the bind-connect and playback-active paths while the started-while-idle
+   path retained the same failure class for two weeks (see
+   DESIGN-media-library-scaffold.md §8).
+9. **Empirical green ≠ contract complete**: device-pass evidence is
+   path-specific; platform-contract completeness (permissions, lifecycle,
+   declarations) is universal and must be verified statically against
+   platform docs or source, independently — emulators enforce leniently,
+   and beta fleets are physical. Never let comfortable analysis harden
+   into doc-comments; wrong documentation inoculates readers against
+   re-checking.
+10. **Review-findings ledger survives merge**: second-reviewer findings
+    can arrive after a PR merges. Sprint/milestone closeout includes a
+    re-scan of all milestone PRs for findings dated after their merge
+    commits (`gh api repos/.../pulls/N/comments`) — point-in-time "zero
+    open findings" at merge cannot see them.
