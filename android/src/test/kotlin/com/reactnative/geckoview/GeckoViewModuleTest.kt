@@ -2033,7 +2033,7 @@ class GeckoViewModuleTest {
         every { GeckoRuntimeManager.getRuntime() } returns mockk(relaxed = true)
 
         val promise: Promise = mockk(relaxed = true)
-        newModule().setEnhancedTrackingProtectionLevel(2, promise)
+        newModule().setEnhancedTrackingProtectionLevel(2.0, promise)
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.resolve(null) }
@@ -2045,7 +2045,7 @@ class GeckoViewModuleTest {
         every { GeckoRuntimeManager.getRuntime() } returns null
 
         val promise: Promise = mockk(relaxed = true)
-        newModule().setEnhancedTrackingProtectionLevel(2, promise)
+        newModule().setEnhancedTrackingProtectionLevel(2.0, promise)
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("GECKO_RUNTIME", any<String>()) }
@@ -2058,7 +2058,7 @@ class GeckoViewModuleTest {
         every { GeckoRuntimeManager.getRuntime() } returns mockk(relaxed = true)
 
         val promise: Promise = mockk(relaxed = true)
-        newModule().setEnhancedTrackingProtectionLevel(99, promise)
+        newModule().setEnhancedTrackingProtectionLevel(99.0, promise)
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("INVALID_ETP_LEVEL", any<String>()) }
@@ -2077,7 +2077,7 @@ class GeckoViewModuleTest {
         every { GeckoRuntimeManager.getRuntime() } returns runtime
 
         val promise: Promise = mockk(relaxed = true)
-        newModule().setEnhancedTrackingProtectionLevel(2, promise)
+        newModule().setEnhancedTrackingProtectionLevel(2.0, promise)
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
         verify { promise.reject("ETP_SET_FAILED", any<String>()) }

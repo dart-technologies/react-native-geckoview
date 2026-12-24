@@ -34,7 +34,12 @@ private class GeckoGenericEvent(
     override fun canCoalesce(): Boolean = false
 }
 
-class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
+// Turbo-ported (v0.7.0 T3): extends the codegen-generated spec, which carries
+// getName() and the @ReactMethod/@DoNotStrip annotations on its abstract
+// methods. Implementations below are plain overrides — RN's module
+// introspection walks the superclass hierarchy, so the module answers in
+// both the turbo and legacy-interop modes.
+class GeckoViewModule(reactContext: ReactApplicationContext) : NativeGeckoViewModuleSpec(reactContext) {
     private val pendingPrompts: MutableMap<String, PromptInfo> =
         Collections.synchronizedMap(mutableMapOf())
     private val pendingPermissions: MutableMap<String, PermissionInfo> =
@@ -76,15 +81,12 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         GeckoSessionManager.registerModule(this)
     }
 
-    override fun getName() = "GeckoViewModule"
-
     override fun getConstants(): Map<String, Any> = mapOf(
         "isAutomotive" to reactApplicationContext.packageManager
             .hasSystemFeature(android.content.pm.PackageManager.FEATURE_AUTOMOTIVE)
     )
 
-    @ReactMethod
-    fun configureSecurity(options: ReadableMap, promise: Promise) {
+    override fun configureSecurity(options: ReadableMap, promise: Promise) {
         val parsed = try {
             GeckoSecurityConfig.Options(
                 allowDrm = options.getBooleanOrDefault("allowDrm", false),
@@ -115,24 +117,21 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun reload(sessionKey: String) {
+    override fun reload(sessionKey: String) {
         // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
         // thread, and React calls this on the native-modules thread. The
         // commands themselves are @AnyThread; the gate is not.
         UiThreadUtil.runOnUiThread { openSession(sessionKey)?.reload() }
     }
 
-    @ReactMethod
-    fun goBack(sessionKey: String) {
+    override fun goBack(sessionKey: String) {
         // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
         // thread, and React calls this on the native-modules thread. The
         // commands themselves are @AnyThread; the gate is not.
         UiThreadUtil.runOnUiThread { openSession(sessionKey)?.goBack() }
     }
 
-    @ReactMethod
-    fun goForward(sessionKey: String) {
+    override fun goForward(sessionKey: String) {
         // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
         // thread, and React calls this on the native-modules thread. The
         // commands themselves are @AnyThread; the gate is not.
@@ -149,8 +148,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
      * initiated — no split brain for the host to track. A no-op when the
      * session is not fullscreen.
      */
-    @ReactMethod
-    fun exitFullscreen(sessionKey: String) {
+    override fun exitFullscreen(sessionKey: String) {
         UiThreadUtil.runOnUiThread { openSession(sessionKey)?.exitFullScreen() }
     }
 
@@ -204,40 +202,32 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun mediaPlay(sessionKey: String, promise: Promise) =
+    override fun mediaPlay(sessionKey: String, promise: Promise) =
         mediaTransport(sessionKey, TransportCommand.PLAY, promise)
 
-    @ReactMethod
-    fun mediaPause(sessionKey: String, promise: Promise) =
+    override fun mediaPause(sessionKey: String, promise: Promise) =
         mediaTransport(sessionKey, TransportCommand.PAUSE, promise)
 
-    @ReactMethod
-    fun mediaStop(sessionKey: String, promise: Promise) =
+    override fun mediaStop(sessionKey: String, promise: Promise) =
         mediaTransport(sessionKey, TransportCommand.STOP, promise)
 
-    @ReactMethod
-    fun mediaSkipAd(sessionKey: String, promise: Promise) =
+    override fun mediaSkipAd(sessionKey: String, promise: Promise) =
         mediaTransport(sessionKey, TransportCommand.SKIP_AD, promise)
 
-    @ReactMethod
-    fun mediaSeekTo(sessionKey: String, positionMs: Double, promise: Promise) =
+    override fun mediaSeekTo(sessionKey: String, positionMs: Double, promise: Promise) =
         mediaTransport(sessionKey, TransportCommand.seekTo(positionMs.toLong()), promise)
 
-    @ReactMethod
-    fun mediaSeekBy(sessionKey: String, deltaMs: Double, promise: Promise) =
+    override fun mediaSeekBy(sessionKey: String, deltaMs: Double, promise: Promise) =
         mediaTransport(
             sessionKey,
             TransportCommand.seekBy(deltaMs.toLong()),
             promise
         )
 
-    @ReactMethod
-    fun mediaNextTrack(sessionKey: String, promise: Promise) =
+    override fun mediaNextTrack(sessionKey: String, promise: Promise) =
         mediaTransport(sessionKey, TransportCommand.NEXT_TRACK, promise)
 
-    @ReactMethod
-    fun mediaPreviousTrack(sessionKey: String, promise: Promise) =
+    override fun mediaPreviousTrack(sessionKey: String, promise: Promise) =
         mediaTransport(sessionKey, TransportCommand.PREVIOUS_TRACK, promise)
 
     // --- Host-supplied artwork (A2 — docs/DESIGN-artwork-override.md) ---
@@ -255,8 +245,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         java.util.concurrent.LinkedBlockingQueue<Runnable>(),
     ) { runnable -> Thread(runnable, "GeckoViewArtwork").apply { isDaemon = true } }
 
-    @ReactMethod
-    fun setMediaArtwork(sessionKey: String, source: ReadableMap, promise: Promise) {
+    override fun setMediaArtwork(sessionKey: String, source: ReadableMap, promise: Promise) {
         UiThreadUtil.runOnUiThread {
             val session = GeckoSessionManager.getOpenSession(sessionKey)
             if (session == null) {
@@ -326,8 +315,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun clearMediaArtwork(sessionKey: String, promise: Promise) {
+    override fun clearMediaArtwork(sessionKey: String, promise: Promise) {
         UiThreadUtil.runOnUiThread {
             val session = GeckoSessionManager.getOpenSession(sessionKey)
             if (session == null) {
@@ -361,27 +349,23 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     // SOURCE_HOST_NATIVE; writes here are attributed host-js. Both reach
     // the same state and the same transition event.
 
-    @ReactMethod
-    fun setPlaybackAllowed(allowed: Boolean) {
+    override fun setPlaybackAllowed(allowed: Boolean) {
         GeckoSessionManager.setPlaybackAllowed(allowed, GeckoSessionManager.SOURCE_HOST_JS)
     }
 
-    @ReactMethod
-    fun isPlaybackAllowed(promise: Promise) {
+    override fun isPlaybackAllowed(promise: Promise) {
         promise.resolve(GeckoSessionManager.isPlaybackAllowed())
     }
 
     // NativeEventEmitter (the JS playback-restriction subscription) probes
     // for these on the native module; without them it warns in dev.
-    @ReactMethod
-    fun addListener(eventName: String) {
+    override fun addListener(eventName: String) {
         // Global events are emitted regardless of subscription count — the
         // emitter is a broadcast channel, and listener bookkeeping would buy
         // nothing but a divergent teardown race.
     }
 
-    @ReactMethod
-    fun removeListeners(count: Int) {
+    override fun removeListeners(count: Double) {
         // See addListener.
     }
 
@@ -403,30 +387,26 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun stop(sessionKey: String) {
+    override fun stop(sessionKey: String) {
         // GeckoSession.isOpen — read inside getOpenSession — asserts the UI
         // thread, and React calls this on the native-modules thread. The
         // commands themselves are @AnyThread; the gate is not.
         UiThreadUtil.runOnUiThread { openSession(sessionKey)?.stop() }
     }
 
-    @ReactMethod
-    fun closeSession(sessionKey: String) {
+    override fun closeSession(sessionKey: String) {
         // releaseSession reports the close to onSessionClosing, which drops the
         // session's snapshots.
         UiThreadUtil.runOnUiThread { GeckoSessionManager.releaseSession(sessionKey) }
     }
 
-    @ReactMethod
-    fun shutdown() {
+    override fun shutdown() {
         // Closing sessions asserts the UI thread; React calls this on the
         // native-modules thread.
         UiThreadUtil.runOnUiThread { GeckoRuntimeManager.shutdown() }
     }
 
-    @ReactMethod
-    fun loadUrl(sessionKey: String, url: String) {
+    override fun loadUrl(sessionKey: String, url: String) {
         if (!isSafeLoadUrl(url)) {
             GeckoLog.d(TAG, "Rejecting loadUrl with disallowed scheme")
             return
@@ -435,8 +415,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         UiThreadUtil.runOnUiThread { openSession(sessionKey)?.loadUri(url) }
     }
 
-    @ReactMethod
-    fun setUserAgent(sessionKey: String, userAgent: String) {
+    override fun setUserAgent(sessionKey: String, userAgent: String) {
         // Same threading contract as the navigation commands.
         UiThreadUtil.runOnUiThread {
             val session = openSession(sessionKey) ?: return@runOnUiThread
@@ -450,8 +429,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun resolvePrompt(promptId: String, confirm: Boolean, text: String?, username: String?, password: String?) {
+    override fun resolvePrompt(promptId: String, confirm: Boolean, text: String?, username: String?, password: String?) {
         // GeckoView 159's prompt answers are @UiThread, and completing one edits
         // the session's prompt storage, which the UI thread also changes.
         if (UiThreadUtil.isOnUiThread()) {
@@ -533,8 +511,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         else -> null
     }
 
-    @ReactMethod
-    fun resolvePermission(requestId: String, allow: Boolean) {
+    override fun resolvePermission(requestId: String, allow: Boolean) {
         // Same threading contract as resolvePrompt: GeckoView's permission
         // responses are @UiThread session state, and React invokes this on
         // the native-modules thread. UiThreadUtil executes inline when the
@@ -553,8 +530,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun installWebExtension(assetPath: String, promise: Promise) {
+    override fun installWebExtension(assetPath: String, promise: Promise) {
         // This can run before any GeckoView mounts, and creating the runtime
         // asserts the UI thread.
         UiThreadUtil.runOnUiThread {
@@ -587,8 +563,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun sendWebExtensionMessage(
+    override fun sendWebExtensionMessage(
         sessionKey: String,
         extensionId: String,
         message: String,
@@ -625,8 +600,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun setEnhancedTrackingProtectionLevel(level: Int, promise: Promise) {
+    override fun setEnhancedTrackingProtectionLevel(level: Double, promise: Promise) {
         // ContentBlockingController methods are @UiThread/@HandlerThread in
         // GeckoView — some assert the handler thread as their first
         // instruction — and React invokes this on the native-modules thread.
@@ -639,7 +613,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
                     promise.reject("GECKO_RUNTIME", "GeckoRuntime is not initialized")
                     return@runOnUiThread
                 }
-                ContentBlockingController(runtime).setEnhancedTrackingProtectionLevel(level)
+                ContentBlockingController(runtime).setEnhancedTrackingProtectionLevel(level.toInt())
                 promise.resolve(null)
             } catch (e: IllegalArgumentException) {
                 promise.reject("INVALID_ETP_LEVEL", e.message ?: "Invalid ETP level")
@@ -649,8 +623,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun clearCaches(promise: Promise) {
+    override fun clearCaches(promise: Promise) {
         // Same threading contract as the content-blocking setters. Scoped
         // to ALL_CACHES deliberately: the kiosk/eviction use case is
         // reclaiming network+image cache pressure without destroying
@@ -676,8 +649,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun captureSessionState(sessionKey: String, promise: Promise) {
+    override fun captureSessionState(sessionKey: String, promise: Promise) {
         // flush + state delivery are UI-thread operations; the waiter
         // correlation and the timeout both live there too, so the whole
         // capture is confined.
@@ -745,8 +717,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun restoreSessionState(sessionKey: String, serialized: String, promise: Promise) {
+    override fun restoreSessionState(sessionKey: String, serialized: String, promise: Promise) {
         UiThreadUtil.runOnUiThread {
             try {
                 restoreSessionStateOnUiThread(sessionKey, serialized, promise)
@@ -787,8 +758,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         promise.resolve(true)
     }
 
-    @ReactMethod
-    fun captureSnapshot(sessionKey: String, promise: Promise) {
+    override fun captureSnapshot(sessionKey: String, promise: Promise) {
         // GeckoView's ScreenshotBuilder.capture asserts the UI thread, and React
         // calls this on the native-modules thread. The capture's GeckoResult
         // also settles on the UI thread, so the promise settles from there.
@@ -941,8 +911,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         else -> null
     }
 
-    @ReactMethod
-    fun evaluateJavaScript(sessionKey: String, code: String, promise: Promise) {
+    override fun evaluateJavaScript(sessionKey: String, code: String, promise: Promise) {
         // The retries already post to the main looper; the initial call is
         // the only one React delivers off it, and the session-openness gate
         // asserts the UI thread.
@@ -1223,8 +1192,7 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         cleanupSnapshotsForSession(sessionKey)
     }
 
-    @ReactMethod
-    fun mediaLibraryDeepLinkListenerAttached() {
+    override fun mediaLibraryDeepLinkListenerAttached() {
         GeckoMediaLibraryEvents.onJsListenerAttached()
     }
 
