@@ -81,3 +81,28 @@ defect to upstream, not a library defect.
    cluster, virtual); `screencap` needs `-d`, and window focus behavior
    differs from phone (`mCurrentFocus=null` readings while the app is
    visibly foreground — input still reaches it).
+
+## Rotary probe retirement verdict (v0.7.0, V3)
+
+`rotary-decompose.test.ts` is retired — deleted, not merely excluded.
+
+The probe existed to decompose WHERE the AAOS rotary chain breaks, and it
+answered definitively: link A green (rotary keycodes drive transport
+correctly), link B platform-bound (car-service rotary injection is
+RotaryController-accessibility-mediated and never reaches the app as
+keyevents — OEM input-configuration territory, not library behavior).
+There is no residual library question the probe can measure.
+
+Regression coverage is not lost: the library-owned half of the rotary
+story — the keymap translating rotary keyevents into transport — is
+exercised by the dpad-transport contract lane, which injects rotary-mapped
+keycodes directly and asserts exact seek deltas (this document's matrix,
+rows 21/24). The probe's unique content — car-service injection — tested
+the emulator image's input pipeline, not the library; a lane that cannot
+detect a library regression is not regression instrumentation, and its
+operational failure mode (NaN-tolerant unreadable-eval loops burning the
+full budget with buffered output) was uninformative even when it ran.
+
+The platform verdict stands as the permanent record: physical rotary
+hardware behavior is OEM-configuration territory; the library handles
+the keyevents it is documented to handle, correctly.
