@@ -38,7 +38,11 @@ class GeckoViewPackage : BaseReactPackage() {
                 false, // canOverrideExistingModule
                 true,  // needsEagerInit
                 false, // hasConstants
-                false  // isTurboModule
+                // Turbo-ported in v0.7.0 (T3/T4): the module extends the
+                // codegen-generated spec. Legacy-mode registration still
+                // works through RN's superclass annotation walk, so hosts
+                // on either architecture get the same module.
+                true   // isTurboModule
             )
         )
 

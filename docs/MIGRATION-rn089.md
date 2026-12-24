@@ -39,14 +39,14 @@ with no error — the app builds and then dies at runtime.
   outputs across the migration are poisoned (strip-task outputs do not
   re-key correctly across NDK changes).
 
-## 3. Required: the turbo-interop bridge pin
+## 3. The turbo-interop bridge pin — needed only if YOU ship legacy modules
 
 RN 0.89 defaults `useTurboModuleInterop()` to **false** — legacy
-(non-codegen) native modules no longer load. `GeckoViewModule` is a legacy
-module today; without the bridge pin, JS reports the package as unlinked
-despite correct autolinking.
-
-In your `Application.onCreate`, **after** `loadReactNative(this)`:
+(non-codegen) native modules no longer load. **As of library v0.7.0,
+`GeckoViewModule` is a turbo module** (codegen spec +
+`NativeGeckoViewModuleSpec`), so this library loads with no pin on either
+architecture. You need the pin only if your own host (or another library
+you ship) still carries legacy modules:
 
 ```kotlin
 ReactNativeFeatureFlags.dangerouslyForceOverride(object : ReactNativeFeatureFlagsDefaults() {
@@ -56,14 +56,18 @@ ReactNativeFeatureFlags.dangerouslyForceOverride(object : ReactNativeFeatureFlag
 
 Notes:
 
-- It must be `dangerouslyForceOverride`, not `override`: `load()` consumes
-  the single override slot with the release-level provider, and a second
-  `override()` call throws at startup. The force path is safe here because
-  the flag is first read at module-load time, long after `onCreate`.
-- This is a bridge, not a destination. The library's own turbo-module
-  migration is on the v1.0 API-freeze surface; the pin keeps hosts moving
-  in the meantime. Expect the flag to disappear in a future RN — when it
-  does, the library must already have shipped the codegen module.
+- If you do pin: it must be `dangerouslyForceOverride`, not `override`:
+  `load()` consumes the single override slot with the release-level
+  provider, and a second `override()` call throws at startup. The force
+  path is safe here because the flag is first read at module-load time,
+  long after `onCreate`.
+- **Hosts migrating off v0.6.x or earlier**: drop any library-specific
+  wiring you added for the legacy module — the turbo module registers
+  through the same package and the JS surface is unchanged. There is no
+  host-facing migration step for the library itself beyond rebuilding.
+- The wire types are unchanged; the turbo spec pins exactly the contract
+  the legacy bridge carried (including `evaluateJavaScript`'s
+  JSON-encoded string return).
 
 ## 4. targetSdk 37
 
@@ -109,7 +113,7 @@ your app is free to ship the new renderer.
 - [ ] ndkVersion 28.2.13676358
 - [ ] fabricEnabled removed
 - [ ] gradlew clean, then build
-- [ ] useTurboModuleInterop pin (required)
+- [ ] useTurboModuleInterop pin — only if your host or another dependency ships legacy modules (not needed for this library ≥v0.7.0)
 - [ ] ACCESS_LOCAL_NETWORK if loading LAN content (+ grant design)
 - [ ] background-audio posture reviewed if playing screen-off
 - [ ] detox patch + prepared-text pin if e2e-testing
