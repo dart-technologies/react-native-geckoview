@@ -6,18 +6,19 @@ reserved for this window — the **turbo migration** that is v1.0-blocking
 (the interop bridge is deprecated-direction machinery, and E1 §4 requires
 the freeze to land on the codegen surface), the **freeze-shape cleanup**
 that must settle before any freeze commit, and the **beta-soak readiness
-package** that makes the production host field verification possible. Feature surface
-is frozen-in-fact: v0.6.0 shipped everything the the production host beta needs; this
-sprint changes how the library is wired, not what it does.
+package** that makes production-host field verification possible. Feature
+surface is frozen-in-fact: v0.6.0 shipped everything the first production
+beta needs; this sprint changes how the library is wired, not what it
+does.
 
 **Release-train decision (carried from v0.6.0, binding):**
 - No intermediate npm releases — **v1.0 is the next published release**.
-- Soak happens last, pre-release, via the production host in beta-track vehicles.
-  This sprint's exit requires the soak *target* to exist and be
-  instrumented, not the soak itself.
+- Soak happens last, pre-release, in a host beta-track deployment on
+  AAOS vehicles. This sprint's exit requires the soak *target* to exist
+  and be instrumented, not the soak itself.
 - Cluster map position: v0.6.0 (surface) done → **v0.7.0 = turbo
   migration + freeze-shape cleanup (this sprint)** → v1.0 = freeze +
-  the production host soak gate + LTS/policy docs + first release cut.
+  production-soak gate + LTS/policy docs + first release cut.
 
 **Carry-over context from v0.6.0 (read first):**
 - v0.6.0 exit audit on main — all ten PRs merged, matrix green on
@@ -46,9 +47,9 @@ sprint changes how the library is wired, not what it does.
 **Prerequisites (before day 1):**
 - [x] v0.6.0 closeout merged (harness convergence + flake instrumentation)
 - [x] phone37 + AAOS_36 lanes operational
-- [ ] the production host integration channel — owner arranges host-side contact;
-  the friction log opens at first contact with #46's checklist as the
-  instrument (carried owner-dependent item)
+- [ ] First production-host integration contact — the friction log
+  opens at first contact with #46's checklist as the instrument
+  (externally dependent item)
 
 ## Workstream T — turbo migration (the spine; v1.0-blocking)
 
@@ -93,9 +94,9 @@ a documented verdict rather than open-ended exploration:
 | # | task | depends | notes |
 |---|---|---|---|
 | R1 | **Freeze-shape proposal finalized** — E1's inventory updated to the turbo-era surface; the freeze commit is prepared (not executed — the freeze lands in v1.0 after soak). | T4, F1–F3 | The readiness artifact: what v1.0 will freeze, exactly. |
-| R2 | **Beta-verification checklist refresh** — the AAOS play-resume cell added as a field-measurement item; checklist validated end-to-end against the beta-shaped binary. | T4 | The instrument the production host runs in beta vehicles. |
+| R2 | **Beta-verification checklist refresh** — the AAOS play-resume cell added as a field-measurement item; checklist validated end-to-end against the beta-shaped binary. | T4 | The instrument the beta deployment runs in the field. |
 | R3 | **Version + release preparation** — versioning decision executed in-package (1.0.0 preparation), release-notes skeleton, LTS/policy doc skeleton per the v1.0 cluster map. | R1 | Everything short of the publish button. |
-| R4 | **Friction log triage budget** — every the production host entry logged through first contact is resolved-or-documented before sprint exit. | owner-dependent | Continuous, all sprint. |
+| R4 | **Friction log triage budget** — every host-integration entry logged through first contact is resolved-or-documented before sprint exit. | externally dependent | Continuous, all sprint. |
 
 ## Exit criteria
 
@@ -108,8 +109,8 @@ a documented verdict rather than open-ended exploration:
    (checklist refresh, release skeleton, version prep) complete — the
    soak target exists and is instrumented.
 4. Rotary + media-center recognition dispositions closed.
-5. Friction log: every entry resolved-or-documented (owner-dependent on
-   first contact materializing).
+5. Friction log: every entry resolved-or-documented (externally dependent
+   on first contact materializing).
 6. Zero open review findings; all sprint PRs merged with converged scans.
 
 ## Explicitly out of scope

@@ -173,6 +173,16 @@ observable.
 
 ## Notes for AI Assistants
 
+0. **OSS vocabulary rule (hard)**: this is a public open-source repo —
+   never name internal consumer products or internal program machinery in
+   docs, comments, tests, or commit messages. Frame consumers by
+   deployment surface (`AAOS host`, `ATV host`, `smartphone host`) when a
+   surface matters, or as `integrating host` / `the host` when it
+   doesn't. Internal codenames and org-scoped package names
+   (`@dart-technologies/*`) do not belong in the tree; the GitHub org in
+   URLs is fine — the repo lives there.
+
+
 1. **Run tests after changes**: `yarn test --ci --coverage` (JS — CI runs jest
    with coverage floors: functions 99%, lines/statements 97%, branches 94%;
    bare `yarn test` passes while CI fails, learned the hard way in #40) and

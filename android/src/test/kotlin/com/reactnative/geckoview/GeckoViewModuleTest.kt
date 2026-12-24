@@ -1743,8 +1743,9 @@ class GeckoViewModuleTest {
 
     @Test
     fun `evaluateJavaScript on a closed session rejects at once and never rebuilds it`() {
-        // production-host's Vimeo tier: stop() calls closeSession while the view stays
-        // mounted, then the progress poll keeps evaluating every 1.5 s. Each
+        // The video-tier integration shape: stop() calls closeSession while
+        // the view stays mounted, then the progress poll keeps evaluating
+        // every 1.5 s. Each
         // call used to rebuild an unopened orphan session and queue 20 retries.
         mockkObject(GeckoRuntimeManager)
         val controller: WebExtensionController = mockk(relaxed = true)

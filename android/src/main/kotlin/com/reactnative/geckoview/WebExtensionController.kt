@@ -676,7 +676,7 @@ class WebExtensionController(private val runtime: GeckoRuntime) {
         internal const val NATIVE_APP_ID = "react_native_geckoview"
 
         /**
-         * The spatial-navigation extension (`spatial-navigation-geckoview`)
+         * The spatial-navigation extension hosts pair with this library
          * relays to a native-messaging app id hard-pinned to `flutter_geckoview`
          * since its 3.0.1 security hardening — it cannot be reconfigured from the
          * host. We register the message delegate under both ids so its
