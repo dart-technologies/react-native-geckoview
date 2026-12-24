@@ -180,7 +180,7 @@ abstract class GeckoMediaLibraryService : MediaLibraryService() {
                 val hits = try {
                     tree.search(query)
                 } catch (t: Throwable) {
-                    GeckoLog.w(TAG, "Browse tree threw in search($query)", t)
+                    GeckoLog.w(TAG, "Browse tree threw in search (len=${query.length})", t)
                     emptyList()
                 }
                 val top = hits.firstOrNull()
@@ -238,7 +238,7 @@ abstract class GeckoMediaLibraryService : MediaLibraryService() {
             val results = try {
                 tree.search(query)
             } catch (t: Throwable) {
-                GeckoLog.w(TAG, "Browse tree threw in search($query)", t)
+                GeckoLog.w(TAG, "Browse tree threw in search (len=${query.length})", t)
                 emptyList()
             }
             lastSearchQuery = query

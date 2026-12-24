@@ -64,3 +64,6 @@ buck-out/
 # Detox e2e local test-server artifacts
 e2e/.testserver.pid
 e2e/.testserver.log
+
+# Detox failure artifacts (screenshots + hierarchy, kept only on failure)
+artifacts/

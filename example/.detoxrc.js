@@ -9,6 +9,35 @@ module.exports = {
             setupTimeout: 120000,
         },
     },
+    artifacts: {
+        rootDir: 'artifacts',
+        plugins: {
+            // Failure-forensics economics: screenshots + hierarchy captured
+            // automatically, kept only for failed tests — every oracle
+            // investigation in the v0.7.0 matrix cost manual reproduction
+            // cycles because failure-time state evaporated. Video stays off:
+            // expensive on software-rendered emulators, marginal over
+            // stills+XML for the flake classes these lanes actually hit.
+            screenshot: {
+                enabled: true,
+                shouldTakeAutomaticSnapshots: true,
+                keepOnlyFailedTestsArtifacts: true,
+            },
+            uiHierarchy: {
+                enabled: true,
+                keepOnlyFailedTestsArtifacts: true,
+            },
+            log: {
+                enabled: false,
+            },
+            video: {
+                enabled: false,
+            },
+            instruments: {
+                enabled: false,
+            },
+        },
+    },
     apps: {
         'android.debug': {
             type: 'android.apk',

@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed: GeckoView currency + pre-soak hardening
+
+- GeckoView pin advanced to the latest stable respin
+  `162.0.20261218144139` (from `…1214154921`). Channel audit confirmed the
+  bare `geckoview` artifact is the release/stable channel — the library
+  has never pinned nightlies; pin discipline now codified in
+  `docs/GECKOVIEW-CURRENCY-POLICY.md` along with the v160–v164 changelog
+  scan (v164 constructor deprecations do not expose the library).
+- New docs: `docs/BETA-FIELD-EVIDENCE.md` — the capture recipe that makes
+  beta field reports triageable (logcat tags, discriminator commands,
+  known signatures); linked from the beta checklist.
+- Test infrastructure: e2e establishment now sequences the autoplay
+  permission grant ahead of the first real `play()` (throwaway-probe
+  priming), removing the permission race from the flake surface; detox
+  failure artifacts enabled (screenshots + view hierarchy, kept only for
+  failed tests).
+
 ### Breaking: turbo-module migration (v0.7.0)
 
 - **Kotlin signature changes** (affect direct Kotlin consumers only — the
