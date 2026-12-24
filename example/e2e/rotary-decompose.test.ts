@@ -39,7 +39,14 @@ function isAutomotive(): boolean {
 async function currentTime(): Promise<number> {
     const out = await evalOnce("document.getElementById('player').currentTime");
     const m = out.match(/ok: "([\d.]+)\|/);
-    return m ? parseFloat(m[1]) : NaN;
+    if (!m) {
+        // Fail fast, never NaN-tolerate: this probe's entire purpose is
+        // precise measurement, so an unreadable oracle IS the failure — the
+        // NaN-tolerant version burned the whole 300 s budget spinning empty
+        // measurements whose buffered console output never even flushed.
+        throw new Error(`rotary probe oracle unreadable: "${out}"`);
+    }
+    return parseFloat(m[1]);
 }
 
 async function measureInjected(label: string, injection: () => void): Promise<number> {
@@ -94,7 +101,7 @@ describeAutomotive('rotary decomposition probe (B2)', () => {
             const a = await currentTime();
             await new Promise((r) => setTimeout(r, 1200));
             const b = await currentTime();
-            if (!Number.isNaN(a) && !Number.isNaN(b) && b > a + 0.4) playing = true;
+            if (b > a + 0.4) playing = true;
         }
         console.log(`PROBE-DECOMPOSE playing=${playing}`);
         if (!playing) throw new Error('playback never established');

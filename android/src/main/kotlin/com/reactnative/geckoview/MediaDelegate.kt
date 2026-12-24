@@ -798,7 +798,10 @@ class MediaDelegate(
             }
             return
         }
-        val active = activeMediaSession() ?: return
+        val active = activeMediaSession() ?: run {
+            GeckoLog.w(TAG, "transport ${command.wireName} dropped: no active media session")
+            return
+        }
 
         val params = Arguments.createMap().apply {
             putString("action", "transportcommand")
@@ -825,7 +828,10 @@ class MediaDelegate(
      * page has not declared the capability.
      */
     internal fun executeTransportControl(command: TransportCommand): Boolean {
-        val active = activeMediaSession() ?: return false
+        val active = activeMediaSession() ?: run {
+            GeckoLog.w(TAG, "transport ${command.wireName} exec dropped: no active media session")
+            return false
+        }
         val features = mediaSessionStates[active]?.features ?: 0L
 
         val allowed = when (command.kind) {
@@ -840,7 +846,7 @@ class MediaDelegate(
             TransportCommandKind.SKIP_AD -> features and MediaSession.Feature.SKIP_AD != 0L
         }
         if (!allowed) {
-            GeckoLog.d(TAG, "Transport command ${command.wireName} gated off by page features")
+            GeckoLog.d(TAG, "transport ${command.wireName} gated off by page features (bitmask=$features)")
             return false
         }
         when (command.kind) {

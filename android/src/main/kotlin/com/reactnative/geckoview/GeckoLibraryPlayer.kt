@@ -39,6 +39,10 @@ class GeckoLibraryPlayer(
     looper: Looper
 ) : SimpleBasePlayer(looper) {
 
+    private companion object {
+        const val TAG = "GeckoLibraryPlayer"
+    }
+
     private val registryListener: () -> Unit = {
         // Any registration/state change may alter what the mirror presents.
         // invalidateState re-reads the registry through getState on this
@@ -102,7 +106,11 @@ class GeckoLibraryPlayer(
             .add(Player.COMMAND_PREPARE)
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        activeOrNull()?.forwardTransport(if (playWhenReady) TransportCommand.PLAY else TransportCommand.PAUSE)
+        val active = activeOrNull()
+        if (active == null) {
+            GeckoLog.w(TAG, "setPlayWhenReady=$playWhenReady dropped: no active player in registry")
+        }
+        active?.forwardTransport(if (playWhenReady) TransportCommand.PLAY else TransportCommand.PAUSE)
         return Futures.immediateVoidFuture()
     }
 

@@ -20,6 +20,7 @@ import {
     ScrollView,
     useWindowDimensions,
 } from 'react-native';
+import type { TextInputInstance } from 'react-native';
 import GeckoView, { GeckoViewRef, MediaSessionActionPayload, addMediaLibraryDeepLinkListener } from 'react-native-geckoview';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -331,6 +332,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({ progress, theme, visible, tes
 
 function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): React.JSX.Element {
     const geckoRef = useRef<GeckoViewRef>(null);
+    const urlInputRef = useRef<TextInputInstance>(null);
 
     // Theme state
     const [themeMode, setThemeMode] = useState<'light' | 'dark'>('light');
@@ -1099,11 +1101,20 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                             {isSecure ? '🔒' : '🔓'}
                         </Text>
                         <TextInput
+                            ref={urlInputRef}
                             testID="url-input"
                             style={[styles.urlInput, { color: theme.colors.onSurface }]}
                             value={inputUrl}
                             onChangeText={setInputUrl}
-                            onSubmitEditing={() => loadUrlOrSearch(inputUrl, true)}
+                            onSubmitEditing={() => {
+                                // Blur on submit: the keyboard must come down
+                                // with navigation — correct UX everywhere, and
+                                // on the car landscape window the undismissed
+                                // keyboard occludes the bottom half of the
+                                // screen, devtools panel included.
+                                urlInputRef.current?.blur();
+                                loadUrlOrSearch(inputUrl, true);
+                            }}
                             onFocus={() => setIsInputFocused(true)}
                             onBlur={() => setIsInputFocused(false)}
                             placeholder="Enter URL or search"
@@ -1226,31 +1237,6 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
             {!fullscreenActive && devtoolsVisible && (
                 <View testID="devtools-panel" style={[styles.devPanel, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
                     <ScrollView style={styles.devPanelScroll}>
-                        <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>Event Log</Text>
-                        <View testID="event-log">
-                            {eventLog.map((entry, i) => (
-                                <Text key={i} testID="event-log-entry" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>
-                                    {entry}
-                                </Text>
-                            ))}
-                        </View>
-
-                        <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>evaluateJavaScript</Text>
-                        <View style={styles.devRow}>
-                            <TextInput
-                                testID="eval-input"
-                                style={[styles.devInput, { color: theme.colors.onSurface, borderColor: theme.colors.border }]}
-                                value={evalInput}
-                                onChangeText={setEvalInput}
-                                autoCapitalize="none"
-                                autoCorrect={false}
-                            />
-                            <TouchableOpacity testID="eval-run-button" onPress={runEval} style={[styles.devButton, { backgroundColor: theme.colors.primary }]}>
-                                <Text style={{ color: theme.colors.onPrimary }}>Run</Text>
-                            </TouchableOpacity>
-                        </View>
-                        <Text testID="eval-result" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>{evalResult}</Text>
-
                         <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>captureSnapshot</Text>
                         <View style={styles.devRow}>
                             <TouchableOpacity testID="snapshot-button" onPress={runSnapshot} style={[styles.devButton, { backgroundColor: theme.colors.primary }]}>
@@ -1299,6 +1285,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                                         logEvent('voice search: tone issued');
                                     } catch (err) {
                                         setLauncherSimResult(`voice error: ${err}`);
+                                        logEvent(`voice error: ${err}`);
                                     }
                                 }}
                             >
@@ -1313,6 +1300,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                                         logEvent('voice transport: pause issued');
                                     } catch (err) {
                                         setLauncherSimResult(`voice pause error: ${err}`);
+                                        logEvent(`voice pause error: ${err}`);
                                     }
                                 }}
                             >
@@ -1327,6 +1315,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                                         logEvent('voice transport: play issued');
                                     } catch (err) {
                                         setLauncherSimResult(`voice play error: ${err}`);
+                                        logEvent(`voice play error: ${err}`);
                                     }
                                 }}
                             >
@@ -1400,7 +1389,47 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                                 <Text style={{ color: theme.colors.onSurface }}>error</Text>
                             </TouchableOpacity>
                         </View>
+                        {/* Event Log is LAST in scroll order: it is passive
+                            output and grows unboundedly — at the top it pushed
+                            every interactive control below the visible band as
+                            events accumulated, which is how harness taps came
+                            to land on clipped, unreachable buttons on short
+                            landscape form factors. */}
+                        <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>Event Log</Text>
+                        <View testID="event-log">
+                            {eventLog.map((entry, i) => (
+                                <Text key={i} testID="event-log-entry" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>
+                                    {entry}
+                                </Text>
+                            ))}
+                        </View>
                     </ScrollView>
+                    {/* The eval oracle is pinned outside the ScrollView: it is
+                        the lanes' driving instrument, and inside the scroll
+                        region it was unreachable exactly when measurement
+                        mattered — post-establishment reflows and the growing
+                        event log pushed it out of the visible band on narrow
+                        form factors, blinding every eval-driven oracle on the
+                        car image. Pinning costs a fixed strip of panel height
+                        on every form factor; scroll state can never affect it. */}
+                    <View>
+                        <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>evaluateJavaScript</Text>
+                        <View style={styles.devRow}>
+                            <TextInput
+                                testID="eval-input"
+                                style={[styles.devInput, { color: theme.colors.onSurface, borderColor: theme.colors.border }]}
+                                value={evalInput}
+                                onChangeText={setEvalInput}
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                                showSoftInputOnFocus={false}
+                            />
+                            <TouchableOpacity testID="eval-run-button" onPress={runEval} style={[styles.devButton, { backgroundColor: theme.colors.primary }]}>
+                                <Text style={{ color: theme.colors.onPrimary }}>Run</Text>
+                            </TouchableOpacity>
+                        </View>
+                        <Text testID="eval-result" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>{evalResult}</Text>
+                    </View>
                 </View>
             )}
             </View>
