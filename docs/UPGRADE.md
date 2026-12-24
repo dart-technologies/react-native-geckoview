@@ -10,10 +10,14 @@ recorded in [CHANGELOG.md](../CHANGELOG.md); this file tracks what's left.
 The integration baseline this roadmap is staged against: RN 0.88 / React
 19.3, GeckoView 162, Kotlin compiler 2.4.20 / stdlib 2.4.21 and Media3 1.11.1. Expo's compiler
 plugin requires the published 2.4.20 build; the runtime follows Gecko's POM.
-See `android/versions.json` and the
+See `android/versions.json` (pin discipline in `docs/GECKOVIEW-CURRENCY-POLICY.md`) and the
 unreleased changelog for authoritative pins and the removed cookie-banner API.
 The Android compile SDK is 37.2 because the GeckoView AAR declares that minimum;
-target API 36 and min API 26 are unchanged. The historical shipped baseline
+target API 36 and min API 26 are unchanged. Two modernization notes
+surfaced in the 2026-12-24 scan: AGP 9.2.1 is only tested to compileSdk 37.0
+(build warns) — track AGP updates as the 37.2-tested release lands; and the
+`android.builtInKotlin`/`android.newDsl` flags are deprecated toward removal
+in AGP 10 — a migration chore for a future minor, not a soak blocker. The historical shipped baseline
 below describes the earlier release, not the integration being prepared.
 
 ---
