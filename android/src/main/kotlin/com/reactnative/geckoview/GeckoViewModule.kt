@@ -650,26 +650,6 @@ class GeckoViewModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     }
 
     @ReactMethod
-    fun setCookieBannerMode(mode: Int, promise: Promise) {
-        // Same threading contract as setEnhancedTrackingProtectionLevel.
-        UiThreadUtil.runOnUiThread {
-            try {
-                val runtime = GeckoRuntimeManager.getRuntime()
-                if (runtime == null) {
-                    promise.reject("GECKO_RUNTIME", "GeckoRuntime is not initialized")
-                    return@runOnUiThread
-                }
-                ContentBlockingController(runtime).setCookieBannerMode(mode)
-                promise.resolve(null)
-            } catch (e: IllegalArgumentException) {
-                promise.reject("INVALID_COOKIE_BANNER_MODE", e.message ?: "Invalid cookie banner mode")
-            } catch (e: Throwable) {
-                promise.reject("COOKIE_BANNER_SET_FAILED", e.message ?: "Failed to set cookie banner mode")
-            }
-        }
-    }
-
-    @ReactMethod
     fun clearCaches(promise: Promise) {
         // Same threading contract as the content-blocking setters. Scoped
         // to ALL_CACHES deliberately: the kiosk/eviction use case is

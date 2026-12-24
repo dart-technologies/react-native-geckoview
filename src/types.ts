@@ -60,18 +60,6 @@ export type GeckoEventHandler<T> = (event: NativeSyntheticEvent<T>) => void;
  */
 export type EnhancedTrackingProtectionLevel = 0 | 1 | 2;
 
-/**
- * Cookie banner handling mode.
- *
- * - `0` — Disabled (banners are not auto-handled).
- * - `1` — Reject banners.
- * - `2` — Reject banners; accept if the site doesn't expose a reject option.
- *
- * Note: Mozilla's `COOKIE_BANNER_MODE_REJECT_OR_ACCEPT` (value 2) is the
- * closest available to "accept" — there is no pure-accept mode.
- */
-export type CookieBannerMode = 0 | 1 | 2;
-
 /** Security-sensitive Gecko runtime options. Must be configured before first mount. */
 export interface GeckoSecurityOptions {
     /** Allow Encrypted Media Extensions / DRM key-system access. Defaults to false. */
@@ -173,12 +161,6 @@ export interface GeckoViewProps extends ViewProps {
     };
     /** Enables Gecko's built-in content blocking (tracking protection). */
     contentBlockingEnabled?: boolean;
-    /**
-     * Cookie banner auto-handling mode. GeckoView 159 removed the cookie-banner
-     * API, so `'reject'` and `'accept'` are logged as unsupported and change
-     * nothing; omitted or `'none'` leaves banners to the page.
-     */
-    cookieBannerMode?: 'reject' | 'accept' | 'none';
     /**
      * Use a desktop user-agent and viewport instead of mobile. Defaults to
      * `true`. Applied to the session and updatable at runtime.
@@ -390,12 +372,6 @@ export interface GeckoViewRef {
      * Rejects with `INVALID_ETP_LEVEL` if `level` is not `0`, `1`, or `2`.
      */
     setEnhancedTrackingProtectionLevel: (level: EnhancedTrackingProtectionLevel) => Promise<void>;
-    /**
-     * Set cookie banner auto-handling mode for the shared runtime.
-     *
-     * Rejects with `INVALID_COOKIE_BANNER_MODE` if `mode` is not `0`, `1`, or `2`.
-     */
-    setCookieBannerMode: (mode: CookieBannerMode) => Promise<void>;
     /**
      * Evict the shared runtime's network and image caches
      * (`StorageController.ClearFlags.ALL_CACHES`). Kiosk-scoped by design:

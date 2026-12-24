@@ -64,7 +64,7 @@ await geckoRef.current?.setEnhancedTrackingProtectionLevel(2); // rejects on inv
 ### Native Module Methods
 - `reload(sessionKey)`, `goBack(sessionKey)`, `goForward(sessionKey)`, `stop(sessionKey)`
 - `loadUrl(sessionKey, url)`, `evaluateJavaScript(sessionKey, script)`
-- `setEnhancedTrackingProtectionLevel(level)`, `setCookieBannerMode(mode)`
+- `setEnhancedTrackingProtectionLevel(level)`
 - `installWebExtension(path)`, `sendWebExtensionMessage(extensionId, json)`
 - `resolvePrompt(promptId, confirmed, text, auth)`
 - `captureSnapshot(sessionKey)`
@@ -98,10 +98,10 @@ describe('Tests', () => {
 });
 ```
 
-`setEnhancedTrackingProtectionLevel` and `setCookieBannerMode` default
-mocks return `Promise<void>` (via `.mockResolvedValue(undefined)`) — if
-you override them, preserve the promise-returning contract or
-`instanceof Promise` assertions in `Security-test.tsx` will fail.
+`setEnhancedTrackingProtectionLevel`'s default mock returns
+`Promise<void>` (via `.mockResolvedValue(undefined)`) — if you override
+it, preserve the promise-returning contract or `instanceof Promise`
+assertions in `Security-test.tsx` will fail.
 
 ## Test Coverage
 

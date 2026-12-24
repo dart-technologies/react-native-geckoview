@@ -94,7 +94,6 @@ function MyBrowser() {
 | `sessionKey` | `string` | `undefined` | Pools the view's session under this key, so a remount with the same key gets it back. Without one, the view gets a session of its own, closed when the view unmounts |
 | `handleAudioFocus` | `boolean` | `false` | Automatically manage Android audio focus for media playback |
 | `contentBlockingEnabled` | `boolean` | `undefined` | Enable content blocking features (Gecko's built-in tracking protection) |
-| `cookieBannerMode` | `'reject'` \| `'accept'` \| `'none'` | `'reject'` | Cookie banner handling mode |
 | `desktopMode` | `boolean` | `true` | Use a desktop user-agent and viewport instead of mobile |
 
 #### Progress Events
@@ -181,10 +180,9 @@ geckoRef.current?.resolvePrompt(promptId, true, undefined, user, pass); // HTTP 
 // Permission Handling
 geckoRef.current?.resolvePermission(requestId, true);
 
-// Privacy Controls. Both return Promise<void> and reject with
-// INVALID_ETP_LEVEL / INVALID_COOKIE_BANNER_MODE on out-of-range input.
+// Privacy Controls. Returns Promise<void> and rejects with
+// INVALID_ETP_LEVEL on out-of-range input.
 await geckoRef.current?.setEnhancedTrackingProtectionLevel(2); // 0=NONE, 1=DEFAULT, 2=STRICT
-await geckoRef.current?.setCookieBannerMode(1);                // 0=DISABLED, 1=REJECT, 2=REJECT_OR_ACCEPT
 
 // Web Extensions. Path is validated: ../, %2e%2e, null bytes, backslashes,
 // and absolute paths are rejected. Update prompts that request new
@@ -327,7 +325,6 @@ function PrivacyBrowser() {
     (async () => {
       try {
         await geckoRef.current?.setEnhancedTrackingProtectionLevel(2); // strict
-        await geckoRef.current?.setCookieBannerMode(1);                // reject
       } catch (e) {
         console.warn('Privacy config failed:', e);
       }

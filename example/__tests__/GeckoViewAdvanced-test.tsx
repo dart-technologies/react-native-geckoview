@@ -302,17 +302,6 @@ describe('GeckoView Component - Advanced Tests', () => {
             ref.current!.setEnhancedTrackingProtectionLevel(2);
             expect(geckoModule.setEnhancedTrackingProtectionLevel).toHaveBeenCalledWith(2);
         });
-
-        it('setCookieBannerMode calls native module', () => {
-            const ref = React.createRef<GeckoViewRef>();
-            renderer.act(() => {
-                renderer.create(<GeckoView ref={ref} />);
-            });
-
-            const geckoModule = NativeModules.GeckoViewModule as GeckoViewModuleMock;
-            ref.current!.setCookieBannerMode(1);
-            expect(geckoModule.setCookieBannerMode).toHaveBeenCalledWith(1);
-        });
     });
 
     // ========== Session Management ==========

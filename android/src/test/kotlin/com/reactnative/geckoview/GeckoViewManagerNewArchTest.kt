@@ -97,7 +97,6 @@ class GeckoViewManagerNewArchTest {
         "source" to "Map",
         "handleAudioFocus" to "boolean",
         "contentBlockingEnabled" to "boolean",
-        "cookieBannerMode" to "String",
         "desktopMode" to "boolean",
         "interceptedMediaCommands" to "Array",
         "transportKeyMap" to "Map",

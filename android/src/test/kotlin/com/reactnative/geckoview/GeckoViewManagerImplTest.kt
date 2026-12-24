@@ -285,7 +285,7 @@ class GeckoViewManagerImplTest {
         verify(exactly = 0) { session.loadUri(any<String>()) }
     }
 
-    // ========== setContentBlockingEnabled / setCookieBannerMode ==========
+    // ========== setContentBlockingEnabled ==========
 
     @Test
     fun `setContentBlockingEnabled(true) applies strict ETP`() {
@@ -319,17 +319,6 @@ class GeckoViewManagerImplTest {
         verify {
             cb.setEnhancedTrackingProtectionLevel(org.mozilla.geckoview.ContentBlocking.EtpLevel.NONE)
         }
-    }
-
-    @Test
-    fun `unsupported cookie consent prop does not crash the view manager`() {
-        mockkObject(GeckoRuntimeManager)
-        every { GeckoRuntimeManager.getRuntime(any()) } returns mockk(relaxed = true)
-        // The imperative API rejects unsupported modes; a view prop logs the
-        // error without crashing rendering or pretending to click consent.
-        manager.setCookieBannerMode(geckoView, "reject")
-        manager.setCookieBannerMode(geckoView, "accept")
-        manager.setCookieBannerMode(geckoView, "none")
     }
 
     // ========== onDropViewInstance ==========
@@ -951,15 +940,6 @@ class GeckoViewManagerImplTest {
 
         // The catch (L79-80) must absorb the failure rather than propagating.
         manager.setContentBlockingEnabled(geckoView, true)
-    }
-
-    @Test
-    fun `setCookieBannerMode swallows runtime resolution failures`() {
-        mockkObject(GeckoRuntimeManager)
-        every { GeckoRuntimeManager.getRuntime(any()) } throws RuntimeException("no runtime")
-
-        // The catch (L94-95) must absorb the failure rather than propagating.
-        manager.setCookieBannerMode(geckoView, "reject")
     }
 
     @Test

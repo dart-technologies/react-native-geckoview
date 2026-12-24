@@ -33,13 +33,6 @@ describe('Devtools surface', () => {
             .withTimeout(5000);
     });
 
-    it('cookie banner mode cycles through the native module', async () => {
-        await element(by.id('cookie-banner-button')).tap();
-        await waitFor(element(by.id('cookie-banner-status')))
-            .toHaveText('mode=0')
-            .withTimeout(5000);
-    });
-
     it('navigating to an unresolvable host surfaces the error path', async () => {
         await element(by.id('test-error-button')).tap();
 

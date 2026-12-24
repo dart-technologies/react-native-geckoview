@@ -18,7 +18,6 @@ const geckoModule = () =>
     NativeModules.GeckoViewModule as {
         loadUrl: jest.Mock;
         setEnhancedTrackingProtectionLevel: jest.Mock;
-        setCookieBannerMode: jest.Mock;
         installWebExtension: jest.Mock;
         evaluateJavaScript: jest.Mock;
         configureSecurity: jest.Mock;
@@ -125,53 +124,6 @@ describe('Security hardening (JS surface)', () => {
             await expect(ref.current!.setEnhancedTrackingProtectionLevel(2)).rejects.toThrow(
                 'INVALID_ETP_LEVEL'
             );
-        });
-    });
-
-    describe('setCookieBannerMode promise', () => {
-        it('returns a Promise', async () => {
-            const ref = await mountGecko();
-            const result = ref.current!.setCookieBannerMode(1);
-            expect(result).toBeInstanceOf(Promise);
-        });
-
-        it('surfaces native INVALID_COOKIE_BANNER_MODE rejection to the caller', async () => {
-            geckoModule().setCookieBannerMode.mockRejectedValueOnce(
-                new Error('INVALID_COOKIE_BANNER_MODE')
-            );
-            const ref = await mountGecko();
-            await expect(ref.current!.setCookieBannerMode(0)).rejects.toThrow(
-                'INVALID_COOKIE_BANNER_MODE'
-            );
-        });
-
-        // Fix 3 contract: previously, ContentBlockingController swallowed
-        // exceptions from `setCookieBannerMode` and the React promise resolved
-        // even when the underlying call failed. Now the inner exception is
-        // re-thrown and the JSModule wrapper rejects with COOKIE_BANNER_SET_FAILED.
-        it('surfaces COOKIE_BANNER_SET_FAILED when the native call propagates a runtime error', async () => {
-            geckoModule().setCookieBannerMode.mockRejectedValueOnce(
-                Object.assign(
-                    new Error('setCookieBannerMode requires GeckoView 108+'),
-                    { code: 'COOKIE_BANNER_SET_FAILED' }
-                )
-            );
-            const ref = await mountGecko();
-            await expect(ref.current!.setCookieBannerMode(2)).rejects.toThrow(
-                /requires GeckoView 108\+/
-            );
-        });
-
-        it('forwards the mode argument unchanged for each valid value', async () => {
-            geckoModule().setCookieBannerMode.mockResolvedValue(undefined);
-            const ref = await mountGecko();
-            for (const mode of [0, 1, 2] as const) {
-                await act(async () => {
-                    await ref.current!.setCookieBannerMode(mode);
-                });
-                expect(geckoModule().setCookieBannerMode).toHaveBeenCalledWith(mode);
-            }
-            expect(geckoModule().setCookieBannerMode).toHaveBeenCalledTimes(3);
         });
     });
 

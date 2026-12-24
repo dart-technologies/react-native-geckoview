@@ -6,6 +6,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Breaking: cookie-banner surface removed
+
+- **Removed**: `cookieBannerMode` prop, `setCookieBannerMode()` imperative
+  method, and the `CookieBannerMode` type. GeckoView 159 removed the
+  underlying API upstream, so the surface was a zombie — every non-zero
+  mode already threw `UnsupportedOperationException` natively, and the
+  prop was documented as inert. Removed now so the v1.0 freeze never
+  carries dead API. Hosts needing consent handling should use the
+  website's own consent controls or a content-script approach.
+
+### Media-library foreground-service contract fix
+
+- **Fixed**: `GeckoMediaLibraryService` violated the Android
+  foreground-service contract — media3's connect path starts the service
+  with `startForegroundService()`, but the scaffold's indirect playback
+  meant nothing foregrounded in the service-started-not-yet-playing
+  window. The system's penalty cascade hung every controller connect
+  after the first on AAOS and ANRed the process (`/data/anr/` traces
+  named the service in the FGS-timeout subject). Every host subclassing
+  the service on Android 12+ would inherit this. The service now sets
+  `SHOW_NOTIFICATION_FOR_IDLE_PLAYER_ALWAYS` (media3's documented
+  mechanism for services startable without immediate playback), and the
+  library manifest carries `FOREGROUND_SERVICE_MEDIA_PLAYBACK` — at
+  targetSdk 34+ the `startForeground` call itself throws
+  `SecurityException` without it. Verified on AAOS-36.1: repeated
+  connects through full service re-creation complete in tens of
+  milliseconds with zero ANRs; evidence chain in
+  `docs/VERIFICATION-b4-voice-assistant.md`.
+
 ### Runtime cache eviction (C2)
 
 - **Added**: `clearCaches()` — evicts the shared runtime's network and

@@ -63,10 +63,6 @@ class GeckoViewManager :
     override fun setContentBlockingEnabled(view: GeckoView, value: Boolean) =
         impl.setContentBlockingEnabled(view, value)
 
-    @ReactProp(name = "cookieBannerMode")
-    override fun setCookieBannerMode(view: GeckoView, value: String?) =
-        impl.setCookieBannerMode(view, value)
-
     @ReactProp(name = "desktopMode", defaultBoolean = true)
     override fun setDesktopMode(view: GeckoView, value: Boolean) =
         impl.setDesktopMode(view, value)

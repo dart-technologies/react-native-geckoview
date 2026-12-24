@@ -68,27 +68,4 @@ class ContentBlockingControllerTest {
         } catch (_: IllegalArgumentException) { /* expected */ }
         io.mockk.verify(exactly = 0) { contentBlocking.setEnhancedTrackingProtectionLevel(any()) }
     }
-
-    @Test
-    fun `disabled cookie banner policy remains a no-op`() {
-        controller.setCookieBannerMode(0)
-    }
-
-    @Test
-    fun `removed cookie banner policies reject rather than silently accepting`() {
-        for (mode in listOf(1, 2)) {
-            org.junit.Assert.assertThrows(UnsupportedOperationException::class.java) {
-                controller.setCookieBannerMode(mode)
-            }
-        }
-    }
-
-    @Test
-    fun `invalid cookie banner modes remain rejected`() {
-        for (mode in listOf(-1, 3, 999)) {
-            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
-                controller.setCookieBannerMode(mode)
-            }
-        }
-    }
 }
