@@ -27,13 +27,13 @@ platform — `onPermissionRequest`, `onWebExtensionMessage`, `onTitleChange`,
 `sendWebExtensionMessage`; capture/eval — `captureSnapshot`,
 `evaluateJavaScript`; prompt resolution — `resolvePrompt`,
 `resolvePermission`; runtime config — `setEnhancedTrackingProtectionLevel`,
-`setCookieBannerMode`, `setUserAgent`; media transport — `mediaPlay`,
+`setUserAgent`; media transport — `mediaPlay`,
 `mediaPause`, `mediaStop`, `mediaSeekTo`, `mediaSeekBy`, `mediaNextTrack`,
 `mediaPreviousTrack`; artwork — `setMediaArtwork`, `clearMediaArtwork`;
 fullscreen — `exitFullscreen`.
 
 **Configuration types:** `EnhancedTrackingProtectionLevel` (0|1|2),
-`CookieBannerMode` (0|1|2), `GeckoSecurityOptions` (runtime-init options),
+`GeckoSecurityOptions` (runtime-init options),
 `MediaArtworkSource` (+ guard binding), `PlaybackRestrictionChangedEvent`.
 
 **Event payloads (18 exported types)** in `NativeEventPayloads.ts` — the
