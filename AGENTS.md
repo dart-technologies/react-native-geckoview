@@ -109,7 +109,7 @@ assertions in `Security-test.tsx` will fail.
 |----------|-------|---------------|
 | JavaScript | 295 | ~85% |
 | Kotlin | 664 per variant | ~80% |
-| E2E | 47 across 15 suites; rotary-decompose + uxr-enforcement target AAOS | Integration |
+| E2E | 21 suites; uxr-enforcement + voice-assistant target AAOS (rotary-decompose retired in v0.7.0 — verdict in the D2 doc) | Integration |
 
 Kotlin suite runs under both `testDebugUnitTest` and `testReleaseUnitTest`;
 the release-variant assertion pass is where the runtime-config regression

@@ -15,14 +15,25 @@ describe('Devtools surface', () => {
         await openDevtools();
         await element(by.id('snapshot-button')).tap();
 
-        await waitFor(element(by.id('snapshot-result')))
-            .toBeVisible()
-            .withTimeout(15000);
         // Either ok: with a path or a precise error — never silent, never a crash.
-        const attrs = await element(by.id('snapshot-result')).getAttributes();
-        const text = (attrs as { text?: string }).text || '';
+        // The oracle element is always rendered — visibility never gates
+        // anything — so poll the text itself: empty means the capture
+        // promise hasn't settled through the render pipeline yet, the same
+        // discipline the eval oracle uses.
+        const deadline = Date.now() + 15000;
+        let text = '';
+        while (Date.now() < deadline) {
+            try {
+                const attrs = await element(by.id('snapshot-result')).getAttributes();
+                text = (attrs as { text?: string }).text || '';
+                // Mid-layout reads can surface as a bare ellipsis glyph —
+                // not a settled result. Only the ok:/err: prefix concludes.
+                if (text.startsWith('ok:') || text.startsWith('err:')) break;
+            } catch { /* mid-layout */ }
+            await new Promise((r) => setTimeout(r, 300));
+        }
         if (!text.startsWith('ok:') && !text.startsWith('err:')) {
-            throw new Error(`unexpected snapshot result: ${text}`);
+            throw new Error(`unexpected snapshot result after poll window: "${text}"`);
         }
     });
 
