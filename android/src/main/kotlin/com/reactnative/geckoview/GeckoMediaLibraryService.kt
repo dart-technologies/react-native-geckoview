@@ -63,6 +63,10 @@ abstract class GeckoMediaLibraryService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Rare lifecycle telemetry, release-visible: service start is the
+        // entry to the entire platform surface — its absence in logcat is
+        // the difference between "never bound" and "bound but inert".
+        GeckoLog.w(TAG, "media library service created")
         val tree = createBrowseTree()
         provider = tree
         val player = GeckoLibraryPlayer(Looper.getMainLooper())
@@ -72,9 +76,25 @@ abstract class GeckoMediaLibraryService : MediaLibraryService() {
             // running both must never collide with them.
             .setId("geckoview-library-" + packageName)
             .build()
+        // The foreground-service contract, satisfied unconditionally: this
+        // service is started (not merely bound) by platform actors — media3's
+        // own connect path, car media centers, the voice framework — and a
+        // service started that way MUST call startForeground within the
+        // platform timeout or the system ANRs the process and throttles
+        // subsequent binds. Media3 only foregrounds automatically around
+        // playback state, but this scaffold's playback is indirect by design
+        // (the composite player never renders anything itself), so without
+        // the ALWAYS mode the contract is violated in exactly the window
+        // that matters: service started, initiation not yet established.
+        // The empirical proof of the violation class is in
+        // docs/VERIFICATION-b4-voice-assistant.md — hung controller connects
+        // and FGS-timeout ANRs on AAOS before this was set.
+        setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_ALWAYS)
+        GeckoLog.d(TAG, "library session built")
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
+        GeckoLog.d(TAG, "onGetSession from ${controllerInfo.packageName}")
         return librarySession
     }
 
@@ -194,7 +214,7 @@ abstract class GeckoMediaLibraryService : MediaLibraryService() {
             val focusedIndex = if (startIndex in resolved.indices) startIndex else 0
             val focused = resolved.getOrNull(focusedIndex)
             focused?.mediaId?.takeIf { it.isNotEmpty() }?.let { mediaId ->
-                GeckoLog.d(TAG, "deep-link resolution firing for $mediaId")
+                GeckoLog.w(TAG, "deep-link resolution firing for $mediaId")
                 try {
                     onPlayMediaIdRequested(mediaId)
                 } catch (t: Throwable) {

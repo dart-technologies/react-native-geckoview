@@ -1,6 +1,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!--
+      GeckoMediaLibraryService runs as a mediaPlayback-typed foreground
+      service — media3's MediaLibraryService contract requires foreground
+      promotion within the platform timeout whenever the service is started
+      (not merely bound), and at targetSdk 34+ the startForeground call
+      itself throws SecurityException unless this permission is present.
+      Normal protection level, auto-granted at install, invisible to users.
+      Declared here rather than left as a host responsibility because the
+      failure mode without it — ANRs and hung controller connects, in exactly
+      the cold-start window that matters — is catastrophic and silent; hosts
+      that genuinely object can strip it with tools:node="remove".
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+
+    <!--
       Package visibility for the external-launch resolutions the navigation
       delegate performs. On API 30+ queryIntentActivities returns empty without
       these, which silently disabled every Play Store / maps / intent prompt.

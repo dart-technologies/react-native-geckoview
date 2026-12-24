@@ -7,6 +7,9 @@
          Kiosk hosts loading LAN content need their own grant design —
          see docs/MIGRATION-targetsdk-37.md. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- FOREGROUND_SERVICE_MEDIA_PLAYBACK comes merged from the library
+         manifest — required by the mediaPlayback-typed service below at
+         targetSdk 34+, auto-granted. -->
 
     <application
       android:name=".MainApplication"
