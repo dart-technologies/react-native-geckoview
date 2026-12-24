@@ -26,6 +26,7 @@ moot.
 | 2.1 | Platform-inbound transport → element | Steering-wheel/head-unit pause and play while timing against audible output | Pause audible within 500ms of the control event; resume within 1s |
 | 2.2 | Voice initiation end-to-end | "Play <venue name>" through the vehicle assistant | Resolution reaches correct content (not a wrong-hit fallback) and playback starts without user intervention; failure mode to watch is the silent no-op |
 | 2.3 | Repeated transport under uptime | 50 consecutive pause/resume cycles after 4+ hours of continuous uptime | No latency degradation trend — cycle 50 within 1.5x of cycle 1 |
+| 2.4 | **Voice-transport play-resume (the open AAOS cell)** | After a voice or platform pause, issue play through the same transport surface | Lab evidence on the emulator image is asymmetric: pause reaches the element reliably post-FGS-fix (measured 1.7–1.9 s), but transport-*play* never actuates on AAOS even though element-level `play()` resumes fine — the break is in the transport-play delivery chain, not autoplay gating or audio focus (both eliminated). **Field measurement decides whether this is emulator fidelity or product**: if physical head units resume cleanly, the cell closes as emulator artifact; if they reproduce the asymmetry, it is a blocking v1.0 finding and the decomposition oracle (`handlersFired` in the lane) localizes which link dies in the field |
 
 ## 3. Background-audio posture (targetSdk-37 hardening)
 
@@ -48,7 +49,7 @@ moot.
 | # | Measure | How | Pass bar |
 |---|---|---|---|
 | 5.1 | LAN/LAN-adjacent content reaches gecko | Any venue-content served from RFC1918 or mDNS origins | Loads succeed — the ACCESS_LOCAL_NETWORK grant is host-critical at target 37 (`docs/MIGRATION-targetsdk-37.md` §1); denial is silent in-release |
-| 5.2 | RN 0.89 bridge integrity | Exercise every host-facing surface the integration uses | No bridge-descriptor warnings in logcat; imperative verbs resolve rather than hanging |
+| 5.2 | Turbo-module integrity (post-migration) | Exercise every host-facing surface the integration uses | Imperative verbs resolve rather than hanging; no unlinked-module errors at startup — the module is turbo-native as of v0.7.0, so the legacy-interop failure shape (silent unlinked package) should be impossible; any sighting is a blocking migration regression |
 | 5.3 | GeckoView 162 media pipeline | DRM-free and (if used) DRM media across the content catalog | No decode failures unique to the field fleet vs the lab matrix |
 
 ## Reading the instrument
@@ -60,5 +61,5 @@ moot.
 - Sections 4–5 feed the friction log (workstream A1): even non-blocking
   anomalies are sprint input, not noise.
 
-*Instrument version: v0.6.0 sprint. The soak gate reads the final v1.0
-revision of this document.*
+*Instrument version: v0.7.0 sprint — turbo-era refresh. The soak gate
+reads the final v1.0 revision of this document.*

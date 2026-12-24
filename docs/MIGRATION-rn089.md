@@ -68,6 +68,14 @@ Notes:
 - The wire types are unchanged; the turbo spec pins exactly the contract
   the legacy bridge carried (including `evaluateJavaScript`'s
   JSON-encoded string return).
+- **Bridge removal timeline**: the interop flag is RN's migration
+  surface, not a permanent feature — expect it to disappear in a future
+  RN release the way `fabricEnabled` did in 0.89. Because the library's
+  module is turbo-native as of v0.7.0, that removal is a non-event for
+  hosts that ship no legacy modules of their own: nothing in this
+  library's loading path touches the interop bridge. Hosts mid-migration
+  with legacy modules of their own keep the pin until their own modules
+  are ported — the pin is yours, not ours.
 
 ## 4. targetSdk 37
 

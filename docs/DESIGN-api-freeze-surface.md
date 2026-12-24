@@ -1,11 +1,12 @@
 # v1.0 API-freeze surface — inventory and freeze-shape proposal (E1)
 
 Nothing in this document is frozen. It inventories the surface as it exists
-at v0.5.0, proposes what the v1.0 freeze commit pins, and names the
-deprecation candidates whose cleanup window should close *before* the
-freeze, not after. The freeze itself is a v1.0-scope decision.
+in the turbo era (v0.7.0, rebased from the v0.5.0 snapshot), proposes what
+the v1.0 freeze commit pins, and names the deprecation candidates whose
+cleanup window should close *before* the freeze, not after. The freeze
+itself is a v1.0-scope decision.
 
-## 1. The inventory as of v0.5.0
+## 1. The inventory as of v0.7.0 (turbo-era rebase)
 
 ### TypeScript surface (the component)
 
@@ -21,16 +22,25 @@ freeze, not after. The freeze itself is a v1.0-scope decision.
 platform — `onPermissionRequest`, `onWebExtensionMessage`, `onTitleChange`,
 `onFullScreen`, `onContextMenu`, `onFocusExit`, `onContentProcessGone`.
 
-**Imperative surface (25 methods on `GeckoViewRef`):** navigation —
+**Imperative surface (29 methods on `GeckoViewRef`):** navigation —
 `reload`, `goBack`, `goForward`, `stop`, `loadUrl`; lifecycle —
 `closeSession`, `shutdown`; extensions — `installWebExtension`,
 `sendWebExtensionMessage`; capture/eval — `captureSnapshot`,
-`evaluateJavaScript`; prompt resolution — `resolvePrompt`,
+`captureSessionState`, `restoreSessionState`, `evaluateJavaScript`;
+prompt resolution — `resolvePrompt`,
 `resolvePermission`; runtime config — `setEnhancedTrackingProtectionLevel`,
-`setUserAgent`; media transport — `mediaPlay`,
-`mediaPause`, `mediaStop`, `mediaSeekTo`, `mediaSeekBy`, `mediaNextTrack`,
-`mediaPreviousTrack`; artwork — `setMediaArtwork`, `clearMediaArtwork`;
-fullscreen — `exitFullscreen`.
+`setUserAgent`, `clearCaches`; media transport — `mediaPlay`,
+`mediaPause`, `mediaStop`, `mediaSkipAd`, `mediaSeekTo`, `mediaSeekBy`,
+`mediaNextTrack`, `mediaPreviousTrack`; artwork — `setMediaArtwork`,
+`clearMediaArtwork`; fullscreen — `exitFullscreen`.
+
+**Module-level surface (5 functions):** `configureGeckoViewSecurity`
+(runtime-init security options), `setPlaybackAllowed`/`isPlaybackAllowed`
+(playback-restriction control — pause-preserve contract in
+`docs/DESIGN-playback-restriction-contract.md`),
+`addPlaybackRestrictionListener`, `addMediaLibraryDeepLinkListener`
+(the media-library deep-link handshake — listener-attached semantics in
+`docs/DESIGN-media-library-scaffold.md`).
 
 **Configuration types:** `EnhancedTrackingProtectionLevel` (0|1|2),
 `GeckoSecurityOptions` (runtime-init options),
@@ -44,23 +54,28 @@ wire shapes hosts deserialize against.
 `EVAL_BRIDGE_UNAVAILABLE`, `EVAL_TIMEOUT`, `EVAL_ERROR`,
 `PLAYBACK_RESTRICTED`, `SESSION_NOT_FOUND`, `MEDIA_INACTIVE`,
 `MEDIA_CAPABILITY_UNSUPPORTED`, `MEDIA_UNAVAILABLE`,
-`INVALID_ETP_LEVEL`, `INVALID_COOKIE_BANNER_MODE`,
+`INVALID_ETP_LEVEL`,
 `INVALID_WEB_EXTENSION_MESSAGE`, `SNAPSHOT_TOO_LARGE`,
 `ARTWORK_INVALID_INPUT`, `ARTWORK_INVALID_URI`, `ARTWORK_READ_FAILED`,
 `ARTWORK_FETCH_FAILED`, `ARTWORK_TOO_LARGE`, `ARTWORK_NOT_AN_IMAGE`.
 
 ### Native module methods
 
-The imperative surface is a legacy (non-codegen) native module — see §4.
+The imperative surface is a turbo module as of v0.7.0 —
+`src/NativeGeckoViewModule.ts` is the codegen wire contract (35 methods,
+including the NativeEventEmitter pair), generated into
+`NativeGeckoViewModuleSpec` which the Kotlin module extends. The spec IS
+the freeze surface's wire truth: what the v1.0 freeze pins at the bridge
+is exactly the spec's signatures. See §4.
 
 ## 2. Deprecation candidates — close before the freeze
 
 | candidate | status | reasoning |
 |---|---|---|
-| `cookieBannerMode` prop | **dead API** | GeckoView 159 removed the cookie-banner API; the prop is documented as a logged no-op. Carrying a zombie prop into a freeze pins a lie. Remove at v0.x with a changelog major note; hosts currently passing it see only a type error at build. |
-| `setCookieBannerMode` + `CookieBannerMode` type + `INVALID_COOKIE_BANNER_MODE` error | **dead API** | same reasoning — the entire cookie-banner cluster is one removal unit. |
-| `allowLegacyTitleFocusExit` security option | explicit legacy shim | exists for spatial-navigation extensions older than 3.x, page-forgeable when enabled. Deprecate at the freeze with removal in v1.x; 3.x+ extensions use the trusted channel. |
-| `shutdown()` | redesign, not removal | real functionality with a global blast radius wart. The freeze should pin its semantics explicitly (process-wide teardown) or replace it with an explicit runtime-lifecycle surface. Open design question — not a deprecation, a freeze-shape decision. |
+| `cookieBannerMode` prop | **removed in v0.7.0 (T1)** | GeckoView 159 removed the cookie-banner API; the prop was a logged no-op. Removed with a breaking-change changelog note before the freeze window — the zombie is not carried. |
+| `setCookieBannerMode` + `CookieBannerMode` type + `INVALID_COOKIE_BANNER_MODE` error | **removed in v0.7.0 (T1)** | same removal unit — the entire cluster went together. |
+| `allowLegacyTitleFocusExit` security option | **deprecated in v0.7.0 (F2)** | exists for spatial-navigation extensions older than 3.x, page-forgeable when enabled. `@deprecated` notice + v1.x removal timeline landed pre-freeze as designed — the frozen surface carries the deprecation, removal is the first post-freeze breaking change. |
+| `shutdown()` | **pinned as-is (F1 verdict, §6)** | real functionality with an honest blast radius: process-wide, all-sessions, recoverable, never implicit. The freeze pins the documented semantics, not a redesign — the runtime-lifecycle redesign solves a multiplicity problem no host has. |
 
 ## 3. What the freeze pins
 
@@ -89,22 +104,22 @@ Explicitly **not** pinned: internal delegate architecture, session-pool
 implementation, the eval bridge protocol version (an internal contract),
 and AAOS wiring details behind `PlaybackRestrictionChangedEvent.source`.
 
-## 4. The structural interaction: freeze after turbo, not before
+## 4. The structural interaction: freeze after turbo — migration executed
 
-The imperative surface is a legacy native module today, kept alive on
-RN 0.89 by the consumer-facing `useTurboModuleInterop` bridge pin
-(docs/MIGRATION-rn089.md). The bridge is deprecated-direction machinery —
-upstream will remove it, and when it dies every unfrozen legacy surface
-dies with it. Sequencing consequence:
+The imperative surface was a legacy native module through v0.6.x, kept
+alive on RN 0.89 by the consumer-facing `useTurboModuleInterop` bridge
+pin. The v0.7.0 sprint executed the migration this section argued for:
+the turbo spec is authored (`src/NativeGeckoViewModule.ts`), the Kotlin
+module extends the generated spec, and `isTurboModule` is flipped. The
+library no longer touches the interop bridge in any loading path.
 
-**the v1.0 freeze must land on the codegen surface, not the legacy one.**
-Freezing the legacy module's shape pins a surface whose runtime is
-scheduled for demolition; hosts would be frozen onto a bridge they cannot
-keep. The turbo migration (write the `NativeGeckoView` spec, extend the
-generated class, flip `isTurboModule`) is therefore v1.0-blocking, not
-just modernization. The good news: the migration is mechanically
-transparent to hosts — the JS surface is identical either way — so the
-freeze cost is the migration itself, not a surface redesign.
+**the v1.0 freeze lands on the codegen surface** — and as of v0.7.0 that
+surface exists to be frozen. What the freeze pins at the bridge is the
+spec's exact signatures; what it pins at the JS layer is the wrapper's
+narrower types (unions, branded results) that cost hosts nothing because
+the wrapper is type-level. The migration was mechanically transparent to
+hosts as predicted — same JS surface, no wiring change — so the freeze
+cost was the migration itself, now paid.
 
 This also resolves the ordering question the sprint plan left open:
 v1.0 = turbo migration → freeze on the codegen surface → deprecation
