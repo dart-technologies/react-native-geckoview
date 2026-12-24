@@ -1743,8 +1743,9 @@ class GeckoViewModuleTest {
 
     @Test
     fun `evaluateJavaScript on a closed session rejects at once and never rebuilds it`() {
-        // production-host's Vimeo tier: stop() calls closeSession while the view stays
-        // mounted, then the progress poll keeps evaluating every 1.5 s. Each
+        // The video-tier integration shape: stop() calls closeSession while
+        // the view stays mounted, then the progress poll keeps evaluating
+        // every 1.5 s. Each
         // call used to rebuild an unopened orphan session and queue 20 retries.
         mockkObject(GeckoRuntimeManager)
         val controller: WebExtensionController = mockk(relaxed = true)
@@ -2024,7 +2025,7 @@ class GeckoViewModuleTest {
         verify { promise.reject("GECKO_RUNTIME", any<String>()) }
     }
 
-    // ========== setEnhancedTrackingProtectionLevel / setCookieBannerMode ==========
+    // ========== setEnhancedTrackingProtectionLevel ==========
 
     @Test
     fun `setEnhancedTrackingProtectionLevel resolves on a valid level`() {
@@ -2081,61 +2082,6 @@ class GeckoViewModuleTest {
 
         verify { promise.reject("ETP_SET_FAILED", any<String>()) }
         verify(exactly = 0) { promise.resolve(any()) }
-    }
-
-    @Test
-    fun `setCookieBannerMode rejects COOKIE_BANNER_SET_FAILED when the underlying call throws`() {
-        mockkObject(GeckoRuntimeManager)
-        val runtime = mockk<org.mozilla.geckoview.GeckoRuntime>(relaxed = true)
-        val rtSettings = mockk<org.mozilla.geckoview.GeckoRuntimeSettings>(relaxed = true)
-        val cb = mockk<org.mozilla.geckoview.ContentBlocking.Settings>(relaxed = true)
-        every { runtime.settings } returns rtSettings
-        every { rtSettings.contentBlocking } returns cb
-        // GeckoView 159 removed cookie banner actions. The bridge must reject.
-        every { GeckoRuntimeManager.getRuntime() } returns runtime
-
-        val promise: Promise = mockk(relaxed = true)
-        newModule().setCookieBannerMode(1, promise)
-        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        verify { promise.reject("COOKIE_BANNER_SET_FAILED", any<String>()) }
-        verify(exactly = 0) { promise.resolve(any()) }
-    }
-
-    @Test
-    fun `setCookieBannerMode resolves on disabled mode`() {
-        mockkObject(GeckoRuntimeManager)
-        every { GeckoRuntimeManager.getRuntime() } returns mockk(relaxed = true)
-
-        val promise: Promise = mockk(relaxed = true)
-        newModule().setCookieBannerMode(0, promise)
-        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        verify { promise.resolve(null) }
-    }
-
-    @Test
-    fun `setCookieBannerMode rejects when runtime is uninitialized`() {
-        mockkObject(GeckoRuntimeManager)
-        every { GeckoRuntimeManager.getRuntime() } returns null
-
-        val promise: Promise = mockk(relaxed = true)
-        newModule().setCookieBannerMode(1, promise)
-        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        verify { promise.reject("GECKO_RUNTIME", any<String>()) }
-    }
-
-    @Test
-    fun `setCookieBannerMode rejects an out-of-range mode as INVALID_COOKIE_BANNER_MODE`() {
-        mockkObject(GeckoRuntimeManager)
-        every { GeckoRuntimeManager.getRuntime() } returns mockk(relaxed = true)
-
-        val promise: Promise = mockk(relaxed = true)
-        newModule().setCookieBannerMode(42, promise)
-        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        verify { promise.reject("INVALID_COOKIE_BANNER_MODE", any<String>()) }
     }
 
     // ========== sendWebExtensionMessage ==========

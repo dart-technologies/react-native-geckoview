@@ -71,9 +71,6 @@ describe('GeckoView Component', () => {
 
         ref.current!.setEnhancedTrackingProtectionLevel(1);
         expect(geckoModule.setEnhancedTrackingProtectionLevel).toHaveBeenCalledWith(1);
-
-        ref.current!.setCookieBannerMode(2);
-        expect(geckoModule.setCookieBannerMode).toHaveBeenCalledWith(2);
     });
 
     it('routes imperative media methods to the native module with the session key', async () => {

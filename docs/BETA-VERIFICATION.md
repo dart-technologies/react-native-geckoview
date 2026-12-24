@@ -1,4 +1,4 @@
-# Beta-verification checklist — the production host field instrument
+# Beta-verification checklist — production-host field instrument
 
 The library-side instrument for beta-track vehicle verification of the
 modernized stack (RN 0.89 / targetSdk 37 / GeckoView 162 / media3 1.11).
@@ -6,7 +6,7 @@ Each item states what to measure, how, and the pass bar. Feeds the v1.0
 soak gate: v0.6.0 produces the instrument, the soak reads it.
 
 Scope discipline: this is verification of the *library's* contracts in
-the field, not the production host feature QA. Items are ordered by blast radius —
+the field, not the integrating host's feature QA. Items are ordered by blast radius —
 the first sections catch the failures that make every other measurement
 moot.
 
@@ -32,7 +32,7 @@ moot.
 | # | Measure | How | Pass bar |
 |---|---|---|---|
 | 3.1 | Foreground playback stability | Sustained playback with the activity visible, 30 minutes | No interruption — the restricted path is background-only, but this baseline must hold first |
-| 3.2 | Screen-off behavior matches host design | If the production host plays screen-off audio: verify the mediaPlayback FGS is declared and holds; if not: verify playback suspends cleanly rather than zombie-playing | Behavior matches the host's documented intent — the silent-failure shape (APIs fail without error) is the regression to catch, per `docs/MIGRATION-targetsdk-37.md` §2 |
+| 3.2 | Screen-off behavior matches host design | If the host plays screen-off audio: verify the mediaPlayback FGS is declared and holds; if not: verify playback suspends cleanly rather than zombie-playing | Behavior matches the host's documented intent — the silent-failure shape (APIs fail without error) is the regression to catch, per `docs/MIGRATION-targetsdk-37.md` §2 |
 | 3.3 | Focus interaction with vehicle audio | Navigation prompt or phone-call-class interruption during playback | Ducking/pause behavior per host policy; focus returns and playback resumes post-interruption |
 
 ## 4. Memory and long-uptime posture

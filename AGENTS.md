@@ -64,7 +64,7 @@ await geckoRef.current?.setEnhancedTrackingProtectionLevel(2); // rejects on inv
 ### Native Module Methods
 - `reload(sessionKey)`, `goBack(sessionKey)`, `goForward(sessionKey)`, `stop(sessionKey)`
 - `loadUrl(sessionKey, url)`, `evaluateJavaScript(sessionKey, script)`
-- `setEnhancedTrackingProtectionLevel(level)`, `setCookieBannerMode(mode)`
+- `setEnhancedTrackingProtectionLevel(level)`
 - `installWebExtension(path)`, `sendWebExtensionMessage(extensionId, json)`
 - `resolvePrompt(promptId, confirmed, text, auth)`
 - `captureSnapshot(sessionKey)`
@@ -98,10 +98,10 @@ describe('Tests', () => {
 });
 ```
 
-`setEnhancedTrackingProtectionLevel` and `setCookieBannerMode` default
-mocks return `Promise<void>` (via `.mockResolvedValue(undefined)`) — if
-you override them, preserve the promise-returning contract or
-`instanceof Promise` assertions in `Security-test.tsx` will fail.
+`setEnhancedTrackingProtectionLevel`'s default mock returns
+`Promise<void>` (via `.mockResolvedValue(undefined)`) — if you override
+it, preserve the promise-returning contract or `instanceof Promise`
+assertions in `Security-test.tsx` will fail.
 
 ## Test Coverage
 
@@ -172,6 +172,16 @@ observable.
 - `docs/ADVANCED.md` - Advanced configuration
 
 ## Notes for AI Assistants
+
+0. **OSS vocabulary rule (hard)**: this is a public open-source repo —
+   never name internal consumer products or internal program machinery in
+   docs, comments, tests, or commit messages. Frame consumers by
+   deployment surface (`AAOS host`, `ATV host`, `smartphone host`) when a
+   surface matters, or as `integrating host` / `the host` when it
+   doesn't. Internal codenames and org-scoped package names
+   (`@dart-technologies/*`) do not belong in the tree; the GitHub org in
+   URLs is fine — the repo lives there.
+
 
 1. **Run tests after changes**: `yarn test --ci --coverage` (JS — CI runs jest
    with coverage floors: functions 99%, lines/statements 97%, branches 94%;

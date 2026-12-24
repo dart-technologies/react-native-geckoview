@@ -1,8 +1,8 @@
-# the production host integration friction log (workstream A1)
+# Host integration friction log
 
-The sprint's host-truth artifact: every friction point the production host hits
-consuming the mainline library, logged with disposition — fixed
-library-side or documented host-side. Append-only; newest entries at the
+The host-truth artifact: every friction point an integrating host hits
+consuming the library, logged with disposition — fixed library-side or
+documented host-side. Append-only; newest entries at the
 bottom of the table. `docs/MIGRATION-rn089.md` is the integration entry
 doc; `docs/BETA-VERIFICATION.md` is the field instrument whose sections
 4–5 feed this log.

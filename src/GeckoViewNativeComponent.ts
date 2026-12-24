@@ -10,7 +10,6 @@ interface NativeProps extends ViewProps {
     source?: { uri: string };
     handleAudioFocus?: boolean;
     contentBlockingEnabled?: boolean;
-    cookieBannerMode?: CodegenTypes.WithDefault<'reject' | 'accept' | 'none', 'none'>;
     desktopMode?: CodegenTypes.WithDefault<boolean, true>;
     // Wire names of platform transport commands the host intercepts ('play',
     // 'pause', 'stop', 'seekforward', 'seekback', 'nexttrack', 'previoustrack',

@@ -224,21 +224,6 @@ class GeckoViewManagerImpl {
         }
     }
 
-    fun setCookieBannerMode(view: GeckoView, value: String?) {
-        val mode = when (value?.trim()?.lowercase()) {
-            "reject" -> 1
-            "accept" -> 2
-            else -> 0
-        }
-
-        try {
-            val runtime = GeckoRuntimeManager.getRuntime(view.context.applicationContext)
-            ContentBlockingController(runtime).setCookieBannerMode(mode)
-        } catch (e: Exception) {
-            GeckoLog.w(TAG, "Failed to set cookie banner mode", e)
-        }
-    }
-
     fun setDesktopMode(view: GeckoView, value: Boolean) {
         desktopModeMap[view] = value
         // Prop order isn't guaranteed; if the session already exists, apply

@@ -31,14 +31,6 @@ class ContentBlockingController(private val geckoRuntime: GeckoRuntime) {
         GeckoLog.d(TAG, "Enhanced Tracking Protection level set")
     }
 
-    /** GeckoView 159 removed the cookie-banner API. Never pretend a requested policy applied. */
-    fun setCookieBannerMode(mode: Int) {
-        require(mode in 0..2) { "Invalid cookie banner mode: $mode (must be 0=DISABLED, 1=REJECT, or 2=REJECT_OR_ACCEPT)" }
-        if (mode != 0) {
-            throw UnsupportedOperationException("Cookie banner handling is unavailable in GeckoView 159; use the website's consent controls")
-        }
-    }
-
     companion object {
         private const val TAG = "ContentBlockingController"
     }

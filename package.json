@@ -71,7 +71,7 @@
   },
   "codegenConfig": {
     "name": "GeckoViewSpec",
-    "type": "components",
+    "type": "all",
     "jsSrcsDir": "src",
     "android": {
       "javaPackageName": "com.reactnative.geckoview"

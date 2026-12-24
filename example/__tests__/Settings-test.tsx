@@ -180,61 +180,6 @@ describe('GeckoView Settings Tests', () => {
         });
     });
 
-    // ========== Cookie Banner Mode ==========
-
-    describe('Cookie Banner Mode', () => {
-        it('exposes setCookieBannerMode method', () => {
-            const ref = React.createRef<GeckoViewRef>();
-            renderer.act(() => {
-                renderer.create(
-                    <GeckoView ref={ref} source={{ uri: fixtures.urls.example }} />
-                );
-            });
-
-            expect(ref.current!.setCookieBannerMode).toBeDefined();
-            expect(typeof ref.current!.setCookieBannerMode).toBe('function');
-        });
-
-        it('sets cookie banner mode to DISABLED (0)', () => {
-            const ref = React.createRef<GeckoViewRef>();
-            renderer.act(() => {
-                renderer.create(
-                    <GeckoView ref={ref} source={{ uri: fixtures.urls.example }} />
-                );
-            });
-
-            ref.current!.setCookieBannerMode(0);
-
-            expect(NativeModules.GeckoViewModule.setCookieBannerMode).toHaveBeenCalledWith(0);
-        });
-
-        it('sets cookie banner mode to REJECT (1)', () => {
-            const ref = React.createRef<GeckoViewRef>();
-            renderer.act(() => {
-                renderer.create(
-                    <GeckoView ref={ref} source={{ uri: fixtures.urls.example }} />
-                );
-            });
-
-            ref.current!.setCookieBannerMode(1);
-
-            expect(NativeModules.GeckoViewModule.setCookieBannerMode).toHaveBeenCalledWith(1);
-        });
-
-        it('sets cookie banner mode to REJECT_OR_ACCEPT (2)', () => {
-            const ref = React.createRef<GeckoViewRef>();
-            renderer.act(() => {
-                renderer.create(
-                    <GeckoView ref={ref} source={{ uri: fixtures.urls.example }} />
-                );
-            });
-
-            ref.current!.setCookieBannerMode(2);
-
-            expect(NativeModules.GeckoViewModule.setCookieBannerMode).toHaveBeenCalledWith(2);
-        });
-    });
-
     // ========== Content Blocking Prop ==========
 
     describe('Content Blocking Prop', () => {
@@ -256,46 +201,6 @@ describe('GeckoView Settings Tests', () => {
                     <GeckoView
                         source={{ uri: fixtures.urls.example }}
                         contentBlockingEnabled={false}
-                    />
-                );
-                expect(tree).toBeDefined();
-            });
-        });
-    });
-
-    // ========== Cookie Banner Prop ==========
-
-    describe('Cookie Banner Prop', () => {
-        it('accepts cookieBannerMode prop as "reject"', () => {
-            renderer.act(() => {
-                const tree = renderer.create(
-                    <GeckoView
-                        source={{ uri: fixtures.urls.example }}
-                        cookieBannerMode="reject"
-                    />
-                );
-                expect(tree).toBeDefined();
-            });
-        });
-
-        it('accepts cookieBannerMode prop as "accept"', () => {
-            renderer.act(() => {
-                const tree = renderer.create(
-                    <GeckoView
-                        source={{ uri: fixtures.urls.example }}
-                        cookieBannerMode="accept"
-                    />
-                );
-                expect(tree).toBeDefined();
-            });
-        });
-
-        it('accepts cookieBannerMode prop as "none"', () => {
-            renderer.act(() => {
-                const tree = renderer.create(
-                    <GeckoView
-                        source={{ uri: fixtures.urls.example }}
-                        cookieBannerMode="none"
                     />
                 );
                 expect(tree).toBeDefined();
@@ -397,12 +302,10 @@ describe('GeckoView Settings Tests', () => {
 
             // Configure all settings
             ref.current!.setEnhancedTrackingProtectionLevel(2);
-            ref.current!.setCookieBannerMode(1);
             ref.current!.setUserAgent('Custom Agent');
 
             // All should have been called
             expect(NativeModules.GeckoViewModule.setEnhancedTrackingProtectionLevel).toHaveBeenCalledWith(2);
-            expect(NativeModules.GeckoViewModule.setCookieBannerMode).toHaveBeenCalledWith(1);
             expect(NativeModules.GeckoViewModule.setUserAgent).toHaveBeenCalledWith('combo-session', 'Custom Agent');
         });
 
@@ -418,7 +321,6 @@ describe('GeckoView Settings Tests', () => {
             ref.current!.setEnhancedTrackingProtectionLevel(0);
 
             // Other settings should not be affected
-            expect(NativeModules.GeckoViewModule.setCookieBannerMode).not.toHaveBeenCalled();
             expect(NativeModules.GeckoViewModule.setUserAgent).not.toHaveBeenCalled();
         });
     });

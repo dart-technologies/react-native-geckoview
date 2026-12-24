@@ -510,7 +510,7 @@ class GeckoSessionManagerTest {
 
     @Test
     fun `closing sessions mid-playback releases the audio focus their delegates hold`() {
-        // closeSession (production-host's stop path) and a UX restriction both close a
+        // closeSession (the host stop path) and a UX restriction both close a
         // session whose page may still be playing; no onPause/onStop follows.
         val released = GeckoSessionManager.getOrCreateSession("released-while-playing")
         val releasedDelegate = mockk<MediaDelegate>(relaxed = true)
@@ -712,8 +712,8 @@ class GeckoSessionManagerTest {
 
     @Test
     fun `dropping a view whose session the host closed first doesn't close it again`() {
-        // THE PRODUCTION HOST calls closeSession() as the view unmounts, and the call can
-        // reach the UI thread before React Native drops the view.
+        // Hosts commonly call closeSession() as the view unmounts, and the
+        // call can reach the UI thread before React Native drops the view.
         assertDropAfterCloseReportsNoSecondClose { GeckoSessionManager.releaseSession("session-generated-1") }
     }
 

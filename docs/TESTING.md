@@ -58,10 +58,10 @@ All JavaScript tests use shared utilities from `example/__tests__/testUtils.ts`:
 jest.mock('react-native', () => require('./testUtils').setupReactNativeMock());
 ```
 
-Mock defaults for `setEnhancedTrackingProtectionLevel` and
-`setCookieBannerMode` return `Promise<void>` (via `mockResolvedValue`) —
-these methods now return promises, so tests that use `.toBeInstanceOf(Promise)`
-assertions work against the default mock.
+The mock default for `setEnhancedTrackingProtectionLevel` returns
+`Promise<void>` (via `mockResolvedValue`) — the method returns a promise,
+so tests that use `.toBeInstanceOf(Promise)` assertions work against the
+default mock.
 
 ### Standard Test File Pattern
 
@@ -104,8 +104,7 @@ describe('Feature Tests', () => {
 
 | File | Focus |
 |---|---|
-| `ContentBlockingControllerTest.kt` | ETP + cookie-banner mapping; fail-fast on invalid input; `setCookieBannerMode` propagates underlying GeckoView exceptions |
-| `CookieBannerTest.kt` | Cookie banner mode strings |
+| `ContentBlockingControllerTest.kt` | ETP mapping; fail-fast on invalid input |
 | `GeckoLogTest.kt` | Pins the `GeckoLog` symbol + signature |
 | `GeckoRuntimeManagerTest.kt` | Runtime lifecycle; `shutdown` lock order against `GeckoSessionManager`; **runtime-pref assertions (autoplay/EME blocked by default via `GeckoPreferenceController`, no signature-weakening prefs, no runtime arguments) + `configureSecurity → autoGrantDrm/Autoplay` propagation (security guard)** |
 | `GeckoSecurityConfigTest.kt` | Pins `GeckoSecurityConfig.set()` propagation to the permission delegate |
@@ -165,8 +164,8 @@ The security-hardening fixes are exercised across three layers:
 | Layer | Tooling | Scope |
 |---|---|---|
 | Unit + integration | Robolectric + MockK + the `*ForTest` `internal` hooks on `GeckoViewModule` and `WebExtensionController` | `@ReactMethod` end-to-end with mocked `GeckoView` / `GeckoResult` / `GeckoSession.PromptDelegate.*Prompt`. Drives every reject branch of `captureSnapshot`, every prompt-type branch of `schedulePromptTimeout`, single-completion of `installExtension` + port-scoped eval rejection, and the per-session snapshot cleanup that every session close (`closeSession`, `shutdown`, the UX restriction, a dropped view whose key the JS wrapper generated) reports to the module. |
-| JS API contract | Jest with the shared `setupReactNativeMock` from `testUtils.ts` | Ref shape, sessionKey forwarding, native-side error-code propagation (`VIEW_NOT_FOUND`, `SNAPSHOT_TOO_LARGE`, `SNAPSHOT_ERROR`, `INVALID_ASSET_PATH`, `COOKIE_BANNER_SET_FAILED`), multi-instance isolation. |
-| E2E | Detox | Navigation, security indicators, theme toggle, user agent switching, progress bar. The current example app does not surface `captureSnapshot`, `closeSession`, or `setCookieBannerMode` through testable UI affordances, so the snapshot/cookie-banner/prompt-timeout fixes are **not** covered at the Detox layer. Their behavior is fully exercised by the unit + JS layers above. |
+| JS API contract | Jest with the shared `setupReactNativeMock` from `testUtils.ts` | Ref shape, sessionKey forwarding, native-side error-code propagation (`VIEW_NOT_FOUND`, `SNAPSHOT_TOO_LARGE`, `SNAPSHOT_ERROR`, `INVALID_ASSET_PATH`), multi-instance isolation. |
+| E2E | Detox | Navigation, security indicators, theme toggle, user agent switching, progress bar. The current example app does not surface `captureSnapshot` or `closeSession` through testable UI affordances, so the snapshot/prompt-timeout fixes are **not** covered at the Detox layer. Their behavior is fully exercised by the unit + JS layers above. |
 
 ## Harness findings (device-verified, December 2026)
 
@@ -237,10 +236,9 @@ do not rediscover them.
   MockK in Robolectric — `GeckoViewNavigationDelegateTest` calls the
   `decideNavigation` / `decideSubframeNavigation` / `sanitizeParsedIntent`
   internals directly rather than going through the public override.
-- Detox e2e doesn't currently exercise `captureSnapshot`, `closeSession`,
-  or `setCookieBannerMode` — see "Coverage layers" above. Adding e2e
-  coverage requires the example app to expose these via tappable
-  controls.
+- Detox e2e doesn't currently exercise `captureSnapshot` or
+  `closeSession` — see "Coverage layers" above. Adding e2e coverage
+  requires the example app to expose these via tappable controls.
 - The `bitmap.recycle()` branch of `captureSnapshot` for the
   SNAPSHOT_TOO_LARGE-after-capture path (line 288's bitmap-level check)
   cannot be hit in unit tests without instantiating a >16MP `Bitmap`.

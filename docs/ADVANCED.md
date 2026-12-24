@@ -176,7 +176,7 @@ product decision only the host can make.
 ### Spatial Navigation (Android TV / D-pad)
 
 For Android TV, Automotive (AAOS), and other D-pad-driven surfaces, the
-`spatial-navigation-geckoview` extension provides
+the spatial-navigation-geckoview extension provides
 focus management, directional navigation, and D-pad-center activation
 inside the rendered page. Use extension **3.2.0** — a security-hardening
 release: budget-bounded DOM scans everywhere (no unbounded

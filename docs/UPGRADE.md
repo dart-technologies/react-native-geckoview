@@ -7,8 +7,8 @@ recorded in [CHANGELOG.md](../CHANGELOG.md); this file tracks what's left.
 
 ## SDK 58 integration baseline
 
-The current the production host integration uses RN 0.88 / React 19.3, GeckoView 162,
-Kotlin compiler 2.4.20 / stdlib 2.4.21 and Media3 1.11.1. Expo's compiler
+The integration baseline this roadmap is staged against: RN 0.88 / React
+19.3, GeckoView 162, Kotlin compiler 2.4.20 / stdlib 2.4.21 and Media3 1.11.1. Expo's compiler
 plugin requires the published 2.4.20 build; the runtime follows Gecko's POM.
 See `android/versions.json` and the
 unreleased changelog for authoritative pins and the removed cookie-banner API.

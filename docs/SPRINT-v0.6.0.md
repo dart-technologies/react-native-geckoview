@@ -1,8 +1,8 @@
 # Sprint v0.6.0 — "Surface Integration & Coverage"
 
-**Sprint thesis** (PRD §5, toward M4): pull forward everything the next
-**the production host release** needs to verify the modernized stack in beta-track
-vehicles — the platform browse/deep-link integration that is a hard v1.0
+**Sprint thesis** (PRD §5, toward M4): pull forward everything the first
+production-host beta deployment needs to verify the modernized stack in
+beta-track vehicles — the platform browse/deep-link integration that is a hard v1.0
 requirement (PRD D3), the coverage enhancements justified by the fleet
 surfaces, and the remaining hardening carry-overs. The v0.5.0 toolchain
 is proven; this sprint spends it on surface.
@@ -13,7 +13,7 @@ is proven; this sprint spends it on surface.
   release.** Version numbers cluster logical features as *implementation
   sprints*, not publication events.
 - The PRD's soak requirement is re-sequenced, not dropped: **soak happens
-  last**, pre-release, via the production host in beta-track vehicles — the final
+  last**, pre-release, in a host beta-track deployment on AAOS vehicles — the final
   gate to catch field issues before the v1.0 cut. Sprint exit therefore
   does not require soak; it requires the soak *target* to exist.
 - Cluster map: **v0.6.0 = surface integration + coverage** (this sprint)
@@ -21,16 +21,16 @@ is proven; this sprint spends it on surface.
   cluster: turbo module port, `cookieBannerMode` removal, `shutdown()`
   freeze-shape decision, `allowLegacyTitleFocusExit` deprecation —
   E1 §4 requires the freeze to land on the codegen surface)
-  → **v1.0 = freeze + the production host soak gate + LTS/policy docs + first release
-  cut**. Turbo is deliberately not here: new surface lands on the legacy
-  bridge and ports mechanically; feature velocity for the production host is the
-  priority, and the architecture cluster is cleaner undiluted.
+  → **v1.0 = freeze + production-soak gate + LTS/policy docs + first
+  release cut**. Turbo is deliberately not here: new surface lands on the
+  legacy bridge and ports mechanically; feature velocity toward the beta
+  is the priority, and the architecture cluster is cleaner undiluted.
 
 **Carry-over context from v0.5.0 (read first):**
 - v0.5.0 exit audit on main — RN 0.89.1 + targetSdk 37 fully merged,
   matrix green on phone37 + AAOS-35, all ten sprint PRs converged.
 - **AAOS validation remains emulator-bound by decision.** Hardware truth
-  arrives via the the production host beta fleet, not the lab.
+  arrives via the production beta fleet, not the lab.
 - H2 (interception-prop activation interference) verdict: race-character
   at the gecko activation boundary, lattice-isolated, host guidance
   documented. The mechanism past emulator visibility is unroot-caused —
@@ -52,25 +52,25 @@ is proven; this sprint spends it on surface.
   `cmd car_service emulate-driving-state` is permission-denied there, so
   uxr-enforcement fundamentally cannot run on production-like images.
   The matrix lane must use the Google APIs (userdebug) flavor.
-- [ ] the production host integration channel — owner arranges host-side contact;
-  workstream A is a feedback loop, not a solo activity
+- [ ] First production-host integration contact — workstream A is a
+  feedback loop, not a solo activity
 
-## Workstream A — the production host integration enablement (continuous)
+## Workstream A — host integration enablement (continuous)
 
-The sprint exists for this host. Library-side shape: a standing feedback
-loop plus the verification instrumentation the host needs — not host
-development (that lives in the host repo).
+The sprint exists for the first production host. Library-side shape: a
+standing feedback loop plus the verification instrumentation the host
+needs — not host development (that lives in the host repo).
 
 | # | task | depends | notes |
 |---|---|---|---|
-| A1 | **Integration friction log + fix budget** — the production host consumes the mainline library on the RN 0.89/37 stack; every friction point is logged and either fixed library-side or documented host-side. The log is the sprint's host-truth artifact. | — | Continuous, all sprint. `docs/MIGRATION-rn089.md` is the entry doc — its real-world gaps surface here. |
-| A2 | **Beta-verification checklist** — the library-side deliverable for field verification: what the production host should measure in beta vehicles to verify the modernized stack (media session projection, transport latency, process-death behavior, background-audio posture per the targetSdk-37 audit). | — | Feeds the final v1.0 soak gate; this sprint produces the instrument, v1.0 reads it. |
+| A1 | **Integration friction log + fix budget** — the host consumes the mainline library on the RN 0.89/37 stack; every friction point is logged and either fixed library-side or documented host-side. The log is the sprint's host-truth artifact. | — | Continuous, all sprint. `docs/MIGRATION-rn089.md` is the entry doc — its real-world gaps surface here. |
+| A2 | **Beta-verification checklist** — the library-side deliverable for field verification: what the host should measure in beta vehicles to verify the modernized stack (media session projection, transport latency, process-death behavior, background-audio posture per the targetSdk-37 audit). | — | Feeds the final v1.0 soak gate; this sprint produces the instrument, v1.0 reads it. |
 
 ## Workstream B — platform browse & deep-link surface (v1.0 hard requirement)
 
 PRD D3: full platform-surface integration is mandatory for v1.0 — and it
 is the largest single engineering item on the path. It cannot be crammed
-into the freeze window; it lands here, where the production host can exercise it.
+into the freeze window; it lands here, where the host can exercise it.
 
 | # | task | depends | notes |
 |---|---|---|---|
@@ -121,7 +121,7 @@ items that never completed.
    AAOS-36.1 — a simulated launcher deep-link reaches correct playback.
 2. Voice-assistant transport certified with device evidence both lanes.
 3. All five C items shipped, device-verified, changelogged.
-4. the production host integration friction log exists and every entry is resolved
+4. Host integration friction log exists and every entry is resolved
    or documented; beta-verification checklist delivered.
 5. Detox composite upstreamed (PR opened upstream; merge not required —
    upstream timing is not ours to control).
@@ -151,10 +151,10 @@ items that never completed.
 | 1 | Browse scaffold + deep-link device-verified phone37 + AAOS-36.1 | **met** | media-library 3/3 both lanes — browse contract through a real client binder, launcher deep-link → navigation → establishment, url-surface oracle. AAOS-36.1 green on a cold-boot first run; establishment reinforced by uxr-enforcement 5/5 on the identical binary. |
 | 2 | Voice-assistant transport certified with device evidence both lanes | **met** | phone37: voice lane 3/3 in full twice, incl. the post-review-round regression binary. AAOS-36.1: **voice initiation through to establishment green 4/4 measured on the shipping binary** (cold-boot runs 7.7/7.6/7.7/14.0 s — the certification matrix's last open cell, closed); transport legs green across runs, uxr-enforcement 5/5 platform transport end-to-end on the exact shipping binary. The joint all-three-legs single-run capture on the car image is harness-limited (post-establishment media-bar reflow pushes the eval oracle out of the reachable band mid-leg) — transport capability established by the independently green legs plus the uxr platform chain, per `docs/VERIFICATION-b4-voice-assistant.md`. |
 | 3 | All five C items shipped, device-verified, changelogged | **met** | C1 SessionState capture/restore #42 (behavioral device lane: capture → navigate away → restore → checkpoint pages return, back-stack navigable), C2 cache eviction #45, C3+C4 nav-capability events + audioSessionType #39, C5 skipAd #41 — all merged, all changelogged. |
-| 4 | Friction log exists + every entry resolved-or-documented; beta checklist delivered | **partially met — owner-dependent** | Checklist delivered: `docs/BETA-VERIFICATION.md` (#46). The friction log is a feedback-loop artifact and the the production host host contact did not materialize this sprint — the log opens with v0.7.0 as first contact lands. No friction entries exist to resolve because no host consumption has happened yet; the checklist is the instrument that will generate them. |
+| 4 | Friction log exists + every entry resolved-or-documented; beta checklist delivered | **partially met — owner-dependent** | Checklist delivered: `docs/BETA-VERIFICATION.md` (#46). The friction log is a feedback-loop artifact and the first host contact did not materialize this sprint — the log opens with v0.7.0 as first contact lands. No friction entries exist to resolve because no host consumption has happened yet; the checklist is the instrument that will generate them. |
 | 5 | Detox composite upstreamed | **met** | wix/Detox#5013 open — composite of the three RN 0.89/Expo-59-wave failures, verified against upstream master; merge not required per the criterion itself. |
 | 6 | Full matrix green incl. AAOS-36.1; zero open review findings | **met** | Phone37 full matrix green on the final binary (media-library 3/3, media 6/6, dpad-transport 6/6, session-state 1/1, voice 3/3, interception 3/3 — the latter after one flake retry, itself a documented-shape event). AAOS-36.1 subset: navigation 5/5, uxr-enforcement 5/5, media-library 3/3 — modulo the documented emulator establishment bound, see below. Devin Review round on #44 fully adjudicated: three genuine fixes landed (AAOS-native manifest key, handshake-atomicity race, startup-navigation clobber), two findings documented as architectural truths; all nine sprint PRs merged with converged scans. |
-| 7 | v0.7.0 scope confirmed | **met** | The turbo migration opens v0.7.0 — v1.0-blocking per the v0.5.0 carry-over (the interop bridge is deprecated-direction machinery; the API freeze must land after it). The confirmed input set is the carry-over enumeration below: turbo port surface now includes the media-library family + `clearCaches` beyond the v0.5.0 inventory, CI media lanes need suite-level retry economics, the the production host friction log opens at first host contact with the beta checklist (#46) as its instrument. Sprint-doc authoring is the owner's opening act for v0.7.0; this enumeration is the confirmation the criterion asks for. |
+| 7 | v0.7.0 scope confirmed | **met** | The turbo migration opens v0.7.0 — v1.0-blocking per the v0.5.0 carry-over (the interop bridge is deprecated-direction machinery; the API freeze must land after it). The confirmed input set is the carry-over enumeration below: turbo port surface now includes the media-library family + `clearCaches` beyond the v0.5.0 inventory, CI media lanes need suite-level retry economics, the host friction log opens at first contact with the beta checklist (#46) as its instrument. Sprint-doc authoring is the owner's opening act for v0.7.0; this enumeration is the confirmation the criterion asks for. |
 
 ### The sprint's centerpiece finding: the AAOS media-activation flake is environmental
 
@@ -216,7 +216,7 @@ lane; the probe's platform verdicts are recorded, not pending.
   the negative evidence (`Skipping MBS ... non media template app`) is
   absent post-fix, but positive recognition was never captured: the car
   media center scans on its own schedule and the harness paths bypass it.
-  First the production host host contact or a dedicated recognition probe is the
+  First host contact or a dedicated recognition probe is the
   verification path.
 - **Rotary probe hardening or retirement** — fail-fast eval plumbing
   (throw on unreadable rather than NaN-tolerate) if the lane stays;
@@ -227,8 +227,8 @@ lane; the probe's platform verdicts are recorded, not pending.
   reachability band on AAOS landscape; scroll helpers now scan
   bidirectionally and fail fast (closeout PR), but the structural fix is
   panel-layout work in the example harness.
-- **the production host friction log** — opens with first host contact; the beta
-  checklist (#46) is the instrument.
+- **Host integration friction log** — opens with first host contact; the
+  beta checklist (#46) is the instrument.
 - **Post-resume element clock freeze** — the D2-documented gecko-pipeline
   defect on AAOS emulator images remains the standing image constraint;
   hardware truth via the beta fleet.

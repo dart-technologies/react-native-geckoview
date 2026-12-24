@@ -1,5 +1,10 @@
 import type { NativeSyntheticEvent, ViewProps } from 'react-native';
 import type {
+    GeckoSecurityWireOptions,
+    MediaArtworkGuardWire,
+    MediaArtworkSourceWire,
+} from './NativeGeckoViewModule';
+import type {
     AlertPromptPayload,
     AuthPromptPayload,
     BeforeUnloadPromptPayload,
@@ -60,49 +65,13 @@ export type GeckoEventHandler<T> = (event: NativeSyntheticEvent<T>) => void;
  */
 export type EnhancedTrackingProtectionLevel = 0 | 1 | 2;
 
-/**
- * Cookie banner handling mode.
- *
- * - `0` — Disabled (banners are not auto-handled).
- * - `1` — Reject banners.
- * - `2` — Reject banners; accept if the site doesn't expose a reject option.
- *
- * Note: Mozilla's `COOKIE_BANNER_MODE_REJECT_OR_ACCEPT` (value 2) is the
- * closest available to "accept" — there is no pure-accept mode.
- */
-export type CookieBannerMode = 0 | 1 | 2;
-
 /** Security-sensitive Gecko runtime options. Must be configured before first mount. */
-export interface GeckoSecurityOptions {
-    /** Allow Encrypted Media Extensions / DRM key-system access. Defaults to false. */
-    allowDrm?: boolean;
-    /** Allow audible/inaudible autoplay without prompting. Defaults to false. */
-    allowAutoplay?: boolean;
-    /** Forward page console output to logcat in debug builds. Defaults to false. */
-    enableConsoleOutput?: boolean;
-    /**
-     * GeckoView `ContentBlocking.CookieBehavior` constant applied at runtime
-     * init. Defaults to `ACCEPT_NON_TRACKERS` (4).
-     */
-    cookieBehavior?: number;
-    /**
-     * Max captured snapshot size in pixels before `captureSnapshot` rejects with
-     * `SNAPSHOT_TOO_LARGE`. Defaults to 16,777,216 (4096×4096). Raise for 8K
-     * panels or lower on memory-constrained devices.
-     */
-    maxSnapshotPixels?: number;
-    /**
-     * Honor the legacy `__FOCUS_EXIT__:<direction>` document.title prefix as a
-     * focus-exit signal. Defaults to false.
-     *
-     * **Security:** the title is fully controlled by the page — enabling this
-     * lets any web content forge the trusted spatial-navigation signal and
-     * steer host focus at will. Enable only if you are pinned to a
-     * spatial-navigation extension older than 3.x; 3.x and later signal over
-     * the trusted native-messaging channel and are unaffected.
-     */
-    allowLegacyTitleFocusExit?: boolean;
-}
+/**
+ * Host runtime-security configuration. Alias of the turbo-spec wire type —
+ * the wire contract in `NativeGeckoViewModule.ts` is the single source of
+ * truth so the public type can never drift from what the bridge accepts.
+ */
+export type GeckoSecurityOptions = GeckoSecurityWireOptions;
 
 /** Props accepted by the {@link GeckoView} component. */
 /**
@@ -173,12 +142,6 @@ export interface GeckoViewProps extends ViewProps {
     };
     /** Enables Gecko's built-in content blocking (tracking protection). */
     contentBlockingEnabled?: boolean;
-    /**
-     * Cookie banner auto-handling mode. GeckoView 159 removed the cookie-banner
-     * API, so `'reject'` and `'accept'` are logged as unsupported and change
-     * nothing; omitted or `'none'` leaves banners to the page.
-     */
-    cookieBannerMode?: 'reject' | 'accept' | 'none';
     /**
      * Use a desktop user-agent and viewport instead of mobile. Defaults to
      * `true`. Applied to the session and updatable at runtime.
@@ -285,19 +248,14 @@ export type EvaluateJavaScriptResult = unknown;
  * decodable image, and never follows an https→http downgrade redirect;
  * every failure degrades to no artwork.
  */
-export interface MediaArtworkSource {
-    uri: string;
-    /**
-     * Optional identity binding: every supplied field must exact-match
-     * (case-sensitive) the current track metadata or the artwork is not
-     * applied. Omit for "whatever is playing now".
-     */
-    guard?: {
-        title?: string;
-        artist?: string;
-        album?: string;
-    };
-}
+/**
+ * Host-supplied artwork input for `setMediaArtwork`. Alias of the turbo-spec
+ * wire type — see the trust clause on `setMediaArtwork` and the wire
+ * contract in `NativeGeckoViewModule.ts`.
+ */
+export type MediaArtworkSource = MediaArtworkSourceWire;
+/** The identity-binding guard shape — alias of the wire type. */
+export type MediaArtworkGuard = MediaArtworkGuardWire;
 
 export interface GeckoViewRef {
     /** Reload the current page. */
@@ -390,12 +348,6 @@ export interface GeckoViewRef {
      * Rejects with `INVALID_ETP_LEVEL` if `level` is not `0`, `1`, or `2`.
      */
     setEnhancedTrackingProtectionLevel: (level: EnhancedTrackingProtectionLevel) => Promise<void>;
-    /**
-     * Set cookie banner auto-handling mode for the shared runtime.
-     *
-     * Rejects with `INVALID_COOKIE_BANNER_MODE` if `mode` is not `0`, `1`, or `2`.
-     */
-    setCookieBannerMode: (mode: CookieBannerMode) => Promise<void>;
     /**
      * Evict the shared runtime's network and image caches
      * (`StorageController.ClearFlags.ALL_CACHES`). Kiosk-scoped by design:

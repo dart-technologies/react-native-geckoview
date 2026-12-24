@@ -424,7 +424,6 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
     const capturedStateRef = useRef<string | null>(null);
     const [snapshotResult, setSnapshotResult] = useState<string>('');
     const [etpLevel, setEtpLevel] = useState<number>(-1);
-    const [cookieMode, setCookieMode] = useState<number>(-1);
     const [jsAlertData, setJsAlertData] = useState<PromptData | null>(null);
     const [confirmData, setConfirmData] = useState<PromptData | null>(null);
     const [popupData, setPopupData] = useState<{ promptId: string; targetUri: string } | null>(null);
@@ -886,16 +885,6 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
             setEvalResult(`etp err: ${(e as Error).message}`);
         }
     }, [etpLevel]);
-
-    const cycleCookieMode = useCallback(async () => {
-        const next = (cookieMode + 1) % 3;
-        try {
-            await geckoRef.current?.setCookieBannerMode(next as 0 | 1 | 2);
-            setCookieMode(next);
-        } catch (e) {
-            setEvalResult(`cookie err: ${(e as Error).message}`);
-        }
-    }, [cookieMode]);
 
     const handleTitleChange = useCallback((e: { nativeEvent: { title: string } }) => {
         logEvent(`titleChange ${e.nativeEvent.title}`);
@@ -1368,10 +1357,6 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
                                 <Text style={{ color: theme.colors.onSurface }}>ETP</Text>
                             </TouchableOpacity>
                             <Text testID="etp-status" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>etp={etpLevel}</Text>
-                            <TouchableOpacity testID="cookie-banner-button" onPress={cycleCookieMode} style={[styles.devButton, { backgroundColor: theme.colors.surfaceVariant }]}>
-                                <Text style={{ color: theme.colors.onSurface }}>Cookies</Text>
-                            </TouchableOpacity>
-                            <Text testID="cookie-banner-status" style={[styles.devMono, { color: theme.colors.onSurfaceVariant }]}>mode={cookieMode}</Text>
                         </View>
 
                         <Text style={[styles.devHeading, { color: theme.colors.onSurface }]}>Test Actions</Text>
