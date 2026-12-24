@@ -116,6 +116,10 @@ Releases are cut from `main`. Workflow:
 3. Run `yarn build` and verify `lib/` contents.
 4. `git tag vX.Y.Z && git push --tags`.
 5. `npm publish` (CI's `prepublishOnly` hook runs `yarn build`).
+   **Pre-release versions** (`-beta.N`, `-rc.N`) must publish with an
+   explicit dist-tag — `npm publish --tag beta` — or npm assigns the
+   soak build to `latest` and every default install gets it. Final
+   releases publish untagged (`latest` is correct for them).
 
 ## Code of conduct
 
