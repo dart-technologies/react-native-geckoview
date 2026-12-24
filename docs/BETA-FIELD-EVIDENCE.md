@@ -47,6 +47,14 @@ adb logcat -d | grep -iE "MediaSession|MediaButton|MediaBrowser|MediaController"
 **Capture promptly.** Logcat is a ring buffer — on a busy head unit the
 evidence window is minutes, not hours. Capture first, reproduce second.
 
+**Review before posting.** Captures can carry user data — voice queries,
+URLs with embedded session state, the host's own logging. The library
+redacts user utterances from its own release-visible warnings, but the
+host app and the platform owe no such guarantee. Read the capture once
+with fresh eyes before it goes anywhere public; redact what identifies
+users, then post. A capture with holes is still evidence; a privacy leak
+is not repairable.
+
 ## 3. Symptom-specific evidence
 
 | Symptom | What matters most | Capture |
