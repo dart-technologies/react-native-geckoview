@@ -10,6 +10,8 @@ the field, not the integrating host's feature QA. Items are ordered by blast rad
 the first sections catch the failures that make every other measurement
 moot.
 
+**Before capturing anything in the field, read `docs/BETA-FIELD-EVIDENCE.md` — the capture recipe that makes reports triageable (logcat tags, discriminator commands, known signatures).**
+
 ## 1. Media session projection (platform surface — v1.0 hard requirement)
 
 | # | Measure | How | Pass bar |

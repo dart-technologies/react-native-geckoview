@@ -125,7 +125,12 @@ software-rendered emulators, and the app's error recovery then rewrites
 the address bar mid-assertion. Emulator lifecycle: software rendering
 (`-gpu swiftshader_indirect`), one at a time; long runs decay the
 emulator's virtual network stack, so a cold boot before a full sweep is
-the reliable procedure. Media-dependent suites establish playback through
+the reliable procedure.
+Never boot an emulator concurrently with a gradle compile on this
+memory-pressured machine: RAM contention ANRs the emulator's own
+systemui, its "Application Not Responding" dialog holds window focus,
+and every lane then fails at `launchReady` with `has-window-focus=false`
+— infrastructure masquerading as product red. Boot clean, then compile. Media-dependent suites establish playback through
 `establishPlayback()` (eval-driven, deterministic): autoplay races the
 permission grant round-trip under espresso instrumentation, and the race
 is run-level stochastic — never diagnose it as product regression without
