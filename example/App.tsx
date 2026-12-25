@@ -1048,7 +1048,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
             {/* D-pad Transport Toggle (B1) */}
             <IconButton
                 testID="dpad-transport-button"
-                icon="\u{1F3AE}"
+                icon="🎮"
                 onPress={() => setDpadTransport(v => !v)}
                 theme={theme}
                 active={dpadTransport}
@@ -1066,7 +1066,7 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
             {/* Command Interception Toggle (B3) */}
             <IconButton
                 testID="intercept-media-button"
-                icon={'\u{1F6C2}'}
+                icon="🧲"
                 onPress={() => setInterceptMedia(v => !v)}
                 theme={theme}
                 active={interceptMedia}
