@@ -972,6 +972,27 @@ function BrowserApp({ referenceArtworkUri }: { referenceArtworkUri?: string }): 
         return () => clearTimeout(timer);
     }, [loadUrlOrSearch]);
 
+    // Spatial-navigation extension soak: install the bundled built-in once at
+    // startup. The asset ships unzipped under assets/spatial_navigation/ and
+    // the native controller pins its id via ensureBuiltIn. The log entry is
+    // the observation point for device lanes — install failure there is a
+    // lane defect, not a silent skip.
+    useEffect(() => {
+        let cancelled = false;
+        geckoRef.current
+            ?.installWebExtension('spatial_navigation')
+            .then(() => {
+                if (!cancelled) logEvent('spatial-navigation install: ok');
+            })
+            .catch((e: unknown) => {
+                if (!cancelled) logEvent(`spatial-navigation install: FAILED ${(e as Error)?.message ?? e}`);
+            });
+        return () => {
+            cancelled = true;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     // Media-library deep-link routing: launcher/voice initiations arrive
     // here with the host's own mediaId; the example's static tree keys map
     // to the hermetic harness pages. The navigation itself is the entire
