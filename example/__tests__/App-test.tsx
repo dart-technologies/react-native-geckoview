@@ -22,6 +22,10 @@ const mockGeckoViewRef = {
     setUserAgent: jest.fn(),
     evaluateJavaScript: jest.fn(),
     resolvePrompt: jest.fn(),
+    // The example installs the bundled spatial-navigation extension in a
+    // startup effect — the mock must return a promise for the effect's
+    // .then/.catch chain.
+    installWebExtension: jest.fn().mockResolvedValue(undefined),
 };
 
 jest.mock('react-native-geckoview', () => {
